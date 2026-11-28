@@ -59,35 +59,91 @@ function classifyCStyle(lines: readonly string[]): boolean[] {
 const DOUBLE_QUOTE_DOC = '"""';
 const SINGLE_QUOTE_DOC = "'''";
 
-// Walks the line once, as the bash reader's find_delim does, rather than
-// substring-searching it: an ordinary quoted string is skipped whole (escapes
-// included), and a `#` outside any string ends the scan. Returns the leftmost
-// triple-quote delimiter outside a string, or undefined.
-function findDelimiter(text: string): { at: number; delimiter: string } | undefined {
-  let i = 0;
-  while (i < text.length) {
-    const c = text.charAt(i);
-    if (c === '#') return undefined;
-    if (c === '"' || c === "'") {
-      const triple = text.slice(i, i + 3);
-      if (triple === DOUBLE_QUOTE_DOC || triple === SINGLE_QUOTE_DOC) {
-        return { at: i, delimiter: triple };
-      }
-      i += 1;
-      while (i < text.length) {
-        const d = text.charAt(i);
-        if (d === '\\') {
-          i += 2;
-          continue;
-        }
-        i += 1;
-        if (d === c) break;
-      }
+// Index just past an ordinary quoted string that opens at `start`. Escapes are
+// skipped whole, as the bash reader's find_delim does.
+function skipQuoted(text: string, start: number): number {
+  const quote = text.charAt(start);
+  let index = start + 1;
+  while (index < text.length) {
+    const current = text.charAt(index);
+    if (current === '\\') {
+      index += 2;
       continue;
     }
-    i += 1;
+    index += 1;
+    if (current === quote) break;
+  }
+  return index;
+}
+
+// Walks the line once rather than substring-searching it: a `#` outside any
+// string ends the scan. Returns the leftmost triple-quote delimiter outside a
+// string, or undefined.
+function findDelimiter(text: string): { at: number; delimiter: string } | undefined {
+  let index = 0;
+  while (index < text.length) {
+    const current = text.charAt(index);
+    if (current === '#') return undefined;
+    if (current === '"' || current === "'") {
+      const triple = text.slice(index, index + 3);
+      if (triple === DOUBLE_QUOTE_DOC || triple === SINGLE_QUOTE_DOC) {
+        return { at: index, delimiter: triple };
+      }
+      index = skipQuoted(text, index);
+    } else {
+      index += 1;
+    }
   }
   return undefined;
+}
+
+interface HashState {
+  inDocument: boolean;
+  inString: boolean;
+  delimiter: string;
+}
+
+// A triple-quoted string opened after code on a line. It is a comment only as a
+// docstring that opened at the start of the line and closed on that same line.
+function handleOpeningDelimiter(text: string, state: HashState): boolean {
+  const found = findDelimiter(text);
+  if (found === undefined) return false;
+  const atStart = found.at === 0;
+  const rest = text.slice(found.at + 3);
+  const closeAt = rest.indexOf(found.delimiter);
+  if (closeAt >= 0) {
+    // Opens and closes on one line: a docstring only if the whole line is the string.
+    return atStart && trim(rest.slice(closeAt + 3)) === '';
+  }
+  state.delimiter = found.delimiter;
+  if (atStart) {
+    state.inDocument = true;
+    return true;
+  }
+  state.inString = true;
+  return false;
+}
+
+// Inside an open docstring: a comma or paren after the closer still closes it,
+// as the string was a call argument.
+function continueDocument(text: string, state: HashState): void {
+  const at = text.indexOf(state.delimiter);
+  if (at >= 0 && /^(?:[,)].*)?$/.test(trim(text.slice(at + 3)))) state.inDocument = false;
+}
+
+function classifyHashLine(text: string, index: number, state: HashState, pyish: boolean): boolean {
+  if (index === 0 && text.startsWith('#!')) return false;
+  if (state.inDocument) {
+    continueDocument(text, state);
+    return true;
+  }
+  if (state.inString) {
+    // An open non-docstring string: never a comment, however it closes.
+    if (text.includes(state.delimiter)) state.inString = false;
+    return false;
+  }
+  if (text.startsWith('#')) return true;
+  return pyish && handleOpeningDelimiter(text, state);
 }
 
 // `#` lines; `pyish` additionally tracks a triple-quoted docstring block (opened
@@ -96,45 +152,8 @@ function findDelimiter(text: string): { at: number; delimiter: string } | undefi
 // closes it rather than opening a docstring. A line-1 shebang is never a comment
 // line either way.
 function classifyHashStyle(lines: readonly string[], pyish: boolean): boolean[] {
-  let inDocument = false;
-  let inString = false;
-  let delimiter = '';
-  return lines.map((line, index) => {
-    const text = trim(line);
-    let isComment = false;
-    if (index === 0 && text.startsWith('#!')) {
-      isComment = false;
-    } else if (inDocument) {
-      isComment = true;
-      const at = text.indexOf(delimiter);
-      // A comma or paren after the closer still closes it: the string was a call argument.
-      if (at >= 0 && /^(?:[,)].*)?$/.test(trim(text.slice(at + 3)))) inDocument = false;
-    } else if (inString) {
-      // An open non-docstring string: never a comment, however it closes.
-      if (text.includes(delimiter)) inString = false;
-    } else if (text.startsWith('#')) {
-      isComment = true;
-    } else if (pyish) {
-      const found = findDelimiter(text);
-      if (found !== undefined) {
-        const atStart = found.at === 0;
-        const rest = text.slice(found.at + 3);
-        const closeAt = rest.indexOf(found.delimiter);
-        if (closeAt >= 0) {
-          // Opens and closes on one line: a docstring only if the whole line is the string.
-          isComment = atStart && trim(rest.slice(closeAt + 3)) === '';
-        } else if (atStart) {
-          isComment = true;
-          inDocument = true;
-          delimiter = found.delimiter;
-        } else {
-          inString = true;
-          delimiter = found.delimiter;
-        }
-      }
-    }
-    return isComment;
-  });
+  const state: HashState = { inDocument: false, inString: false, delimiter: '' };
+  return lines.map((line, index) => classifyHashLine(trim(line), index, state, pyish));
 }
 
 /** One boolean per input line, `true` when that line is entirely a comment. */
