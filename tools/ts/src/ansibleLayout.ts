@@ -13,9 +13,8 @@ export interface AnsibleRole {
 }
 
 /**
- * A file's text with a UTF-8 byte-order mark removed and CRLF line endings
- * folded to LF, so no reader's pattern is defeated by either; `undefined` when
- * the file is missing.
+ * A file's text with a UTF-8 BOM removed and CRLF folded to LF, so no pattern is
+ * defeated by either; `undefined` when the file is missing.
  */
 export function readText(fs: FileSystemPort, root: string, path: string): string | undefined {
   const text = fs.readFile(root, path);
@@ -64,9 +63,8 @@ export const WORKFLOW_FILE = /^\.github\/workflows\/.+\.ya?ml$/;
 export const PRE_COMMIT_FILE = '.pre-commit-config.yaml';
 
 /**
- * True when `line` runs `tool` rather than installing or naming it: the tool
- * is a whole word (a path ending in it counts) and the line is neither a
- * `name:` label nor a package install.
+ * True when `line` runs `tool` rather than naming or installing it: a whole word (a
+ * path ending in it counts), not a `name:` label or a package install.
  */
 export function invokesTool(line: string, tool: string): boolean {
   if (

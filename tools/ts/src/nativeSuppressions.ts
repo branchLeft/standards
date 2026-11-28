@@ -3,9 +3,8 @@ import type { FileSystemPort } from './fileSystemPort.ts';
 const NATIVE_SUPPRESSION_PATTERN = /shellcheck disable=|hadolint ignore=/;
 
 /**
- * `shellcheck disable=` / `hadolint ignore=` across every tracked file —
- * reported, never judged, because the underlying tool owns the reason and
- * the staleness. A port of `standards-audit.sh`'s `native_suppressions`.
+ * `shellcheck disable=` and `hadolint ignore=` across tracked files: reported, never judged,
+ * since the tool owns the reason. A port of `native_suppressions`.
  */
 export function findNativeSuppressions(
   fs: FileSystemPort,

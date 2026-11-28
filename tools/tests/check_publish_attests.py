@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """A publish workflow attests every tarball it publishes, with exactly two extra permissions.
-
-Usage: check_publish_attests.py [WORKFLOW ...] | --self-test
-With no argument it reads every workflow under .github/workflows that publishes
-an npm package. Reasons and the rules: check_publish_attests.md.
+Usage: check_publish_attests.py [WORKFLOW ...] | --self-test. Rules: check_publish_attests.md.
 """
 
 import re

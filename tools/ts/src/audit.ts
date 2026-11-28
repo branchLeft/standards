@@ -13,15 +13,8 @@ import { readClauseCoverage } from './clauseCoverage.ts';
 import type { ClauseCoverage } from './clauseCoverage.ts';
 
 /**
- * The clauses this run can speak to, listed rather than derived — grepping
- * the gates under- and over-reports, for the same reasons documented on
- * `standards-audit.sh`'s `COVERED`. Kept in sync with that file by hand,
- * except the clauses whose gate is native TypeScript with no bash
- * equivalent, so only this runner covers them: CMT-2, CMT-4, DB-4, DB-5,
- * DB-6, PY-2, PY-3, TYP-5, CI-12, CI-15, OPS-2, DEP-8, REPO-8, LINT-2, LINT-3, LINT-4,
- * the ten ANS clauses the Ansible gates read (ANS-2 to ANS-9, ANS-11, ANS-15), SH-4, and
- * EslintGate's ten (ARCH-4, ARCH-7, ERR-1, ERR-2, ERR-3, NAM-1, NAM-2, TYP-1,
- * TYP-2, DB-3) — an intentional difference, not drift.
+ * The clauses this run can speak to, hand-kept: grepping the gates under- and over-reports.
+ * Differs from standards-audit.sh's COVERED on purpose for the TypeScript-native gates.
  */
 export const COVERED_CLAUSES: ReadonlySet<string> = new Set([
   'STD-000',
@@ -92,12 +85,9 @@ export const COVERED_CLAUSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The subset of `COVERED_CLAUSES` produced only by the bash scripts in
- * `bin/audit.ts`'s `GATE_NAMES` — never by an advisory gate (`COV-1`'s
- * `check-coverage.sh` runs either way) or a native TypeScript one. `--advisory-only`
- * skips exactly these scripts, so staleness for these clauses can no longer be
- * computed in that mode: every finding they would have produced, including the
- * `exempt` ones an exemption is suppressing, is simply absent, not clean.
+ * The subset of `COVERED_CLAUSES` produced only by the bash scripts in `bin/audit.ts`'s
+ * `GATE_NAMES`. `--advisory-only` skips those scripts, so their staleness cannot be computed
+ * in that mode: their findings, exempt ones included, are absent rather than clean.
  */
 export const GATE_ONLY_CLAUSES: ReadonlySet<string> = new Set([
   'TS-2',

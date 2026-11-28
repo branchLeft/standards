@@ -46,9 +46,8 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * The logical lines of a script with runs of blanks collapsed, so a command
- * reflowed across lines or padded with tabs still matches. Case is kept:
- * flags are case-sensitive (`gpg -v` is verbose, `minisign -V` verifies).
+ * The logical lines of a script with runs of blanks collapsed, so reflowed or tab-padded
+ * commands still match. Case is kept: flags are case-sensitive (`gpg -v` vs `minisign -V`).
  */
 function logicalLines(body: string): readonly string[] {
   return body
@@ -113,10 +112,8 @@ function isStdoutLoopbackProbe(line: string): boolean {
 }
 
 /**
- * True when every download in `body` is a health or access probe: it fetches
- * only from loopback (127.0.0.1, localhost, [::1]) and writes the response to
- * stdout, with no file left on disk to run. A probe piped into a shell is not
- * one, and a single remote download in the same step makes the whole step not one.
+ * True when every download in `body` is a loopback probe written to stdout, leaving no
+ * file to run. A piped probe, or any remote download in the step, is not one.
  */
 export function isLoopbackProbe(body: string): boolean {
   const downloads = logicalLines(body).filter(isDownloadLine);

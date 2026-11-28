@@ -48,9 +48,8 @@ function parseRule(line: string): Rule | undefined {
 }
 
 /**
- * The owners of `path`: those on the last line whose pattern matches, because
- * GitHub applies the last matching pattern. A last match that names no owner
- * releases the path, so the answer is empty then, as it is for no match.
+ * The owners of `path`: those on the last matching line, since GitHub applies the last
+ * match. A last match naming no owner releases the path (empty), as no match does.
  */
 export function ownersOf(codeowners: string, path: string): readonly string[] {
   let owners: readonly string[] = [];

@@ -54,16 +54,10 @@ function main(): void {
   const gateAt = (name: string, advisory: boolean, clauses: readonly string[]): BashGate =>
     new BashGate(name, join(TOOLS_ROOT, name), clauses, advisory, processRunner);
 
-  // Clauses are informational on this adapter — BashGate defers to each
-  // script's own findings — so an empty list costs nothing while the gates
-  // stay bash.
-  //
-  // --advisory-only drops these entirely rather than running them a second
-  // time: a caller's own standards.yml already runs every one of these
-  // scripts directly and that run alone decides the job's pass/fail. A
-  // second run here (BashGate.advisory is false for all of them) would
-  // reach the same verdict on an unchanged checkout, but coupling the two
-  // runs is unnecessary risk for zero new information.
+  // Clauses are informational here: BashGate defers to each script's own findings.
+  // --advisory-only drops these gates rather than running them twice; a caller's
+  // standards.yml already runs each script directly and decides the job alone.
+  // A second run would couple two verdicts for no new information.
   const gates = options.advisoryOnly ? [] : GATE_NAMES.map((name) => gateAt(name, false, []));
   // The skipped gates leave STD-002 with no way to tell a live exemption from
   // a stale one for their clauses — every finding they would have produced is

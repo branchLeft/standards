@@ -39,14 +39,9 @@ extract_uses() {
     | sed -E 's#.*/([A-Za-z0-9_.-]+\.ya?ml)@#\1@#'
 }
 
-# Prints "<workflow-file>@<tag>" for every `uses:` line in repo's
-# .github/workflows/*.yml pointing at WORKFLOW_REPO. Empty output means no
-# caller — a fact, not a finding. Returns non-zero only when a `gh api` call
-# itself failed (rate limit, auth, repo renamed) — that must surface as an
-# error, never collapse into the same "no caller" output a real all-clean
-# repo produces. A swallowed listing failure previously read as "no caller"
-# on every repo it hit, which is a false negative worse than any false
-# positive this script could produce.
+# Prints "<workflow-file>@<tag>" for each `uses:` line in the repo's workflows
+# that points at WORKFLOW_REPO; empty output means no caller. Non-zero exit only
+# when a `gh api` call failed, so a listing failure never reads as "no caller".
 fetch_caller_uses() {
   local repo="$1" f content listing err
   if ! listing=$(gh api "repos/branchLeft/${repo}/contents/.github/workflows" --jq '.[].name' 2>&1); then
@@ -102,13 +97,9 @@ STATUS=0
 
 run_audit() {
   local repos=("$@") latest repo
-  # A zero-length repo list must never fall through to the loop below: on
-  # bash >= 4.4, `for repo in "${repos[@]}"` over an empty array just runs
-  # zero times, which prints only the "latest:" line and returns STATUS=0 —
-  # a "clean" report that is bitwise indistinguishable from a real all-clear
-  # scan, and would silently mask an emptied FLEET_REPOS or an audit
-  # invoked with no repos at all. Refuse outright instead of trusting the
-  # loop to notice it checked nothing.
+  # An empty repo list must never fall through to the loop: an empty array runs zero times
+  # and prints a "clean" report indistinguishable from a real all-clear, masking an emptied
+  # FLEET_REPOS. Refuse outright rather than trust the loop to notice.
   if [ "${#repos[@]}" -eq 0 ]; then
     echo "check-caller-drift: no repos to check — refusing to report a clean run with nothing scanned" >&2
     return 2

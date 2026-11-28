@@ -99,11 +99,8 @@ const COMMAND_START = '(^|[;&|(]\\s*|\\bsudo\\s+|\\bxargs\\s+)';
 const LEADING_ASSIGNMENTS = '(?:[a-z_][a-z0-9_]*=\\S*\\s+)*';
 
 /**
- * True when a `run:` script runs `tool` as a command: at the start of a
- * line, after a shell separator, `sudo` or leading `NAME=value` assignments,
- * as the image of a `docker run`, or as the hook of `pre-commit run <id>`
- * (flags before or after the id). A tool name inside an `echo`, a filename
- * or an unrelated word never counts.
+ * True when a `run:` script runs `tool` as a command: at a line start, after a separator,
+ * `sudo` or `NAME=value`, as a `docker run` image, or as `pre-commit run <id>`. Mere mentions do not count.
  */
 export function runBodyInvokes(body: string, tool: string): boolean {
   const name = escapeRegExp(tool.toLowerCase());
@@ -131,11 +128,8 @@ export function usesWiresTool(normalized: string, markers: readonly string[]): b
 }
 
 /**
- * True when `normalized` mentions any of `markers` as wiring: a step `uses:`
- * it, or a `run:` script invokes its last path segment. Case is folded,
- * because GitHub resolves action paths case-insensitively and a casing change
- * must not hide a tool. This does not ask whether the step can fail the
- * build; `workflowWiring.ts` does.
+ * True when a step `uses:` a marker, or a `run:` invokes its last path segment; case is folded.
+ * It does not ask whether the step can fail the build (`workflowWiring.ts` does).
  */
 export function wiresInTool(normalized: string, markers: readonly string[]): boolean {
   const bodies = extractRunSteps(normalized).map((step) => step.body);

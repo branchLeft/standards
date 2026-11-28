@@ -1,8 +1,6 @@
-// Every assertion `standards-audit.sh --self-test` makes, ported to run
-// against the TypeScript `Audit`, plus a direct parity check: bash and
-// TypeScript on the same fixture must produce byte-identical output.
-// `--mode enforce` is history-independent, so each fixture is its own
-// scratch repo rather than commits layered on one.
+// Ports every assertion of `standards-audit.sh --self-test` to the TypeScript `Audit`, plus a
+// parity check: bash and TypeScript on one fixture must produce byte-identical output. Each
+// fixture is its own scratch repo, since `--mode enforce` is history-independent.
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -54,10 +54,8 @@ function listValues(node: YamlNode | undefined): readonly unknown[] | undefined 
 }
 
 /**
- * ANS-5 (ansible-lint at the production profile, with no route that hides a
- * finding), ANS-6 (yamllint over `ansible/`) and the CI half of ANS-15 (no
- * workflow sets `DOCKER_HOST`). Advisory-only while the clauses stay `pending`;
- * see `ansibleGates.md`.
+ * ANS-5 (ansible-lint, production profile), ANS-6 (yamllint over `ansible/`) and
+ * the CI half of ANS-15 (no workflow sets `DOCKER_HOST`). Advisory; see `ansibleGates.md`.
  */
 export class AnsibleLintGate implements Gate {
   readonly id = 'ansible-lint-config';

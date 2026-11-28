@@ -28,12 +28,8 @@ function parseRow(line: string, lineNumber: number): PromotedRow {
 }
 
 /**
- * The rows of `tools/ts-promoted.tsv`: `clause<TAB>gate file<TAB># reason`.
- * A missing file or one with no rows means nothing is promoted. A malformed
- * row throws rather than being skipped, because a skipped row would leave an
- * `auto` index row enforcing nothing.
- *
- * @throws {RatchetInitError} a row that is not a clause, a gate file name, and a reason.
+ * Rows of `tools/ts-promoted.tsv`; a missing or empty file promotes nothing.
+ * @throws {RatchetInitError} a malformed row (not a clause, gate file and reason), rather than skipping it.
  */
 export function readPromotedRows(fs: FileSystemPort, toolsRoot: string): readonly PromotedRow[] {
   const rows: PromotedRow[] = [];

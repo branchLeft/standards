@@ -1,12 +1,8 @@
 import type { Linter } from 'eslint';
 
 /**
- * A package published for other repos to consume — see
- * `docs/stacks/component-library.md`.
- *
- * The default-export ban is absolute here (LIB-4): a library has no framework
- * mandating a module shape, and a default export has no canonical name, so
- * every consumer picks their own.
+ * A package published for other repos to consume (`docs/stacks/component-library.md`).
+ * The default-export ban is absolute here (LIB-4): a default export has no canonical name.
  */
 export const library: Linter.Config[] = [
   {

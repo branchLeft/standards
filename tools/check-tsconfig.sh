@@ -31,15 +31,10 @@ tier_rank() {
   esac
 }
 
-# TS-1's floor: the boolean strictness/safety flags set by base.json plus
-# every tier up to and including $FLOOR_TIER, filtered to the flags that are
-# actually about type-safety strictness — `target`, `module`, `lib` and
-# similar shape/output settings from base.json are not what TS-1 is about and
-# a repo choosing its own is not a weakening.
-#
-# Reading the tier's own JSON files rather than hardcoding values here means
-# TS-1 tracks TS-4's floor automatically: raising FLOOR_TIER
-# raises what TS-1 requires too, with no second edit.
+# TS-1's floor: the boolean strictness and safety flags in base.json plus every
+# tier up to $FLOOR_TIER, filtered to type-safety flags (shape and output
+# settings are not TS-1's concern). Reading the tier JSON keeps TS-1 tracking
+# TS-4's floor, so raising FLOOR_TIER needs no second edit.
 floor_flags_json() {
   node - "$TSCONFIG_PKG_DIR" "$FLOOR_TIER" <<'NODE'
 const fs = require('fs');
@@ -322,15 +317,9 @@ main() {
   ratchet_summary
 }
 
-# TS-5 — every tracked .ts file must be compiled by at least one tsconfig in the
-# repo. This is the assertion a differently-shaped bad glob cannot defeat: it
-# compares what git tracks against what tsc genuinely loaded.
-#
-# "At least one", not "every one", because a repo legitimately has several
-# projects with disjoint scopes — a nested sub-project (shared-infra/mail,
-# website/infra) and a build config that narrows to the publishable surface
-# (components/tsconfig.build.json). Asserting per-project coverage reports all
-# three as failures and teaches people to ignore the gate.
+# TS-5: every tracked .ts file must be compiled by at least one tsconfig. It compares what
+# git tracks with what tsc loaded, so a bad glob cannot defeat it. "At least one", not "every":
+# nested projects and narrowed build configs are legitimate, and per-project coverage would teach people to ignore the gate.
 check_ts5() {
   local tsconfigs="$1" cfg dir tsc_bin union tracked missing skipped=0
   union=$(mktemp) || return 1

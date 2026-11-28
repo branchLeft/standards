@@ -49,11 +49,9 @@ export class SchemaDriftGate implements Gate {
     return raw === undefined ? DEFAULT_CONFIG_NAMES : splitThresholdList(raw);
   }
 
-  // Tracked, not merely present on disk — a config nobody committed can't
-  // widen what gets checked — and matched by basename so a nested
-  // `services/x/drizzle.config.ts` is found the same way a root one is. A
-  // monorepo may commit one config per service, each with its own
-  // `node_modules` and migrations folder, not only one at the repo root.
+  // Tracked, not merely on disk (an uncommitted config cannot widen the check), and matched
+  // by basename so `services/x/drizzle.config.ts` counts as a root one would. A monorepo may
+  // commit one config per service.
   private findConfigFiles(): readonly string[] {
     const names = new Set(this.configNames());
     return this.ratchet.trackedFiles
@@ -65,12 +63,9 @@ export class SchemaDriftGate implements Gate {
     return this.findConfigFiles().flatMap((configFile) => this.checkConfig(configFile));
   }
 
-  // Fails closed: no locally resolvable drizzle-kit, a non-zero exit, or no
-  // output at all is reported as unable to verify, never as silence —
-  // silence there would read as "no drift" and pass. A caller repo in the
-  // reusable workflow never has `node_modules`, so this must be checked
-  // before `npx` runs at all: falling through would fetch drizzle-kit from
-  // the network or stall until the job's own timeout.
+  // Fails closed: an unresolvable drizzle-kit, non-zero exit or no output is "unable to verify",
+  // never silence (which would read as no drift). Checked before `npx`, since a caller repo has
+  // no node_modules and falling through would fetch from the network.
   private checkConfig(configFile: string): readonly Finding[] {
     // The config's own directory — its `package.json`'s worth of
     // `node_modules`, whether hoisted to the repo root or local to it — not

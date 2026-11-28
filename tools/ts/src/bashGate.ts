@@ -4,9 +4,8 @@ import type { Gate, GateContext } from './gate.ts';
 import type { ProcessRunner } from './processRunner.ts';
 
 /**
- * Adapts an existing `tools/*.sh` gate so it runs unchanged through the
- * TypeScript audit — every gate in `standards-audit.sh`'s `GATES` and
- * `ADVISORY_GATES` arrays, until each is ported natively.
+ * Adapts an existing `tools/*.sh` gate to run unchanged through the TypeScript audit,
+ * until each is ported natively. Covers `standards-audit.sh`'s `GATES` and `ADVISORY_GATES`.
  */
 export class BashGate implements Gate {
   readonly id: string;

@@ -25,13 +25,10 @@ strip_bom() {
   fi
 }
 
-# Bypasses ratchet_finding entirely, deliberately. Exemption
-# (`.standardsignore`, an inline `standards-allow-next-line`) and mode
-# leniency (`.standards.mode: warn`) are correct for every other clause; both
-# are wrong for the one clause whose entire purpose is closing an exemption
-# that already exists — inject the salt at deploy, do not commit it. A
-# committed passphrase salt is a permanent public-secret exposure the instant
-# the repo goes public, so nothing here may turn it advisory or silence it.
+# Bypasses ratchet_finding on purpose. Exemptions and warn mode are right for
+# every other clause but wrong here: this clause exists to close an exemption.
+# The salt is injected at deploy and never committed; a committed salt is a
+# permanent public-secret exposure once the repo is public.
 pul12_finding() {
   local file="$1" line="$2" msg="$3"
   RATCHET_FAILURES=$((RATCHET_FAILURES + 1))
@@ -124,13 +121,10 @@ EOF
     grep -q 'PUL-12' <<< "$out" \
       && { echo "FAIL: blank secretsprovider with no salt was reported"; echo "$out"; exit 1; }
 
-    # The escape hatch itself — no secretsprovider, no encryptionsalt, but a
-    # real `secure:` ciphertext value already committed. This is exactly the
-    # shape docs/stacks/pulumi.md's salt-injected-at-deploy pattern commits:
-    # CI writes secretsprovider and encryptionsalt in only at deploy time and
-    # never commits them, so the tree PUL-12 sees never has either key. A
-    # ciphertext with no salt alongside it is not crackable, so this must
-    # PASS or the gate forbids the pattern it mandates.
+    # The escape hatch: no secretsprovider or encryptionsalt, but a real `secure:` ciphertext.
+    # That is the shape docs/stacks/pulumi.md's injected-at-deploy salt commits: CI writes the
+    # keys at deploy and never commits them. A ciphertext without its salt is not crackable,
+    # so this must PASS or the gate forbids the pattern it mandates.
     cat > Pulumi.production.yaml <<'EOF'
 config:
   proj:pw:

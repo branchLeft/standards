@@ -26,9 +26,8 @@ function taskLabel(task: AnsibleTask): string {
 }
 
 /**
- * ANS-3, ANS-8 and ANS-9, the parts of each that a task file shows on its
- * face. Advisory-only while the clauses stay `pending`; see
- * `ansibleGates.md` for what each clause leaves to ansible-lint and review.
+ * ANS-3, ANS-8 and ANS-9, the parts a task file shows on its face. Advisory; see
+ * `ansibleGates.md` for what ansible-lint and review decide instead.
  */
 export class AnsibleTaskGate implements Gate {
   readonly id = 'ansible-tasks';

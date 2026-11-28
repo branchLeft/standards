@@ -18,10 +18,8 @@ function todayFromClock(): number {
 }
 
 /**
- * SEC-5: an image-scan exemption, for a finding with no fix or a false
- * positive, carries its five parts, expires within 30 days and sits under a
- * CODEOWNERS owner. Advisory until the clause is on tools/ts-promoted.tsv; see
- * imageScanExemptionGate.md for the file shape and what this cannot judge.
+ * SEC-5: an image-scan exemption carries five parts, expires within 30 days, and has a
+ * CODEOWNERS owner. Advisory until promoted; see imageScanExemptionGate.md.
  */
 export class ImageScanExemptionGate implements Gate {
   readonly id = 'image-scan-exemptions';

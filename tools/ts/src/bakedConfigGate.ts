@@ -27,11 +27,8 @@ function looksDeploymentSpecific(value: string): boolean {
 }
 
 /**
- * CFG-2's scripted half: no Dockerfile `ENV` bakes in a URL, IP address or
- * hostname — the shape a deployment-specific value takes. The clause's
- * other half, "review of new Dockerfiles" for values this pattern can't
- * classify (a tenant name, an environment flag), stays a human check.
- * Stays `pending` — see bakedConfigGate.md.
+ * CFG-2's scripted half: no Dockerfile `ENV` bakes in a URL, IP or hostname; the
+ * "review of new Dockerfiles" half stays human. Stays `pending` (bakedConfigGate.md).
  */
 export class BakedConfigGate implements Gate {
   readonly id = 'baked-config';

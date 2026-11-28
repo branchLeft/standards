@@ -6,9 +6,8 @@ export interface StandardTestOptions {
   /** `jsdom` for anything rendering; `node` for pure logic and IaC helpers. */
   readonly environment?: TestEnvironment;
   /**
-   * Globs for every file coverage should account for — not just the files a
-   * test happens to import. Defaults suit `src/`-shaped repos; a repo with
-   * another layout must pass its own.
+   * Globs for every file coverage should account for, not just those a test imports.
+   * Defaults suit `src/`-shaped repos; another layout must pass its own.
    */
   readonly coverageInclude?: readonly string[];
   readonly coverageExclude?: readonly string[];
@@ -27,12 +26,10 @@ const DEFAULT_COVERAGE_EXCLUDE = [
   '**/node_modules/**',
   '**/dist/**',
 ];
-// Deliberately does not exclude `index.ts` as a barrel: in a single-file
-// package, index.ts is the whole implementation, and Vitest has no glob for
-// "re-exports only" that would tell the two apart. A barrel counted at 0% is
-// visible and fixable; a module silently dropped from the denominator is
-// neither. A repo whose index.ts genuinely is a re-export barrel excludes it
-// itself via `coverageExclude`.
+// Does not exclude `index.ts` as a barrel: in a single-file package it is the
+// whole implementation, and Vitest cannot tell the two apart. A barrel at 0% is
+// visible and fixable; a silently dropped module is neither. A repo whose
+// index.ts is a true re-export barrel excludes it via `coverageExclude`.
 
 const DEFAULT_TEST_EXCLUDE = [
   '**/node_modules/**',

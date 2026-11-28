@@ -25,11 +25,9 @@ function findReference(text: string): string | undefined {
   return REFERENCE.exec(blank(blank(text, URL_SPAN), VERSION_PIN))?.[0];
 }
 
-// The comment that trails code on a line (`x = 1; // see org/repo#N`). The
-// classifier only reads whole-line comments, so this is the one place a
-// trailing one is found. A `#` that is `$#` in shell is not a comment start.
-// A marker inside a string literal (`'// see ...'`) is not a comment: only a
-// marker preceded by an even number of quote characters counts.
+// The trailing comment on a code line (`x = 1; // see org/repo#N`): the classifier reads
+// only whole-line comments, so this is the one place a trailing one is found. A `$#` in
+// shell is not a comment start; a marker inside a string literal does not count.
 function trailingComment(line: string, style: CommentStyle): string | undefined {
   const marker = style === 'c' ? /\/\// : /(?<!\$)#/;
   const pattern = new RegExp(marker.source, 'g');

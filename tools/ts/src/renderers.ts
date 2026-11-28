@@ -1,11 +1,8 @@
 import type { Finding, FindingLevel } from './finding.ts';
 
-// Five levels a finding can carry, ranked worst-first: "error" and "warning"
-// are the ratchet's own (mode decides which); "advisory" is the fixed level
-// of a provisional-threshold reader, and reads the same as "warning" — both
-// mean "does not fail the build" — so it shares that display word; "info" is
-// a "nothing to read" case, kept visually distinct from "exempt" so an absent
-// report is never mistaken for a suppressed one.
+// Five levels, worst first: "error" and "warning" come from the ratchet ("mode" decides which);
+// "advisory" reads as "warning" (neither fails the build) but is a provisional-threshold level;
+// "info" means nothing to read, kept distinct from "exempt" so an absent report is not a suppressed one.
 function levelRank(level: FindingLevel): number {
   if (level === 'error') return 5;
   if (level === 'warning') return 4;

@@ -59,9 +59,8 @@ export function extractRunStepBodies(content: string): string {
 }
 
 /**
- * PY-2's real check: a pre-commit hook actually invokes `tool`, by its known
- * hook id or its known upstream `repo:` — not merely a comment mentioning the
- * tool's name.
+ * PY-2's real check: a pre-commit hook invokes `tool` by its hook id or upstream `repo:`,
+ * not merely mentions it in a comment.
  */
 export function preCommitRunsTool(content: string, tool: PythonTool): boolean {
   const stripped = stripYamlComments(content);
@@ -71,9 +70,8 @@ export function preCommitRunsTool(content: string, tool: PythonTool): boolean {
 }
 
 /**
- * PY-2's real check for CI: a workflow's `run:` step invokes `tool` — `ruff
- * check`/`ruff format`, or `mypy` (either bare or through `python -m`) — not
- * merely a comment or an unrelated key mentioning the tool's name.
+ * PY-2's CI check: a workflow's `run:` step invokes `tool` (`ruff check`/`ruff format`, or
+ * `mypy` bare or via `python -m`), not merely a comment or key that names it.
  */
 export function workflowRunsTool(content: string, tool: PythonTool): boolean {
   const runBodies = extractRunStepBodies(stripYamlComments(content));

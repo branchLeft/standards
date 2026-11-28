@@ -8,14 +8,8 @@ import { naming } from './naming.js';
 import { types } from './types.js';
 
 /**
- * The floor every branchLeft repo shares, and what LINT-1 means in practice:
- * the tree lints clean under this set. Composes with a stack preset:
- * `[...base, ...pulumi]`, `[...base, ...react, ...library, ...tests]`.
- *
- * `ignores` are deliberately not set here — they are genuinely repo-specific
- * (`.react-router` vs `storybook-static` vs `graphify-out`) and a shared union
- * would grow to cover directories a given repo does not have, hiding files it
- * should be checking.
+ * The floor every branchLeft repo shares (LINT-1). Composes with a stack preset,
+ * e.g. `[...base, ...pulumi]`. `ignores` stay per repo, or a shared union hides files.
  */
 export const base: Linter.Config[] = [
   js.configs.recommended,
@@ -60,14 +54,10 @@ export const base: Linter.Config[] = [
     },
   },
   {
-    // Two shapes the generic floor cannot forbid, because neither is this
-    // repo's choice to make: a root tool config (`eslint.config.js`,
-    // `vitest.config.ts`, …) whose loader imports the default export — there
-    // is no other API to hand it the config through — and a `.d.ts` ambient
-    // module declaration, whose export shape has to match the npm package it
-    // describes rather than anything authored here. A stack preset composed
-    // after this one can still narrow the exemption for its own stack; this
-    // is the floor's own framework-mandated shape, same as `reactApp`'s.
+    // Two shapes the generic floor cannot forbid: a root tool config whose loader
+    // imports the default export (no other API takes the config), and a `.d.ts`
+    // ambient module whose export shape must match the npm package. A stack preset
+    // can narrow this for its own stack; it is the floor's framework-mandated shape.
     files: ['**/*.config.@(js|cjs|mjs|ts|cts|mts)', '**/*.d.ts'],
     rules: { 'no-restricted-exports': 'off' },
   },

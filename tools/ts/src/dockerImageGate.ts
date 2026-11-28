@@ -19,10 +19,8 @@ const NUMERIC_USER_PATTERN = /^([1-9]\d*)(:\d+)?$/;
 const VARIABLE_ONLY_PATTERN = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/;
 
 /**
- * CON-3 and CON-4: every non-stage image reference (Dockerfile `FROM` and
- * Compose `image:`) is pinned by tag and digest, and the shipped stage runs
- * as a numeric non-root user. Both fail a build because they are listed in
- * tools/ts-promoted.tsv — see dockerImageGate.md.
+ * CON-3 and CON-4: every non-stage image reference (`FROM`, Compose `image:`) is pinned by
+ * tag and digest, and the shipped stage runs non-root. Both fail builds (dockerImageGate.md).
  */
 export class DockerImageGate implements Gate {
   readonly id = 'docker-image';

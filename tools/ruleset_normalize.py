@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
-"""Reduce a ruleset — committed payload or live API response — to a canonical form.
-
-The two sides are not directly comparable as written: the API adds `id`,
-`node_id`, `_links` and friends, fills in `parameters: null` on valueless rules
-and `actor_id` on bypass actors, and neither side guarantees an order for rules,
-status-check contexts or actors.
-
-A live read made without admin rights omits `bypass_actors` (or, defensively,
-returns null). That is unknown, not none: with `--live` it is canonicalised to
-UNKNOWN_BYPASS so the audit shows it as drift instead of comparing it as an
-empty list and reporting no drift. A committed payload that omits the key means
-no bypass actor.
-
-Usage: ruleset_normalize.py [--live] < ruleset.json | --self-test
+"""Reduce a ruleset to canonical form: a live read without admin rights omits bypass_actors,
+which is UNKNOWN_BYPASS, never none. Usage: ruleset_normalize.py [--live] < ruleset.json | --self-test
 """
 
 import json

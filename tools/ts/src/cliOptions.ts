@@ -4,22 +4,15 @@ export interface CliOptions {
   readonly mode?: RatchetMode | undefined;
   readonly json: boolean;
   /**
-   * Skips the bash-script gates that a caller's own `standards.yml` already
-   * runs directly. Without this, an audit run from a caller's checkout would
-   * spawn every one of those scripts a second time and could fail the job on
-   * a finding the direct run already decided — a decision that belongs to
-   * that direct run alone. The name is historical: the TypeScript gates still
-   * run, and one whose clause is in `tools/ts-promoted.tsv` fails the run.
+   * Skips the bash gates a caller's standards.yml already runs directly, so an audit from a
+   * caller's checkout does not run them twice. TypeScript gates still run; promoted ones fail.
    */
   readonly advisoryOnly: boolean;
 }
 
 /**
- * Parses `audit.ts`'s CLI surface. Pulled out of `bin/audit.ts` so it is
- * testable without `main()`'s process-exit side effects.
- *
- * @throws {Error} an unrecognised option, or a `--mode` value other than
- *   `warn`/`enforce`.
+ * Parses `audit.ts`'s CLI surface, outside `bin/audit.ts` so it is testable without `main()`.
+ * @throws {Error} an unrecognised option, or a `--mode` other than `warn`/`enforce`.
  */
 export function parseCliOptions(argv: readonly string[]): CliOptions {
   let mode: RatchetMode | undefined;

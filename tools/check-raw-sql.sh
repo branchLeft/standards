@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # DB-1: raw SQL outside the ORM in application code, found by the shape of a
-# string. Database tooling is out of scope: tools/check-raw-sql.md.
-#
-# Usage:
-#   check-raw-sql.sh [--mode warn|enforce] [--json] [--self-test]
+# string. Database tooling is out of scope (tools/check-raw-sql.md).
+# Usage: check-raw-sql.sh [--mode warn|enforce] [--json] [--self-test]
 
 # shellcheck disable=SC2094  # ratchet_finding writes to stdout; the tooling file is only ever read
 
@@ -637,10 +635,9 @@ check_slow_start() {
 
 run_scan_self_tests() {
   local base="$1/scan-cases"
-  # Git exports GIT_INDEX_FILE and GIT_DIR to a hook. These cases run the gate and
-  # git from this shell, so inherited they point both at the repository being
-  # committed instead of the synthetic trees. The fixture subshells clear them
-  # through ratchet_scratch_repo_init; this shell has to as well.
+  # Git exports GIT_INDEX_FILE and GIT_DIR to a hook; inherited here they would point the
+  # cases at the repository being committed. The fixtures clear them via ratchet_scratch_repo_init;
+  # this shell must too.
   # shellcheck disable=SC2046
   unset $(git rev-parse --local-env-vars)
   STANDIN_REAL_AWK=$(command -v awk)

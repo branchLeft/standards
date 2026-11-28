@@ -11,11 +11,9 @@ const DEFAULT_PATTERNS: readonly string[] = [
 ];
 const SCOPE_PATTERN = /\.(sh|py|md)$|^\.github\/workflows\/.*\.ya?ml$|(^|\/)\.?gitconfig$/;
 
-// Ways to switch signing off that a fixed literal cannot name: they apply
-// whatever the configured list says. The environment form sets the key on one
-// line and the value on the next, so the key line alone is the signal; the
-// ini and `git config` forms cover a `.gitconfig` edited in place or through
-// `--file`; the `sed` form rewrites or deletes the setting.
+// Ways to switch signing off that a fixed literal cannot name: they apply whatever the
+// configured list says. The env form sets key and value on separate lines, so the key
+// line alone is the signal; the ini, `git config --file` and `sed` forms cover the rest.
 const OFF_VALUE = String.raw`\b(?:false|no|off|0)\b`;
 const NOT_SED_SEGMENT = String.raw`[^/\n]*`;
 const STRUCTURAL_PATTERNS: readonly RegExp[] = [

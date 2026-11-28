@@ -18,10 +18,8 @@ function stepContaining(lines: readonly string[], needle: string): readonly stri
 }
 
 /**
- * What stops the reusable workflow's TypeScript audit step from failing the
- * job on a promoted gate: an empty result means it can. Comment lines are
- * dropped first, so a comment naming the command cannot stand in for the line
- * that runs it.
+ * Stops the reusable workflow's TypeScript audit step failing on a promoted gate: an empty
+ * result means it can. Comment lines are dropped first, so a comment cannot stand in for a run.
  */
 export function auditStepProblems(workflowText: string): readonly string[] {
   const live = workflowText.split('\n').filter((line) => !/^\s*#/.test(line));

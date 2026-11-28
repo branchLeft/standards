@@ -1,7 +1,6 @@
 /**
- * A minimal Dockerfile parser: enough to read instructions, their arguments
- * and multi-stage `FROM ... AS name` boundaries. No plugin syntax, no
- * `ARG`-in-`FROM` substitution, no heredocs — see dockerfile.md.
+ * A minimal Dockerfile parser: instructions, their arguments and multi-stage `FROM ... AS name`
+ * boundaries. No plugin syntax, no `ARG`-in-`FROM` substitution, no heredocs (dockerfile.md).
  */
 export interface DockerInstruction {
   readonly line: number;
@@ -26,12 +25,9 @@ function stripLeadingFlags(instructionArguments: string): string {
   return instructionArguments.replace(LEADING_FLAGS_PATTERN, '');
 }
 
-// Comments and continuations interact: a `#`-prefixed line in the middle of
-// a `\`-continued instruction contributes nothing, but — unlike a comment
-// ending a real instruction — it does not end the continuation either.
-// BuildKit ignores such lines and keeps joining; treating them as a hard
-// stop (as a naive per-line check would) splits the rest of the shell
-// command into a bogus new "instruction".
+// A `#` line inside a `\`-continued instruction contributes nothing, yet does not end the
+// continuation: BuildKit ignores it and keeps joining. Treating it as a hard stop would
+// split the rest of the shell command into a bogus new instruction.
 function joinContinuations(content: string): readonly { text: string; line: number }[] {
   const rawLines = content.split('\n');
   const joined: { text: string; line: number }[] = [];

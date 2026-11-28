@@ -18,9 +18,8 @@ function isDebianSlimFallback(image: string): boolean {
 }
 
 /**
- * CON-1: a Dockerfile's shipped stage builds on a hardened or Debian-slim
- * base. Always advisory: the hardened-image prefixes are still a placeholder
- * and nothing in the fleet uses one. See hardenedBaseGate.md.
+ * CON-1: a Dockerfile's shipped stage builds on a hardened or Debian-slim base. Always
+ * advisory: the hardened prefixes are a placeholder and nothing uses one. See hardenedBaseGate.md.
  */
 export class HardenedBaseGate implements Gate {
   readonly id = 'hardened-base';

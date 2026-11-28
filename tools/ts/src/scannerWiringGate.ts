@@ -60,10 +60,8 @@ function missingPhrase(reading: ToolWiring, tool: string): string {
 }
 
 /**
- * SEC-7, SEC-9 and CRED-11: the scanners the security clauses name are
- * actually wired into a repo's pre-commit configuration and CI. All three
- * stay `pending` in docs/index.md and every finding is `advisory`; see
- * scannerWiringGate.md for what counts as wired and what this cannot see.
+ * SEC-7, SEC-9 and CRED-11: the named scanners are wired into pre-commit and CI. All stay
+ * `pending` and advisory; see scannerWiringGate.md for what counts as wired.
  */
 export class ScannerWiringGate implements Gate {
   readonly id = 'scanner-wiring';

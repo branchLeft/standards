@@ -34,9 +34,8 @@ function matchesPattern(normalizedPath: string, pattern: string): boolean {
 }
 
 /**
- * SEC-11: no agent transcript, prompt record or memory file is committed.
- * Stays `pending` in docs/index.md and every finding is `advisory`; see
- * agentRecordPathGate.md for the path vocabulary and what it cannot see.
+ * SEC-11: no agent transcript, prompt record or memory file is committed. Stays
+ * `pending`; findings are `advisory`. See agentRecordPathGate.md.
  */
 export class AgentRecordPathGate implements Gate {
   readonly id = 'agent-record-paths';

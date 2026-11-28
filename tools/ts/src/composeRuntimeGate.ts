@@ -10,11 +10,8 @@ const DOCKER_SOCKET_PATTERN = /docker\.sock/;
 const NO_NEW_PRIVILEGES = 'no-new-privileges:true';
 
 /**
- * CON-5 and CON-6: every service runs a read-only root filesystem, drops
- * every Linux capability (adding back only named ones), sets
- * `no-new-privileges`, and never runs `privileged` or mounts the Docker
- * socket. Both fail a build because they are listed in
- * tools/ts-promoted.tsv — see composeRuntimeGate.md.
+ * CON-5 and CON-6: read-only root filesystem, all Linux capabilities dropped (named ones
+ * added back), `no-new-privileges`, never `privileged` or the Docker socket. Both fail builds.
  */
 export class ComposeRuntimeGate implements Gate {
   readonly id = 'compose-runtime';

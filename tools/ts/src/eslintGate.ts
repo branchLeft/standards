@@ -64,12 +64,9 @@ function isEslintMessage(value: unknown): value is EslintMessage {
   return typeof value === 'object' && value !== null;
 }
 
-// ARCH-4, ARCH-7, NAM-1, NAM-2, TYP-1, TYP-2, ERR-1, ERR-2, ERR-3, DB-3: every
-// lint-encoded clause already has an ESLint rule but no finding-format
-// wrapper. This gate runs the consuming repo's own ESLint and maps each
-// `ruleId` onto the clause it evidences — see eslintGate.md for the command
-// choice and the fail-open/fail-closed split. All ten clauses stay `pending`;
-// this is advisory evidence, not the auto-enforcement flip.
+// ARCH-4, ARCH-7, NAM-1, NAM-2, TYP-1, TYP-2, ERR-1, ERR-2, ERR-3, DB-3: each has an ESLint
+// rule but no finding wrapper. This runs the repo's own ESLint and maps each `ruleId` to its
+// clause (eslintGate.md for command choice and fail-open/closed). All stay `pending`: advisory.
 export class EslintGate implements Gate {
   readonly id = 'eslint';
   readonly clauses: readonly string[] = CLAUSES;
@@ -94,13 +91,9 @@ export class EslintGate implements Gate {
     return isBinaryInstalled(this.fs, this.ratchet.root, 'eslint');
   }
 
-  // No config: reports nothing — a repo that has not adopted ESLint is not
-  // evidence of anything, good or bad. Config present but no resolvable
-  // eslint binary is a different case entirely: an audit step that runs
-  // before `install`, or a broken environment, would otherwise pass every
-  // lint-encoded clause clean by never having checked it — the exact "all
-  // clear needs a control case" failure. That fails closed instead, the same
-  // as an unparsable run.
+  // No config: reports nothing, since not adopting ESLint is not evidence either way.
+  // Config present but no resolvable eslint binary fails closed: otherwise an unrun
+  // lint clause would pass clean by never having checked it. An unparsable run too.
   run(_context: GateContext): readonly Finding[] {
     if (!this.hasConfig()) {
       return [];

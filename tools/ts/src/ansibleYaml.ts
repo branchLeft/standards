@@ -39,12 +39,8 @@ function headerKeyIndent(prefix: string): number {
 }
 
 /**
- * Makes Ansible YAML readable by the Compose-shaped parser: a block scalar
- * (`key: |`, `key: >-`) or a plain or quoted scalar that continues onto more
- * lines has its body blanked and its value replaced by `MULTILINE_SCALAR`, and
- * `---` / `...` markers are blanked. Line count is unchanged, so every node
- * still carries its real source line. The scalar's text is lost on purpose;
- * no ANS reader looks inside one.
+ * Blanks a multi-line scalar's body (its value becomes `MULTILINE_SCALAR`) and `---`/`...`
+ * markers, keeping line count so nodes still carry their real lines. ANS readers never need the text.
  */
 export function neutraliseBlockScalars(content: string): string {
   const lines = content.split('\n');
@@ -222,13 +218,8 @@ function flowMapOf(text: string, line: number): YamlMapNode | undefined {
 }
 
 /**
- * Replaces every scalar that spells a flow map (`{a: 1, b: {c: 2}}`) with the
- * map it spells, and removes the key `markFlowMaps` added. Each key and value
- * carries the line the flow map began on. The parser keeps a flow map's text
- * as a scalar; without this, every ANS reader that looks inside a map sees a
- * valid flow-style file as missing its keys. A quoted string that is itself
- * written as `{...}` is read as a map too: its quotes are gone by then. A
- * template (`{{ ... }}`) is never read as a map.
+ * Replaces each scalar spelling a flow map (`{a: 1}`) with that map, so ANS readers
+ * see its keys. A quoted `{...}` string counts as a map; a template never does.
  */
 export function expandFlowMaps(node: YamlNode): YamlNode {
   if (node.kind === 'scalar') {

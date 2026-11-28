@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# Refuses a new pipe into grep -q in a script that sets pipefail.
-#
-# grep -q exits at its first match while the producer may still be writing.
-# The producer then takes SIGPIPE, and pipefail makes the whole pipeline fail
-# although the match was found. An assertion built that way reads a passing
-# check as failing (|| { FAIL }) or a broken one as passing (&& { FAIL }), and
-# only on large output, so it flakes. A here-string has no producer to signal:
-# grep -q PATTERN <<< "$out".
-#
-# Usage: check_pipefail_grep.sh [tools-dir [baseline-file]]
-#   tools-dir      scanned recursively for *.sh (default: the tools/ above this file)
-#   baseline-file  lines of "<path under tools-dir> <count>": how many such lines
-#                  that script may still hold (default: pipefail-grep-q.baseline
-#                  beside this file)
-# A count that differs from its baseline in either direction fails. A rise is a
-# new pipe; a fall means the baseline must be lowered in the same change.
+# Refuses a new pipe into `grep -q` in a script that sets pipefail: grep -q exits
+# at its first match, SIGPIPE fails the pipeline, and a pass reads as a failure
+# (or a broken check as a pass). Use a here-string instead.
+# Usage: check_pipefail_grep.sh [tools-dir [baseline-file]]; a count off baseline fails.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

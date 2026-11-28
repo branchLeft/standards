@@ -8,11 +8,8 @@ import {
 } from './workflowSteps.ts';
 
 /**
- * Whether a CI file puts a tool where it can fail the build:
- * - `wired`: some step runs it and nothing stops that step failing the job;
- * - `neutralised`: it is run, but only where a failure is swallowed or the
- *   step never runs (`|| true`, `continue-on-error: true`, `if: false`);
- * - `absent`: nothing runs it.
+ * Whether CI can fail the build on a tool: `wired` (run, and a failure stops the job),
+ * `neutralised` (run, but a failure is swallowed or the step never runs), or `absent`.
  */
 export type ToolWiring = 'wired' | 'neutralised' | 'absent';
 
@@ -197,10 +194,8 @@ function unitWiring(unit: Unit, markers: readonly string[]): ToolWiring {
 }
 
 /**
- * Whether `normalized` (see `normalizeWorkflowText`) wires in a tool where a
- * failure of it fails the build. Text whose steps cannot be split out, such
- * as a flow-style `steps: [...]`, is read by its mentions alone, as it always
- * was, since nothing is known about its keys.
+ * Whether `normalized` wires a tool where its failure fails the build. Text whose steps cannot
+ * be split out (a flow-style `steps: [...]`) is read by its mentions alone.
  */
 export function toolWiring(normalized: string, markers: readonly string[]): ToolWiring {
   const units = wiringUnits(normalized);

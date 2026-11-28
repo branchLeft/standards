@@ -3,10 +3,8 @@ import jsxA11y from 'eslint-plugin-jsx-a11y';
 import type { ESLint, Linter } from 'eslint';
 
 /**
- * Pull a plugin's recommended rules without depending on which config key it
- * publishes them under. jsx-a11y moved from `configs` to `flatConfigs` and
- * react-hooks renamed `recommended` to `recommended-latest`; reading the rules
- * directly survives both, where spreading an exported config object does not.
+ * Pulls a plugin's recommended rules without depending on the key it publishes them
+ * under (jsx-a11y and react-hooks have renamed theirs); reading the rules survives both.
  */
 function recommendedRules(plugin: {
   readonly configs?: Record<string, { readonly rules?: Linter.RulesRecord }>;
@@ -21,12 +19,8 @@ function recommendedRules(plugin: {
 }
 
 /**
- * Shared React rules for both applications and libraries.
- *
- * `jsx-a11y` is included rather than left to the axe assertions: it catches the
- * static mistakes (a missing alt, a click handler on a div, a label with no
- * control) at edit time, where axe only catches them once something renders the
- * component. The two are complementary — see `docs/stacks/react-app.md` APP-4.
+ * Shared React rules for applications and libraries. `jsx-a11y` catches static
+ * mistakes at edit time; axe only catches them once rendered (`docs/stacks/react-app.md` APP-4).
  */
 export const react: Linter.Config[] = [
   {

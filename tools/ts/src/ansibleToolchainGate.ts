@@ -66,10 +66,8 @@ const joinModuleArrays = (text: string): string =>
   });
 
 /**
- * ANS-2's `requires-python` and mypy-override checks, and ANS-4: the
- * toolchain and collections pinned to exact versions, and the pre-commit
- * ansible-lint `rev` equal to the pinned version. Advisory-only while the
- * clauses stay `pending`; see `ansibleGates.md`.
+ * ANS-2's `requires-python` and mypy-override checks, and ANS-4 (exact pins, and the
+ * pre-commit ansible-lint `rev` equal to the pin). Advisory; see `ansibleGates.md`.
  */
 export class AnsibleToolchainGate implements Gate {
   readonly id = 'ansible-toolchain';

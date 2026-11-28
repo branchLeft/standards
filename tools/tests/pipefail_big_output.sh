@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Regression test. An assertion written as a printf of
-# the output piped into a grep with -q takes SIGPIPE when grep exits at an early
-# match on large output, and under pipefail the pipeline then reports failure
-# although the match is there. This runs the here-string form that the
-# self-tests use, on 200 KiB of output with the match on line 1, repeated so that
-# one lucky scheduling cannot pass it. A missing pattern must still be refused.
+# Regression test: an assertion written as a printf piped into `grep -q` takes SIGPIPE
+# on large output, so pipefail reports failure though the match is there. This runs the
+# here-string form on 200 KiB of output (the match on line 1, repeated); a missing pattern must still be refused.
 set -uo pipefail
 
 assert_found() { # output pattern: grep's status, as a self-test assertion takes it

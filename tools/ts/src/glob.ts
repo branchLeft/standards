@@ -3,10 +3,8 @@
 const REGEX_SPECIAL = /[.+^${}()|[\]\\]/g;
 
 /**
- * True when `path` matches `glob`, with the same semantics as
- * `ratchet_glob_matches`: a doubled `**` collapses to a single `*` first, and
- * `*` then matches across `/` — a shell `case` pattern, not a pathname
- * expansion.
+ * True when `path` matches `glob`, as `ratchet_glob_matches` does: a doubled `**` first
+ * collapses to `*`, and `*` then matches across `/` (a shell `case` pattern).
  */
 export function matches(glob: string, path: string): boolean {
   const collapsed = collapse(glob);
@@ -22,10 +20,8 @@ export function collapse(glob: string): string {
 const WILDCARD_CHARS = /[*?[]/;
 
 /**
- * A DB-1 scope-declaration line (`.standards-db-tooling`) that grants no
- * legitimate declaration. Returns the reason if `glob` must be refused, or
- * `undefined` if it is fine. A faithful port of
- * `ratchet_db_tooling_refused_reason`: tools/lib/ratchet.sh, check-raw-sql.md.
+ * The reason a DB-1 scope-declaration line (`.standards-db-tooling`) is refused, or
+ * `undefined` if fine. A port of `ratchet_db_tooling_refused_reason` (tools/lib/ratchet.sh).
  */
 export function databaseToolingRefusedReason(glob: string): string | undefined {
   const collapsed = collapse(glob);

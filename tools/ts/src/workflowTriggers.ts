@@ -65,10 +65,8 @@ function triggersOfBlock(lines: readonly string[], start: number): readonly stri
 }
 
 /**
- * The event names a workflow's top-level `on:` lists, in any of YAML's three
- * spellings (scalar, flow collection, block mapping or sequence). Takes text
- * already through `normalizeWorkflowText`. A `workflow_call` workflow runs
- * whenever its caller does, which {@link runsOnEvent} accounts for.
+ * The event names in a workflow's top-level `on:`, in any of YAML's three spellings (text
+ * already through `normalizeWorkflowText`). {@link runsOnEvent} accounts for `workflow_call`.
  */
 export function workflowTriggers(normalized: string): ReadonlySet<string> {
   const lines = normalized.split('\n');

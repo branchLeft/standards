@@ -2,9 +2,8 @@ import type { Linter } from 'eslint';
 import sonarjs from 'eslint-plugin-sonarjs';
 
 /**
- * One class per file — `docs/architecture.md`. `max-classes-per-file` counts
- * class nodes only, so an interface sharing a file with its one
- * implementation is already exempt for free.
+ * One class per file (`docs/architecture.md`). The rule counts class nodes
+ * only, so an interface beside its one implementation is already exempt.
  */
 export const architecture: Linter.Config[] = [
   {
@@ -13,11 +12,9 @@ export const architecture: Linter.Config[] = [
     },
   },
   {
-    // Cognitive complexity, capped at 15 — `docs/architecture.md`. The owner
-    // approved the LGPL-3.0-only `eslint-plugin-sonarjs` on the condition it
-    // is never shipped: it is a peerDependency here, installed as a
-    // devDependency by each consuming repo, never a `dependency` of this
-    // package.
+    // Cognitive complexity, capped at 15 (`docs/architecture.md`). The owner approved
+    // the LGPL-3.0-only `eslint-plugin-sonarjs` only if never shipped: a peerDependency
+    // here, installed as a devDependency by each consuming repo.
     plugins: { sonarjs },
     rules: {
       'sonarjs/cognitive-complexity': ['error', 15],
