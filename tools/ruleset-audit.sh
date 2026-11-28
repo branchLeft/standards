@@ -137,12 +137,9 @@ for repo in "${repos[@]}"; do
   for payload in "$RULESETS/${repo}"/*.json; do
     [ -e "$payload" ] || continue
     want_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
-    # An unreadable listing is this repo's ERROR, not a crash. The parser raises
-    # ValueError (not JSON), RecursionError (nested too deeply) or, for JSON
-    # that is not a list of named rulesets, TypeError or KeyError; each is a
-    # non-zero exit from the parser, caught by the `|| id_rc` below (without it
-    # `set -e` ends the audit here with a traceback, so the repos after this
-    # one are never looked at). The traceback is not shown: the listing is.
+    # An unreadable listing is this repo's ERROR, not a crash. The `|| id_rc`
+    # catches the parser's non-zero exit; without it `set -e` ends the audit and
+    # the later repos are never checked. The listing is shown, not the traceback.
     id_rc=0
     id=$(printf '%s' "$live" | python3 -c '
 import json, sys

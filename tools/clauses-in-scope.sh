@@ -14,11 +14,9 @@ DEFAULT_ROOT="$(cd "$HERE/.." && pwd)"
 
 BANNER='clauses-in-scope: discovery only — this suggests which standards clauses a diff may touch. It does not gate anything, and matching nothing here does not mean a diff is clean. tools/*.sh and the reusable workflow remain the enforcement.'
 
-# clause<TAB>gate, one row per indexed clause. Deliberately not sourced from
-# check-clause-index.sh's own index_rows(): that file is a script, not a
-# library, and sourcing it runs a full check_index() as a side effect of the
-# case statement at its end. This is a narrow, independent read of the same
-# two columns, in the same column position that awk parse already relies on.
+# clause<TAB>gate, one row per indexed clause. Not sourced from check-clause-index.sh's
+# index_rows(): sourcing that script runs check_index() via its case statement. This is
+# a narrow, independent read of the same two columns.
 index_gates() {
   awk -F'|' '
     /^\|/ {
@@ -244,13 +242,10 @@ EOF
       printf 'uses: x@y # vZ\n' > .github/workflows/new.yml
       git add -A
     )
-    # Git exports GIT_DIR and friends to every hook it runs, pre-commit
-    # included — inherited here, they would point ratchet_init's git calls
-    # at the repo this test is itself being committed to rather than the
-    # scratch one, the same trap tools/lib/ratchet.sh's own
-    # ratchet_scratch_repo_init() documents. The unset inside the setup
-    # subshell above does not reach this command substitution, a separate
-    # subshell — it has to be repeated here.
+    # Git exports GIT_DIR and friends to every hook it runs, pre-commit included.
+    # They would point ratchet_init at the repo being committed, not the scratch
+    # one (see ratchet_scratch_repo_init). The unset in the setup subshell does
+    # not reach this separate command substitution, so repeat it here.
     out=$(
       unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
             GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX

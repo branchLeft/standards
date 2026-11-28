@@ -11,11 +11,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ratchet.sh
 . "$HERE/lib/ratchet.sh"
 
-# A UTF-8 BOM at byte zero of the file shifts whatever key opens it off
-# column zero. Pulumi's own YAML parser strips it and reads the salt
-# normally — a "UTF-8 with BOM" editor save reproduces one by accident — so a
-# check anchored at column zero must strip it too, or a BOM-prefixed salt
-# reads as clean while Pulumi decrypts it exactly as before.
+# A UTF-8 BOM at byte zero shifts the key off column zero. Pulumi's YAML parser
+# strips it and reads the salt normally, so a column-zero check must strip it too,
+# or a BOM-prefixed salt reads as clean.
 BOM=$'\xef\xbb\xbf'
 strip_bom() {
   if [ "$(head -c 3 -- "$1" 2>/dev/null)" = "$BOM" ]; then
@@ -42,12 +40,9 @@ pul12_finding() {
 scan_stack_config() {
   local f="$1" ln
 
-  # The salt, matched case-insensitively. The raw bytes are an offline oracle
-  # whatever case wraps the key — even where a mangled key means Pulumi's own
-  # parser would not read this exact line, a leftover from a half-done
-  # migration is still crackable. This is the only thing PUL-12 checks: the
-  # provider a stack config names or omits is not a security decision on its
-  # own, only the salt is.
+  # The salt is matched case-insensitively and is an offline oracle whatever
+  # wraps the key, so a leftover from a half-done migration still counts. PUL-12
+  # checks only the salt; the provider a stack config names is not a decision.
   while IFS=: read -r ln _; do
     [ -n "$ln" ] && pul12_finding "$f" "$ln" \
       "committed encryptionsalt — an offline passphrase oracle once this file is public; inject it at deploy time from a GitHub Actions secret instead"
@@ -174,11 +169,9 @@ EOF
     rm Pulumi.yaml
     git add -A && git commit -qm rm-project-file
 
-    # Finding 1 — a UTF-8 BOM shifts encryptionsalt off column zero. Pulumi
-    # strips the BOM and reads the salt normally, so a check that does not do
-    # the same reads a live oracle as clean. The BOM only ever occurs at byte
-    # zero of the file, so encryptionsalt has to be the first line for this
-    # fixture to exercise the real defect.
+    # Finding 1: a BOM shifts encryptionsalt off column zero. Pulumi strips it and
+    # reads the salt normally, so a check that does not reads a live oracle as
+    # clean. The BOM occurs only at byte zero, so the salt must be line one here.
     printf '\xef\xbb\xbfencryptionsalt: v1:9x0abc123==:v1:def456==\n' > Pulumi.production.yaml
     printf 'secretsprovider: gcpkms://projects/p/locations/global/keyRings/r/cryptoKeys/k\n' >> Pulumi.production.yaml
     git add -A && git commit -qm bom-salt

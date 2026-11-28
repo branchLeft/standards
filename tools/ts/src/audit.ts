@@ -85,9 +85,8 @@ export const COVERED_CLAUSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The subset of `COVERED_CLAUSES` produced only by the bash scripts in `bin/audit.ts`'s
- * `GATE_NAMES`. `--advisory-only` skips those scripts, so their staleness cannot be computed
- * in that mode: their findings, exempt ones included, are absent rather than clean.
+ * Clauses produced only by the bash gates in `GATE_NAMES`. `--advisory-only`
+ * skips those, so their findings are absent rather than clean.
  */
 export const GATE_ONLY_CLAUSES: ReadonlySet<string> = new Set([
   'TS-2',

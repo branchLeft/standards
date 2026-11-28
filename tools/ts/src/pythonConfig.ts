@@ -25,11 +25,9 @@ const MYPY_STRICT = /^\s*strict\s*=\s*(true|True)\s*$/m;
 const MYPY_PYTHON_VERSION = /python_version\s*=\s*"?([0-9]+\.[0-9]+)"?/;
 const MYPY_SECTION_HEADER = /^\s*\[mypy\]\s*$/gm;
 
-// Everything from a `[tool.<prefix>...]` heading up to the next `[...]`
-// heading — a plain line scan rather than a real TOML parser, like
-// `migrationClassifier.ts`'s statement splitter. `prefix` is `tool.ruff` or
-// `tool.mypy`; a bare `[tool.ruff]` and a nested `[tool.ruff.lint]` both
-// count as the tool's own section.
+// Everything from a `[tool.<prefix>...]` heading to the next `[...]` heading.
+// A line scan, not a TOML parser (like migrationClassifier.ts). A bare
+// `[tool.ruff]` and a nested `[tool.ruff.lint]` both count as the tool's section.
 function extractToolSection(pyprojectText: string, prefix: string): string {
   const collected: string[] = [];
   let inSection = false;
@@ -80,10 +78,8 @@ function hasMypyDuplicateSection(mypyConfigText: string | undefined): boolean {
 }
 
 /**
- * The floor version `requires-python` names — the first `major.minor` it
- * mentions, which is correct for every operator this repo's fleet uses
- * (`>=3.11`, `^3.11`, `~=3.11`, `>=3.11,<4.0`): the lower bound always comes
- * first. Returns `undefined` where nothing looks like a version.
+ * The floor `requires-python` names: its first `major.minor`, since the lower
+ * bound comes first. Undefined where nothing looks like a version.
  */
 export function requiresPythonFloor(requiresPython: string): string | undefined {
   return /([0-9]+\.[0-9]+)/.exec(requiresPython)?.[1];

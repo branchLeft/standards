@@ -141,9 +141,8 @@ function hasContinuation(lines: readonly string[], from: number, keyIndent: numb
 }
 
 /**
- * The key `markFlowMaps` gives a flow map that opens a line (a whole document
- * or a list item), so the block parser reads it as the value of a one-key map
- * that `expandFlowMaps` then removes.
+ * The key `markFlowMaps` gives a line-leading flow map, so the block parser
+ * reads it as a one-key map that `expandFlowMaps` then removes.
  */
 export const FLOW_MAP_SENTINEL = '__flow_map__';
 
@@ -151,10 +150,8 @@ export const FLOW_MAP_SENTINEL = '__flow_map__';
 const FLOW_MAP_LINE_START = /^(\s*(?:-\s+)*)\{(?![{%#])/;
 
 /**
- * Gives a flow map that begins a line (a whole document, or a list item) a
- * key to be the value of, so the block parser does not take its first colon
- * for a key. A line inside a flow collection that spans several lines is left
- * alone. Line count is unchanged.
+ * Gives a line-leading flow map a key to be the value of, so the block parser
+ * does not take its first colon for a key. Line count is unchanged.
  */
 export function markFlowMaps(content: string): string {
   let depth = 0;

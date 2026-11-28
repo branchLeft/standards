@@ -136,18 +136,16 @@ const APPLY_STEP =
   /\bpulumi\s+up\b|\bterraform\s+apply\b|\btofu\s+apply\b|\bansible-playbook\b|\bkubectl\s+(apply|rollout)\b|\bhelm\s+(upgrade|install)\b|\bbranchleft-deploy\b|\bdocker\s+(compose\s+up|stack\s+deploy)\b|\bcommand:\s*['"]?up\b/;
 
 /**
- * True when a job body runs a command that rolls a change out, as opposed to
- * one that only plans or previews it. Matched against `run:` text and the
- * `command:` input of a `uses:` step, so it is given both.
+ * True when a job body runs a command that rolls a change out, not one that
+ * only plans. Matched against `run:` text and `uses:` `command:` input.
  */
 export function hasApplyStep(runText: string): boolean {
   return APPLY_STEP.test(runText);
 }
 
 /**
- * Splits a job body into its `steps:` entries by indentation, in the same
- * no-YAML-parser spirit as `splitWorkflowJobs`. A job with no `steps:` key (a
- * reusable-workflow call) comes back as one entry holding the whole body.
+ * Splits a job body into its `steps:` entries by indentation, like
+ * `splitWorkflowJobs`. No `steps:` key (a reusable-workflow call) yields the whole body.
  */
 export function splitJobSteps(body: string): readonly string[] {
   const lines = body.split('\n');
@@ -192,9 +190,8 @@ function hasWorkingCommand(runBody: string): boolean {
 }
 
 /**
- * True when a step executes something: a `uses:`, or a `run:` with at least one
- * command that does work. A step that only carries a `name:` (or an `if:`,
- * `env:`), or whose `run:` only echoes, sleeps or succeeds, does nothing.
+ * True when a step executes something: a `uses:`, or a `run:` with a working
+ * command. A `run:` that only echoes, sleeps or succeeds does nothing.
  */
 export function stepRunsSomething(step: string): boolean {
   return STEP_USES_KEY.test(step) || hasWorkingCommand(extractRunStepBodies(step));

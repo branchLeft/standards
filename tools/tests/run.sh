@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Drives every gate's --self-test plus the fixture matrix.
-#
-# Run this after touching anything in tools/. A matcher that silently stops
-# matching reports a clean run, which is worse than reporting a failure — the
-# self-tests are what make a green gate mean something.
+# Drives every gate's --self-test plus the fixture matrix. Run after touching
+# tools/: a matcher that silently stops matching reports a clean run, worse than
+# a failure. The self-tests make a green gate mean something.
 
 set -uo pipefail
 
@@ -159,10 +157,8 @@ echo "docs:"
 run "clause index agrees"  bash "$TOOLS/check-clause-index.sh"
 
 # A pipe into grep -q takes SIGPIPE on large output and reports a false result
-# under pipefail. The lint refuses a new pipe in a pipefail script, and its
-# baseline names the ones not yet converted. The fixtures show it red on a pipe
-# and green on a here-string; the regression runs a here-string assertion on
-# 300 KiB of output with an early match.
+# under pipefail. The lint refuses new such pipes; its baseline names the rest.
+# The fixtures show a pipe red and a here-string green; the regression covers 300 KiB.
 pipefail_lint_fixtures() {
   local d rc=0 pipe='|' lint="$TOOLS/tests/check_pipefail_grep.sh" out
   d="$(mktemp -d)" || return 1
@@ -333,11 +329,9 @@ accepted_shape() { # workflow_sed audit_sed
   scheduled_audit_guarded "$copy_wf" "$copy_audit" >/dev/null 2>&1
 }
 
-# Bounds a command to a number of seconds. macOS ships no `timeout`, so GNU
-# coreutils' `timeout` or `gtimeout` is used when present and a perl `alarm`
-# otherwise, where the perl path kills the command's whole process group on the
-# alarm. Either way a command killed by the bound exits non-zero (124 for
-# timeout, 137 for the perl group kill), so the caller's exit-status assertion still fails.
+# Bounds a command to N seconds: GNU `timeout`/`gtimeout` when present, else a perl
+# `alarm` that kills the whole process group. A bound hit exits non-zero (124 or 137),
+# so the caller's exit-status assertion still fails.
 bounded() { # seconds command...
   local secs="$1"
   shift

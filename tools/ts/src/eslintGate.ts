@@ -5,11 +5,9 @@ import { isBinaryInstalled } from './localBinary.ts';
 import type { ProcessRunner } from './processRunner.ts';
 import type { Ratchet } from './ratchet.ts';
 
-// The one map: an ESLint ruleId (`@branchleft/eslint-config`'s own choice of
-// rule) to the clause it evidences. Every reader — this gate, its tests, the
-// doc — keys from this object; nothing else restates the pairing. A ruleId
-// absent here is not reported, deliberately: this gate speaks only for the
-// clauses it was told to.
+// The one map: ESLint ruleId to the clause it evidences. Every reader keys
+// from this object. A ruleId absent here is not reported, deliberately: this
+// gate speaks only for the clauses it was told to.
 const RULE_CLAUSE: Readonly<Record<string, string>> = {
   'max-classes-per-file': 'ARCH-4',
   'sonarjs/cognitive-complexity': 'ARCH-7',

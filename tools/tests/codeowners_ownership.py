@@ -222,11 +222,9 @@ RED_ON_OLD = frozenset(
 )
 
 
-# The other two repos that proved their CODEOWNERS with their own matcher. Each
-# table is that repo's own sample table as of its last sync with the shared
-# template, and each fixture is that repo's CODEOWNERS at the same point, so the
-# repo's assertions are still made, against its own file, by this one matcher
-# (`--repo`). A repo's change to its own table is carried here in the next sync.
+# The other two repos' sample tables and CODEOWNERS fixtures, as of their last
+# sync with the shared template. This one matcher (`--repo`) asserts them. A
+# repo's own table change is carried here in the next sync.
 GITHUB_WORKFLOWS_SAMPLES: tuple[Sample, ...] = (
     Sample(".github/workflows/docs-lint.yml", True, "criterion 3, shared line"),
     Sample(".github/workflows/standards.yml", True, "criterion 3, shared line"),

@@ -477,11 +477,9 @@ function parseNode(
   if (findKeyColon(line.content) !== -1) {
     return parseMap(lines, cursor, indent, anchors);
   }
-  // A bare value line, indented under a `key:` with nothing after the
-  // colon — a flow collection wrapped onto its own line, e.g. `test:` then
-  // `[ 'CMD', ... ]` beneath it, or a lone alias. Not a `key: value` pair,
-  // so it consumes just this one (possibly flow-joined) line rather than
-  // recursing as a map.
+  // A bare value line under a `key:` with nothing after the colon: a flow
+  // collection wrapped onto its own line, or a lone alias. It consumes only this
+  // one line, not a nested map.
   cursor.index += 1;
   const alias = resolveAlias(line.content, anchors);
   return alias ?? parseScalarOrFlow(line.content, line.number);

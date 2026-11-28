@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 # CI-1, CI-2, CI-3, CI-4, CI-5, CI-9, CI-10 — GitHub Actions workflow hygiene.
-#
-# CI-6 (required checks agree with mode and job names) is not here: it needs
-# `gh api` to read live ruleset state, so it runs in the audit, not in-repo CI.
-#
-# Usage:
-#   check-workflows.sh [--mode warn|enforce] [--json] [--self-test]
+# CI-6 needs `gh api` to read live ruleset state, so it runs in the audit.
+# Usage: check-workflows.sh [--mode warn|enforce] [--json] [--self-test]
 
 # shellcheck disable=SC2016  # the '${{' patterns are literal YAML text to match on, not shell expansions
 # shellcheck disable=SC2094  # findings go to stdout; $f is only ever read
@@ -222,15 +218,10 @@ scan_timeouts() {
     [ "$job_child_indent" -eq -1 ] && job_child_indent="$indent"
 
     if [ "$indent" -eq "$job_child_indent" ]; then
-      # A YAML key may be quoted: `"uses":` and `uses:` are the same key, and
-      # matching the unquoted spelling literally reads a quoted caller as an
-      # ordinary job. Both directions of that are wrong, and the quiet one is
-      # the dangerous one -- a quoted caller that also sets timeout-minutes
-      # (the combination that invalidates the file) draws no finding at all,
-      # while the correct quoted caller is told to add the key, which walks
-      # the author into causing the outage this clause exists to prevent.
-      # The same applies to `"timeout-minutes":`, where the miss is an ordinary
-      # bounded job reported as unbounded.
+      # A YAML key may be quoted (`"uses":` is the same key as `uses:`). Matching
+      # the literal spelling misreads a quoted caller, and a quoted caller that
+      # sets timeout-minutes then draws no finding, the dangerous miss. The same
+      # holds for `"timeout-minutes":`.
       key="${trimmed%%:*}"
       key="${key#[\"\']}"
       key="${key%[\"\']}"
@@ -413,11 +404,10 @@ EOF
     grep -q "job 'exempt'" <<< "$out" && {
       echo "FAIL: CI-10 fired on a reusable-workflow caller that correctly omits the key"; echo "$out"; exit 1; }
 
-    # Quoted keys. `"uses":` and `uses:` are the same YAML key, and matching
-    # the unquoted spelling literally got all three of these wrong: the
-    # invalid combination drew no finding at all, and both correct forms were
-    # reported as unbounded -- which tells an author to add the very key that
-    # invalidates the file.
+    # Quoted keys: `"uses":` is the same YAML key as `uses:`. Matching the unquoted
+    # spelling misreads a quoted caller, so an invalid combination draws no finding
+    # and a correct form is reported unbounded, telling the author to add a key
+    # that invalidates the file.
     rm -f .github/workflows/calls.yml
     cat > .github/workflows/quoted.yml <<'EOF'
 name: Quoted
