@@ -4,6 +4,11 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true
   },
-  "include": ["packages/*/src/**/*.ts", "vitest.config.ts", "tools/ts/**/*.ts"],
+  "include": [
+    "packages/*/src/**/*.ts",
+    "policy-packs/*/src/**/*.ts",
+    "vitest.config.ts",
+    "tools/ts/**/*.ts"
+  ],
   "exclude": ["node_modules", "**/dist"]
 }

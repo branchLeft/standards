@@ -5,7 +5,7 @@ import { defineStandardTest } from '@branchleft/vitest-config';
 // defineStandardTest fails the run loudly rather than quietly changing what
 // gets measured.
 export default defineStandardTest({
-  coverageInclude: ['packages/*/src/**/*.ts', 'tools/ts/**/*.ts'],
+  coverageInclude: ['packages/*/src/**/*.ts', 'policy-packs/*/src/**/*.ts', 'tools/ts/**/*.ts'],
   coverageExclude: [
     '**/*.test.{ts,tsx}',
     '**/*.spec.{ts,tsx}',
@@ -15,5 +15,9 @@ export default defineStandardTest({
     '**/dist/**',
     'tools/ts/bin/**',
   ],
-  testInclude: ['packages/*/src/**/*.test.ts', 'tools/ts/**/*.test.ts'],
+  testInclude: [
+    'packages/*/src/**/*.test.ts',
+    'policy-packs/*/src/**/*.test.ts',
+    'tools/ts/**/*.test.ts',
+  ],
 });
