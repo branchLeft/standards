@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# TS-1..TS-5 — TypeScript project configuration.
-#
-# Requires Node, which is not a new constraint: TS-5 runs `tsc --listFiles`, so
-# any repo with a tsconfig already has one.
-#
-# Usage:
-#   check-tsconfig.sh [--mode warn|enforce] [--json] [--self-test]
+# TS-1..TS-5 — TypeScript project configuration. Requires Node, which TS-5 already needs (it runs `tsc --listFiles`).
+# Usage: check-tsconfig.sh [--mode warn|enforce] [--json] [--self-test]
 
 set -uo pipefail
 
@@ -18,11 +13,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # here and turns every repo below it amber at once (RELEASING.md).
 FLOOR_TIER=strict-1
 
-# packages/tsconfig, resolved from THIS checkout — the standards checkout the
-# reusable workflow places at `.standards/`, never the consuming repo's
-# node_modules. TS-1 no longer requires a repo to install or extend
-# `@branchleft/tsconfig`; the flags it asserts still live there, and this is
-# how the gate reads them without a token.
+# packages/tsconfig, resolved from THIS checkout (the standards copy the reusable
+# workflow places at `.standards/`), never from the consumer's node_modules, so
+# no token is needed. TS-1 does not require the consumer to install the package.
 TSCONFIG_PKG_DIR="$HERE/../packages/tsconfig"
 
 tier_rank() {
@@ -440,12 +433,10 @@ EOF
     rm tsconfig.build.json
     git add -A && git commit -qm restore
 
-    # An unresolvable base only affects TS-3, which still walks the
-    # consuming repo's own node_modules — a check that did not run, not a
-    # violation. The reusable workflow installs nothing, so this is the
-    # normal case there — failing on it would make every repo red for a
-    # check that never executed. TS-1 is unaffected: it never looks at
-    # node_modules, so it must still pass.
+    # An unresolvable base only affects TS-3, which still walks the repo's own
+    # node_modules: a check that did not run, not a violation. The reusable
+    # workflow installs nothing, so failing here would redden every repo. TS-1
+    # never reads node_modules and must still pass.
     rm node_modules/@branchleft/tsconfig
     out=$("$CHECK_SCRIPT" --mode enforce 2>&1); rc=$?
     grep -q '::warning.*TS-3 not checked' <<< "$out" || {
@@ -455,10 +446,9 @@ EOF
     [ "$rc" -eq 0 ] || { echo "FAIL: missing base should not fail the run"; echo "$out"; exit 1; }
 
     # --- TS-1: the floor is asserted by value, not by lineage ---------------
-    # This is the shape the ruling is about: a contributor building the repo
-    # needs no `@branchleft/tsconfig` install and no token, so an inline
-    # config that sets the floor's own flags must pass exactly as extending
-    # the preset does.
+    # The ruling's shape: a contributor needs no `@branchleft/tsconfig` install and
+    # no token, so an inline config setting the floor's own flags must pass as
+    # extending the preset does.
     cat > tsconfig.json <<'EOF'
 {
   "compilerOptions": {

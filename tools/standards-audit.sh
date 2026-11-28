@@ -100,12 +100,9 @@ audit_exemptions() {
       done < "$RATCHET_TMP/all"
 
       used=0
-      # Five tab-separated fields (clause, level, file, line, message); read
-      # every one by name. Naming fewer than the line has folds the rest,
-      # separators included, into the last variable — harmless where only
-      # the first three are compared, corrupting the fourth wherever it is.
-      # shellcheck disable=SC2034  # fmsg is read to keep the column count in
-      # step with the findings TSV's five columns; this check never prints it
+      # Five tab-separated fields; read each by name, since folding the rest into
+      # the last variable corrupts the fourth.
+      # shellcheck disable=SC2034  # fmsg keeps the column count in step; never printed
       while IFS=$'\t' read -r fc fl ff fline fmsg; do
         [ "$fl" = "exempt" ] || continue
         ratchet_glob_matches "$glob" "$ff" || continue
@@ -148,11 +145,9 @@ audit_exemptions() {
           continue ;;
       esac
 
-      # STD-000 — the token alone suppresses nothing, because ratchet_is_allowed
-      # requires a clause and a reason before it will honour one. Enforced only
-      # by not working, it leaves no finding naming the line to fix, so the
-      # author sees an unrelated failure and no explanation of why their
-      # suppression was ignored.
+      # STD-000: the token alone suppresses nothing, since ratchet_is_allowed needs
+      # a clause and a reason. Enforced only by not working, it gives no finding
+      # naming the line to fix, so the author sees an unrelated failure.
       if ! grep -qE \
         "${RATCHET_ALLOW_TOKEN}[[:space:]]+[A-Z]{2,5}-[0-9]{1,3}[[:space:]]+[[:alnum:]]" <<< "${rest#*:}"; then
         printf '    %s:%s\t—\tMALFORMED — suppresses nothing\n' "$f" "$aln" >> "$inv"
@@ -170,10 +165,9 @@ audit_exemptions() {
       }
 
       used=0
-      # Same five-field read as above. Before this, `fline` absorbed the
-      # message too (the line number field ran on into "<line>\t<message>"),
-      # so this comparison could match only when a finding's own message was
-      # empty — a live inline allow read STALE on every real finding.
+      # Same five-field read as above. Before this, `fline` absorbed the message
+      # too, so the comparison matched only an empty message: a live inline allow
+      # read STALE on every real finding.
       # shellcheck disable=SC2034  # fmsg is read for the same reason as above
       while IFS=$'\t' read -r fc fl ff fline fmsg; do
         [ "$fl" = "exempt" ] || continue
@@ -192,11 +186,9 @@ audit_exemptions() {
   done < <(grep_tracked "$RATCHET_ALLOW_TOKEN")
 }
 
-# DB-1's tooling-scope declarations, inventoried the same shape as
-# audit_exemptions: STD-002 flags a declaration whose glob matches no tracked
-# file. A refused line (tools/lib/ratchet.sh) is listed too, for visibility,
-# but raises no finding here — check-raw-sql.sh already reported it, run as
-# one of GATES above, and a second copy would double-count it.
+# DB-1's tooling-scope declarations, inventoried like audit_exemptions: STD-002
+# flags a declaration whose glob matches no tracked file. A refused line is listed
+# for visibility, but raises no finding here: check-raw-sql.sh already reported it.
 audit_db_tooling() {
   local inv="$1" db_tooling_file=".standards-db-tooling"
   [ -f "$db_tooling_file" ] || return 0
@@ -459,11 +451,9 @@ EOF
     grep -q 'STALE — 1 files, no finding to suppress' <<< "$out" \
       || { echo "FAIL: exemption over a clean file not flagged stale"; echo "$out"; exit 1; }
 
-    # STD-000 — a token with no clause and no reason, next to one that is
-    # merely quoted in prose. Only the first is a suppression.
-    # The quoted line is the shape this repo's own docs use to describe the
-    # syntax. It is malformed *as a suppression* — which is why only the
-    # quoting can tell the two apart.
+    # STD-000: a token with no clause or reason is a suppression; the same token
+    # quoted in prose is not. Only quoting tells them apart, since the quoted line
+    # is how this repo's docs describe the syntax.
     printf "name: Doc\n# %s\n# write it as \`%s <CLAUSE-ID> <reason>\`\non:\n  pull_request:\n" \
       "$RATCHET_ALLOW_TOKEN" "$RATCHET_ALLOW_TOKEN" > .github/workflows/allow.yml
     git add -A && git commit -qm bare-allow
@@ -475,13 +465,9 @@ EOF
     rm .github/workflows/allow.yml
     git add -A && git commit -qm drop-allow
 
-    # An inline allow that is genuinely live: the finding it names is real,
-    # on the line right after it. The exemption inventory's own findings TSV
-    # has five tab-separated fields; a read naming fewer than five folds the
-    # rest into the last one, and the line-number field ends up holding
-    # "<line>\t<message>" instead of a bare number — a comparison against a
-    # bare number then never matches, so this reads STALE even though
-    # nothing about the suppression is stale.
+    # An inline allow is live when the finding it names sits on the next line. A
+    # read of the findings TSV with fewer than five fields folds the rest into the
+    # last one, so the line-number field never matches and a live allow reads STALE.
     cat > .github/workflows/live-allow.yml <<EOF
 name: Live
 on:
@@ -539,11 +525,9 @@ EOF
     rm -rf ops .standards-db-tooling
     git add -A && git commit -qm drop-db-tooling-fixture
 
-    # A CMT-3 finding in the warn band (5 to 24 lines) shows up here at level
-    # warning — a real GATES member, but this particular fixture never fails
-    # the build — and COV-1 (still an ADVISORY_GATES member) reports "info"
-    # for a repo with no coverage report. Neither changes whether the run
-    # still fails on CI-1 above.
+    # A CMT-3 finding in the warn band shows at level warning, a real GATES member
+    # that never fails this fixture. COV-1 (advisory) reports "info" for a repo
+    # with no coverage report. Neither changes the CI-1 failure above.
     {
       echo 'export function f() {'
       echo '  /**'
@@ -563,11 +547,9 @@ EOF
     grep -q '"clause":"COV-1".*"level":"info"' <<< "$out" \
       || { echo "FAIL: standards-audit.sh did not aggregate the COV-1 no-data finding"; echo "$out"; exit 1; }
 
-    # Clause coverage is read from this checkout's own docs/index.md and
-    # tools/thresholds.tsv, not the scratch repo above (see clause_coverage()'s
-    # comment) — so the expected numbers here come from independently
-    # re-deriving them with a different-shaped query, not from re-running the
-    # function under test.
+    # Coverage is read from this checkout's docs/index.md and tools/thresholds.tsv,
+    # not the scratch repo (see clause_coverage()). Expected numbers are re-derived
+    # with a different query, not by re-running the function under test.
     local exp_enforced exp_total exp_measured exp_not_checked exp_auto_ids exp_thresh_ids
     exp_enforced=$(grep -cE '^\| [A-Z]{2,5}-[0-9]{1,3} .*`auto`' "$HERE/../docs/index.md")
     exp_total=$(grep -cE '^\| [A-Z]{2,5}-[0-9]{1,3} ' "$HERE/../docs/index.md")

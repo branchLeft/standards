@@ -162,9 +162,8 @@ function exitIsMasked(commandList: string, command: string): boolean {
 }
 
 /**
- * True when a `run:` script invokes `command` somewhere its exit status
- * counts: not followed on the same command list by `|| true` or a fallback
- * that exits 0. Another command's `|| true` does not mask it.
+ * True when a `run:` script invokes `command` where its exit status counts,
+ * i.e. no `|| true` or exit-0 fallback on the same list (another command's does not).
  */
 export function runBodyInvokesUnmasked(body: string, command: string): boolean {
   const joined = joinContinuedLines(body);

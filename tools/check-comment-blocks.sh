@@ -177,11 +177,9 @@ self_test() {
     printf '\xef\xbb\xbf' > bom-bypass.sh
     { for i in $(seq 1 11); do echo "# narrative line $i"; done; echo 'echo hi'; } >> bom-bypass.sh
 
-    # A trailing (non-line-initial) `#` comment that happens to contain a
-    # triple-quote sequence — a style note, say. A substring search over the
-    # whole line finds that `"""` and wrongly opens an untracked string
-    # state there, which then swallows or shifts the real 11-line docstring
-    # a few lines below. The tokenizer must stop dead at the unquoted `#`.
+    # A trailing `#` comment holding a triple-quote sequence must not open a
+    # string state: the tokenizer stops at an unquoted hash, or the real
+    # docstring below is swallowed.
     {
       echo 'x = 5  # use """ for docstrings'
       echo 'def f():'

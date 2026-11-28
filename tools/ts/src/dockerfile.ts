@@ -111,9 +111,8 @@ export function isStageReference(reference: string, stages: readonly DockerStage
 }
 
 /**
- * What a stage runs with: the instructions of the earlier stage it builds
- * `FROM`, then its own. `USER` and `HEALTHCHECK` are inherited that way, so a
- * final `FROM build` stage with neither of its own still has the build stage's.
+ * What a stage runs: its `FROM` stage's instructions, then its own. `USER` and
+ * `HEALTHCHECK` are inherited that way.
  */
 export function effectiveInstructions(
   stage: DockerStage,

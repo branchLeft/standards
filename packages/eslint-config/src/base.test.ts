@@ -17,11 +17,9 @@ const effective = (config: typeof base, rule: string): unknown =>
 
 describe('base', () => {
   it('keeps the prettier config last', () => {
-    // It exists to switch off every rule that would fight the formatter.
-    // Moved earlier it stops doing that, and the symptom is a lint error
-    // nobody can fix without unformatting the file. Identified by shape
-    // rather than by name: it is the only block that is nothing but a very
-    // large set of rules, all of them disabled.
+    // The formatter-override block: it switches off every rule that would
+    // fight the formatter. Find it by shape (all rules off), not by position;
+    // moved earlier, it stops doing that.
     const last = base.at(-1);
     expect(last).toBeDefined();
     expect(Object.keys(last!)).toEqual(['rules']);
