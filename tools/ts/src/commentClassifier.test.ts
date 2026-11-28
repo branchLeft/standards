@@ -88,6 +88,41 @@ describe('classifyCommentLines — python, a string closed by a comma or paren',
   });
 });
 
+describe('classifyCommentLines — python, a string opened mid-line', () => {
+  it('reads a bare closing """ as the close of a string opened after code, not as a docstring', () => {
+    const lines = [
+      'STUB = """#!/usr/bin/env bash',
+      '# not a comment: inside the string',
+      'echo hi',
+      '"""',
+      'def f():',
+      '    return 1',
+      '    # a real comment',
+      'x = 2',
+    ];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("reads a bare closing ''' the same way for a single-quoted string opened mid-line", () => {
+    const lines = ["STUB = '''#!/bin/sh", '# inside', "'''", 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+
+  it('closes a mid-line string whose closer is followed by a call argument', () => {
+    const lines = ['print(f("""', 'text', '""")', 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+});
+
 describe('classifyCommentLines — shell', () => {
   it('excludes a line-1 shebang and flags # lines after it', () => {
     const lines = ['#!/usr/bin/env bash', '# narrative', 'echo hi'];

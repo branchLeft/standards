@@ -59,11 +59,46 @@ function classifyCStyle(lines: readonly string[]): boolean[] {
 const DOUBLE_QUOTE_DOC = '"""';
 const SINGLE_QUOTE_DOC = "'''";
 
-// `#` lines; `pyish` additionally tracks a triple-quoted docstring block. A
-// line-1 shebang is never a comment line either way.
+// Walks the line once, as the bash reader's find_delim does, rather than
+// substring-searching it: an ordinary quoted string is skipped whole (escapes
+// included), and a `#` outside any string ends the scan. Returns the leftmost
+// triple-quote delimiter outside a string, or undefined.
+function findDelimiter(text: string): { at: number; delimiter: string } | undefined {
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charAt(i);
+    if (c === '#') return undefined;
+    if (c === '"' || c === "'") {
+      const triple = text.slice(i, i + 3);
+      if (triple === DOUBLE_QUOTE_DOC || triple === SINGLE_QUOTE_DOC) {
+        return { at: i, delimiter: triple };
+      }
+      i += 1;
+      while (i < text.length) {
+        const d = text.charAt(i);
+        if (d === '\\') {
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (d === c) break;
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return undefined;
+}
+
+// `#` lines; `pyish` additionally tracks a triple-quoted docstring block (opened
+// at the start of a line) and a triple-quoted string opened elsewhere on a line.
+// The latter is never a comment, and its bare closing delimiter on a later line
+// closes it rather than opening a docstring. A line-1 shebang is never a comment
+// line either way.
 function classifyHashStyle(lines: readonly string[], pyish: boolean): boolean[] {
   let inDocument = false;
-  let documentDelimiter = '';
+  let inString = false;
+  let delimiter = '';
   return lines.map((line, index) => {
     const text = trim(line);
     let isComment = false;
@@ -71,21 +106,31 @@ function classifyHashStyle(lines: readonly string[], pyish: boolean): boolean[] 
       isComment = false;
     } else if (inDocument) {
       isComment = true;
-      const at = text.indexOf(documentDelimiter);
+      const at = text.indexOf(delimiter);
       // A comma or paren after the closer still closes it: the string was a call argument.
       if (at >= 0 && /^(?:[,)].*)?$/.test(trim(text.slice(at + 3)))) inDocument = false;
+    } else if (inString) {
+      // An open non-docstring string: never a comment, however it closes.
+      if (text.includes(delimiter)) inString = false;
     } else if (text.startsWith('#')) {
       isComment = true;
-    } else if (pyish && (text.startsWith(DOUBLE_QUOTE_DOC) || text.startsWith(SINGLE_QUOTE_DOC))) {
-      const delimiter = text.slice(0, 3);
-      const rest = text.slice(3);
-      const at = rest.indexOf(delimiter);
-      if (at >= 0) {
-        isComment = trim(rest.slice(at + 3)) === '';
-      } else {
-        isComment = true;
-        inDocument = true;
-        documentDelimiter = delimiter;
+    } else if (pyish) {
+      const found = findDelimiter(text);
+      if (found !== undefined) {
+        const atStart = found.at === 0;
+        const rest = text.slice(found.at + 3);
+        const closeAt = rest.indexOf(found.delimiter);
+        if (closeAt >= 0) {
+          // Opens and closes on one line: a docstring only if the whole line is the string.
+          isComment = atStart && trim(rest.slice(closeAt + 3)) === '';
+        } else if (atStart) {
+          isComment = true;
+          inDocument = true;
+          delimiter = found.delimiter;
+        } else {
+          inString = true;
+          delimiter = found.delimiter;
+        }
       }
     }
     return isComment;
