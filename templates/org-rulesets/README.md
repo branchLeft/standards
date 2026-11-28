@@ -19,7 +19,7 @@ only `ref_name`. Confirmed against GitHub's REST schema for
 ## `ghost-tenant-default-branch.json`
 
 Targets `ghost-tenant-*` — every tenant infrastructure repo, present and
-future (superseded on 2026-11-28: no new tenant repositories are created, so only `ghost-tenant-blog` matches today) — and applies the estate's standard default-branch shape (modelled on
+future (no new tenant repositories are created, so only `ghost-tenant-blog` matches) — and applies the estate's standard default-branch shape (modelled on
 `templates/rulesets/ghost-platform-tenant-template/main.json`: no deletion, no
 force-push, linear history, signed commits, one approving review, squash-only).
 `require_code_owner_review` is `false`, matching the REPO-1 clause in
@@ -91,7 +91,7 @@ extend them then.
 
 ### Handover command (currently fails with the 403 above; not runnable until the org is on GitHub Team)
 
-**Superseded on 2026-11-28:** no new tenant repositories are created, and a tenant is a record in the portal database. The `ghost-tenant-*` pattern below therefore matches only the existing blog repository, `ghost-tenant-blog`, and the naming precondition at the end of this section no longer applies. The blog repository and the template keep these rules until they are archived.
+No new tenant repositories are created; a tenant is a record in the portal database. The `ghost-tenant-*` pattern below therefore matches only the existing blog repository, `ghost-tenant-blog`, and the naming precondition at the end of this section does not apply. The blog's repository and the template carry these rules until they are archived.
 
 ```bash
 gh api --method POST orgs/branchLeft/rulesets --input templates/org-rulesets/ghost-tenant-default-branch.json
