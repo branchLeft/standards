@@ -18,6 +18,8 @@ The default branch allows no deletion and no force-push, requires linear history
 
 The owner's recorded reason for `false` on the tenant repos, verbatim: "contributing still requires org members, which is only me and my agents today."
 
+**Superseded on 2026-11-28:** new tenant repositories are not created from the template. A tenant is a record in the portal database, not a repository. `ghost-tenant-blog` and `ghost-platform-tenant-template` keep these rules until they are archived.
+
 ## REPO-2 — one bypass actor, in pull_request mode
 
 The only bypass actor is `OrganizationAdmin`, in `pull_request` mode only.
