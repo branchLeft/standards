@@ -31,6 +31,7 @@ REQUIRED_PATTERNS: tuple[str, ...] = (
     "refs/tags/broker-v[0-9]*.[0-9]*.[0-9]*",
     "refs/tags/provisioning-controller-v[0-9]*.[0-9]*.[0-9]*",
     "refs/tags/ring-controller-v[0-9]*.[0-9]*.[0-9]*",
+    "refs/tags/render-core-v[0-9]*.[0-9]*.[0-9]*",
 )
 REQUIRED_RULES: tuple[str, ...] = (
     "deletion",
