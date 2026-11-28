@@ -2,7 +2,17 @@
   "name": "release tags",
   "target": "tag",
   "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["refs/tags/v[0-9]*.[0-9]*.[0-9]*"], "exclude": [] } },
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "refs/tags/v[0-9]*.[0-9]*.[0-9]*",
+        "refs/tags/broker-v[0-9]*.[0-9]*.[0-9]*",
+        "refs/tags/provisioning-controller-v[0-9]*.[0-9]*.[0-9]*",
+        "refs/tags/ring-controller-v[0-9]*.[0-9]*.[0-9]*"
+      ],
+      "exclude": []
+    }
+  },
   "rules": [
     { "type": "deletion" },
     { "type": "non_fast_forward" },

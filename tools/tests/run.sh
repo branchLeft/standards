@@ -50,6 +50,10 @@ run "check-coverage.sh"    bash "$TOOLS/check-coverage.sh" --self-test
 # green on the real one, so a release line cannot silently un-own a rule.
 run "codeowners_ownership.py" python3 "$TOOLS/tests/codeowners_ownership.py" --self-test
 run "CODEOWNERS owns what it should" python3 "$TOOLS/tests/codeowners_ownership.py"
+# The ghost-platform release-tags payload covers every tag family that triggers
+# a signing workflow: red when any pattern or REPO-3 rule is removed.
+run "release_tag_patterns.py" python3 "$TOOLS/tests/release_tag_patterns.py" --self-test
+run "ghost-platform release tags cover every signing tag family" python3 "$TOOLS/tests/release_tag_patterns.py"
 
 # ruleset-apply.sh must stop loudly when a live read hides bypass_actors (a
 # token without admin read). A stub gh stands in for the API: the listing finds
