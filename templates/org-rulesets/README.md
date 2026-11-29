@@ -18,12 +18,12 @@ only `ref_name`. Confirmed against GitHub's REST schema for
 
 ## `ghost-tenant-default-branch.json`
 
-Targets `ghost-tenant-*` — every tenant infrastructure repo, present and
-future (no new tenant repositories are created, so only `ghost-tenant-blog` matches) — and applies the estate's standard default-branch shape (modelled on
+Targets `ghost-tenant-*` — today only `ghost-tenant-blog` matches, and no new
+tenant repositories are created — and applies the estate's standard default-branch shape (modelled on
 `templates/rulesets/ghost-platform-tenant-template/main.json`: no deletion, no
 force-push, linear history, signed commits, one approving review, squash-only).
 `require_code_owner_review` is `false`, matching the REPO-1 clause in
-[`docs/repo-settings.md`](../../docs/repo-settings.md) for the tenant repos.
+[`docs/repo-settings.md`](../../docs/repo-settings.md) for the tenant repositories.
 The payload is inert on GitHub Free today (the org rulesets endpoint returns
 403; see "Applying" below).
 
@@ -32,7 +32,7 @@ excluded deliberately rather than left to the plan-tier block to make it moot
 (a plan change would otherwise re-expose it, silently).
 `conditions.repository_name.exclude` is `["*-archive"]` — a
 general suffix exclusion, not a literal `ghost-tenant-blog-archive`, so it
-also covers a future tenant that is later archived without this payload
+also covers any matching repository that is archived later without this payload
 needing an edit each time. `repository_name.exclude` is confirmed against
 GitHub's REST schema for `POST /orgs/{org}/rulesets` (same include/exclude
 pattern shape as `ref_name`, not verified live since the endpoint 403s — see
@@ -52,8 +52,8 @@ request touches. `ghost-platform-tenant-template` runs both `docs-lint / docs-li
 and `standards / Standards gates` in `enforce` mode: neither `.docs-lint.mode` nor
 `.standards.mode` exists on its `main`, and an absent mode file means `enforce`.
 An enforce-mode check fails on any finding anywhere in the tree, so the four
-required checks certify the whole tree at the commit they ran on. Every tenant
-generated from this template inherits that whole-tree enforcement from day one,
+required checks certify the whole tree at the commit they ran on. The blog's
+repository, generated from this template, inherits that whole-tree enforcement from day one,
 because the `warn` state that gated only diff-touched files has been cleared
 (`REPO-4`, [`docs/repo-settings.md`](../../docs/repo-settings.md)).
 
