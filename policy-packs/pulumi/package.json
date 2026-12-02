@@ -1,0 +1,33 @@
+{
+  "name": "@branchleft/pulumi-policy-pack",
+  "version": "0.9.0",
+  "private": true,
+  "description": "The branchLeft Pulumi policy pack: host names by role (NAM-5) and owner labels on every labellable resource (NAM-6).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/branchLeft/standards.git",
+    "directory": "policy-packs/pulumi"
+  },
+  "files": [
+    "dist",
+    "PulumiPolicy.yaml",
+    "README.md"
+  ],
+  "dependencies": {
+    "@pulumi/policy": "^1.21.0"
+  },
+  "peerDependencies": {
+    "@pulumi/pulumi": "^3.0.0"
+  },
+  "devDependencies": {
+    "@branchleft/tsconfig": "workspace:*",
+    "@pulumi/pulumi": "^3.0.0"
+  }
+}
