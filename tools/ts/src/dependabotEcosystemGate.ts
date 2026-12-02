@@ -38,6 +38,29 @@ const ECOSYSTEM_RULES: readonly EcosystemRule[] = [
   { ecosystem: 'terraform', matches: (path) => /\.tf$/.test(path) },
 ];
 
+const TEST_TREE_SEGMENTS: ReadonlySet<string> = new Set([
+  'test',
+  'tests',
+  '__tests__',
+  'spec',
+  'specs',
+  'e2e',
+]);
+
+// A file inside a directory named `fixtures` that sits under `.github/` or
+// under a test directory is test input, not something the repo installs or
+// builds, so Dependabot has nothing to keep current there. A `fixtures`
+// directory elsewhere (the repo root, `src/`) is still read as real, so the
+// exemption cannot be claimed by naming a directory. See
+// dependabotEcosystemGate.md.
+export function isFixturePath(path: string): boolean {
+  const segments = path.split('/').slice(0, -1);
+  const fixturesAt = segments.indexOf('fixtures');
+  if (fixturesAt < 0) return false;
+  const ancestors = segments.slice(0, fixturesAt);
+  return ancestors[0] === '.github' || ancestors.some((name) => TEST_TREE_SEGMENTS.has(name));
+}
+
 const ECOSYSTEM_KEY = /package-ecosystem:\s*["']?([A-Za-z0-9_-]+)["']?/g;
 
 function configuredEcosystems(content: string): ReadonlySet<string> {
@@ -78,7 +101,7 @@ export class DependabotEcosystemGate implements Gate {
   }
 
   private requiredEcosystems(): ReadonlySet<string> {
-    const files = this.ratchet.trackedFiles;
+    const files = this.ratchet.trackedFiles.filter((path) => !isFixturePath(path));
     const required = new Set<string>();
     for (const rule of ECOSYSTEM_RULES) {
       if (files.some(rule.matches)) {

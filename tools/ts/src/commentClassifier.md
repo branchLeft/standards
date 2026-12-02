@@ -13,6 +13,14 @@ Comment-only, by extension:
   count.
 - `.py` — `#` lines, and a triple-quoted docstring block opened by a bare
   `"""`/`'''` at the start of a line, on the same reasoning.
+  A triple-quoted string opened later on a line (a call argument or an
+  assignment) is code, and the line that closes it, `""",` or `""")` included,
+  is never read as a second opening. A tokenizer finds the delimiter, so a
+  triple quote inside an ordinary string or after a `#` does not count.
+
+Input is normalised first: a UTF-8 BOM on line 1 is dropped and a trailing
+`\r` is trimmed, so neither shifts a delimiter off the column it is matched at.
+
 - `.sh` — `#` lines. A line-1 shebang is never a comment line.
 
 ## Interface
