@@ -30,7 +30,7 @@ No ruleset has a bypass actor: no `OrganizationAdmin`, no team, no agent App. Ag
 
 ## REPO-3 — release tags are immutable
 
-On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forward`, requires `required_signatures` and has no bypass actor at all, so every change ships as a new tag and every caller takes a one-line bump ([`ci-cd.md`](ci-cd.md) CI-5).
+On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forward`, requires `required_signatures` and has no bypass actor at all, so every change ships as a new tag and every caller takes a one-line bump ([`ci-cd.md`](ci-cd.md) CI-5). Every tag family a workflow signs or publishes on is named in the ruleset's patterns, because a family the patterns omit is unprotected: a repo that triggers a bundle or publish on `<package>-v*.*.*` lists that family beside `v*.*.*`.
 
 **Why:** `update` is the one people leave out, and without it a tag can be moved, so a consumer pinning `@v1.0.3` has pinned a name rather than a revision.
 
