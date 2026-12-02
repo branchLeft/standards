@@ -126,6 +126,11 @@ describe('classifyCommentLines — python, a multi-line string that is a call ar
     expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
   });
 
+  it('reads a mid-line opener closed by a bare triple quote on its own line as code', () => {
+    const lines = ['STUB = """#!/bin/bash', 'echo hi', '"""', 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+
   it('does not take a triple quote inside an ordinary string or after a hash as an opener', () => {
     const lines = ['x = "a"""', 'y = 1  # """', 'z = 2'];
     expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false]);
