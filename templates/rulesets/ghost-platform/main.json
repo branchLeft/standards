@@ -32,10 +32,13 @@
           { "context": "Tenant type check" },
           { "context": "Format and lint" },
           { "context": "docs-lint / docs-lint" },
-          { "context": "standards / Standards gates" }
+          { "context": "standards / Standards gates" },
+          { "context": "Digest-only line scope" }
         ]
       }
     }
   ],
-  "bypass_actors": [{ "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request" }]
+  "bypass_actors": [
+    { "actor_id": 5705579, "actor_type": "Integration", "bypass_mode": "pull_request" }
+  ]
 }

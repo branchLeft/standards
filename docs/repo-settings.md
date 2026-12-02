@@ -20,13 +20,13 @@ The owner's recorded reason for `false` on the tenant repos, verbatim: "contribu
 
 No new tenant repositories are created; a tenant is a record in the portal database. Only the blog's repository and the template carry these rules, until they are archived.
 
-## REPO-2 — one bypass actor, in pull_request mode
+## REPO-2 — no bypass actor
 
-The only bypass actor is `OrganizationAdmin`, in `pull_request` mode only.
+No ruleset has a bypass actor: no `OrganizationAdmin`, no team, no agent App. Agents act through the author and reviewer Apps, and whether a pull request may merge is GitHub's answer alone (owner ruling, 1 Dec 2026). The one exception is the image-digest App on `ghost-platform`, in `pull_request` mode; a second ruleset there, with no bypass at all, requires its `Digest-only line scope` check, so that exemption covers digest lines and nothing else.
 
-**Why:** that mode lets a repo admin land a merge the rules would otherwise block without a standing write exemption on direct push, an override that leaves a reviewable trace.
+**Why:** a bypass on the owner's credential leaves the merge rules to whatever stands in front of that credential on a workstation. With none, breaking glass means disabling a ruleset in Settings, which GitHub records.
 
-**Check:** `templates/rulesets/` payloads and `tools/ruleset-audit.sh`.
+**Check:** `templates/rulesets/` payloads, `tools/tests/run.sh` (`no bypass actor in any template`) and `tools/ruleset-audit.sh`.
 
 ## REPO-3 — release tags are immutable
 
@@ -103,8 +103,9 @@ the committed payloads after hand edits, **the live settings win** for
 Three exclusions from that ruling, each by the owner's own decision:
 
 - `wedding-platform` is permanently outside these rules.
-- The tag bypass on `github-workflows` is the owner's own settings change; the
-  payload there is left as this standard states it.
+- The tag bypass on `github-workflows` was the owner's own settings change; the
+  owner's ruling of 1 Dec 2026 (REPO-2) removes it, so the payload, which has
+  none, is applied as it stands.
 - `ghost-tenant-blog` stays as it is.
 
 ## Organization-level rulesets
