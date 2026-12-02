@@ -138,13 +138,28 @@ apply_findings_reach_stderr() {
   local d out rc=0
   d="$(mktemp -d)" || return 1
   apply_stub_gh "$d" yes
-  sed -i.bak 's/"bypass_actors": \[[^]]*\]/"bypass_actors": []/' "$d/live.json"
-  # live carries no bypass actor and the payload adds one: a reduction to report.
+  sed -i.bak 's/"rules": \[/"rules": [{"type": "creation"}, /' "$d/live.json"
+  grep -q '"type": "creation"' "$d/live.json" || { echo "stub edit matched nothing"; rm -rf "${d:?}"; return 1; }
+  # live carries a rule the payload lacks: a reduction to report.
   out="$(PATH="$d:$PATH" bash "$TOOLS/ruleset-apply.sh" --dry-run standards 2>&1 >/dev/null)" && { echo "exit 0 on a reduction"; rc=1; }
-  case "$out" in *"payload adds OrganizationAdmin"*) ;; *) echo "the finding did not reach stderr: $out"; rc=1 ;; esac
+  case "$out" in *"payload drops the whole \`creation\` rule"*) ;; *) echo "the finding did not reach stderr: $out"; rc=1 ;; esac
   rm -rf "${d:?}"
   return "$rc"
 }
+# REPO-2: no ruleset payload carries a bypass actor. The one recorded exception is
+# the image-digest App on ghost-platform, held to digest lines by a second
+# ruleset that has no bypass at all.
+no_bypass_actor_in_templates() {
+  local f actors rc=0 allowed='[{"actor_id":5705579,"actor_type":"Integration","bypass_mode":"pull_request"}]'
+  while IFS= read -r f; do
+    actors="$(jq -c '.bypass_actors // []' "$f")" || { echo "unreadable: $f"; rc=1; continue; }
+    [ "$actors" = "[]" ] && continue
+    case "$f" in */templates/rulesets/ghost-platform/main.json) [ "$actors" = "$allowed" ] && continue ;; esac
+    echo "bypass actor in $f: $actors"; rc=1
+  done < <(find "$TOOLS/../templates/rulesets" "$TOOLS/../templates/org-rulesets" -name '*.json' | sort)
+  return "$rc"
+}
+run "no bypass actor in any template" no_bypass_actor_in_templates
 run "ruleset-apply.sh stops when bypass_actors is hidden" apply_stops_when_bypass_hidden
 run "ruleset-apply.sh stops when bypass_actors is null" apply_stops_when_bypass_null
 run "ruleset-apply.sh fails loudly when the listing call fails" apply_stops_when_api_fails listing

@@ -56,7 +56,10 @@ describe('typeChecked', () => {
     it('flags a promise that is neither awaited nor handled', () => {
       const code = 'async function f(): Promise<void> {}\nfunction g(): void {\n  f();\n}\n';
       expect(reported(code)).toBe(true);
-    });
+      // The first type-aware lint builds the TypeScript program, which runs
+      // past vitest's 5s default under coverage instrumentation on a loaded
+      // machine. Give that one cold start room rather than a red coverage run.
+    }, 30_000);
 
     it('does not flag an awaited promise', () => {
       const code =
