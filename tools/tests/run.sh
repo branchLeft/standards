@@ -160,6 +160,23 @@ no_bypass_actor_in_templates() {
   return "$rc"
 }
 run "no bypass actor in any template" no_bypass_actor_in_templates
+# REPO-1/REPO-4 (owner ruling of 2 Dec 2026: a gate is cut unless it prevents
+# irreversible harm): no template requires resolved conversations or an
+# up-to-date branch, and none requires the docs-lint check.
+no_relaxed_gate_in_templates() {
+  local f hits rc=0
+  while IFS= read -r f; do
+    hits="$(jq -r '
+      .rules[]? | .parameters? // empty
+      | (if .required_review_thread_resolution == true then "required_review_thread_resolution is true" else empty end),
+        (if .strict_required_status_checks_policy == true then "strict_required_status_checks_policy is true" else empty end),
+        (.required_status_checks[]?.context | select(startswith("docs-lint")) | "requires \(.)")
+    ' "$f")" || { echo "unreadable: $f"; rc=1; continue; }
+    [ -z "$hits" ] || { echo "$f: $hits"; rc=1; }
+  done < <(find "$TOOLS/../templates/rulesets" "$TOOLS/../templates/org-rulesets" -name '*.json' | sort)
+  return "$rc"
+}
+run "no template requires thread resolution, strict checks or docs-lint" no_relaxed_gate_in_templates
 run "ruleset-apply.sh stops when bypass_actors is hidden" apply_stops_when_bypass_hidden
 run "ruleset-apply.sh stops when bypass_actors is null" apply_stops_when_bypass_null
 run "ruleset-apply.sh fails loudly when the listing call fails" apply_stops_when_api_fails listing

@@ -17,7 +17,7 @@
         "require_code_owner_review": true,
         "require_last_push_approval": true,
         "require_extra_approval_for_unattributed_changes": true,
-        "required_review_thread_resolution": true,
+        "required_review_thread_resolution": false,
         "allowed_merge_methods": ["squash"],
         "dismissal_restriction": { "enabled": false, "allowed_actors": [] }
       }
@@ -30,8 +30,7 @@
         "required_status_checks": [
           { "context": "test" },
           { "context": "actionlint" },
-          { "context": "standards / Standards gates" },
-          { "context": "docs-lint / docs-lint" }
+          { "context": "standards / Standards gates" }
         ]
       }
     }
