@@ -34,7 +34,7 @@
         },
         "require_last_push_approval": true,
         "require_extra_approval_for_unattributed_changes": true,
-        "required_review_thread_resolution": true,
+        "required_review_thread_resolution": false,
         "allowed_merge_methods": ["squash"]
       }
     },

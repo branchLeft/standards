@@ -4,7 +4,7 @@ Repo settings are code: committed as payloads under `templates/rulesets/<repo>/<
 
 ## REPO-1 — the default-branch ruleset shape
 
-The default branch allows no deletion and no force-push, requires linear history and signed commits, and requires a pull request with one approving review, stale-review dismissal, last-push approval, resolved conversations, an extra approval for unattributed changes and squash-only merge, with code-owner review required per repo as the table below says.
+The default branch allows no deletion and no force-push, requires linear history and signed commits, and requires a pull request with one approving review, stale-review dismissal, last-push approval, an extra approval for unattributed changes and squash-only merge, with code-owner review required per repo as the table below says. It does not require resolved conversations (`required_review_thread_resolution` is `false`) or an up-to-date branch (`strict_required_status_checks_policy` is `false`), and `docs-lint` is not a required check: the owner's ruling of 2 Dec 2026 is that a gate is cut unless it prevents irreversible harm, and none of these three does.
 
 **Why:** the ruleset is the only control between a push and a production deploy (`PRIN-2`), and `require_extra_approval_for_unattributed_changes` was adopted by choice so a payload that omits it reads as a deliberate reduction. On `ghost-platform` the owner's ruling of 25 Oct 2026 set this flag to `false` (live wins), so its payload records `false` rather than the default above.
 
@@ -41,6 +41,8 @@ On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forw
 Never require a context before a real run has produced it; a required check on a `warn`-mode gate is partial coverage (it gates new and changed code, not the tree, see [`ratchet.md`](ratchet.md)) and the payload records that scope next to the check list; required contexts match the job names the workflow actually emits; a repo whose rulesets cannot be read (GitHub Free returns 403 for a private repo) carries a payload with no status checks.
 
 **Why:** a required context that never reports blocks every merge permanently, and renaming a job silently orphans the requirement.
+
+`docs-lint` is in no payload's required list (owner ruling of 2 Dec 2026); the workflow still runs on every pull request.
 
 **Check:** review, with `tools/ruleset-audit.sh` reading live state.
 

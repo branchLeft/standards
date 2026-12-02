@@ -31,7 +31,7 @@
         },
         "require_last_push_approval": true,
         "require_extra_approval_for_unattributed_changes": true,
-        "required_review_thread_resolution": true,
+        "required_review_thread_resolution": false,
         "allowed_merge_methods": ["squash"]
       }
     },
@@ -44,9 +44,6 @@
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
-          {
-            "context": "docs-lint"
-          },
           {
             "context": "standards / Standards gates",
             "integration_id": 15368

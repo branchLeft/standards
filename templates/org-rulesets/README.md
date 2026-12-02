@@ -40,19 +40,19 @@ pattern shape as `ref_name`, not verified live since the endpoint 403s — see
 
 ### Required status checks — evidence
 
-The required contexts are `Type check` and `Committed-secret guard`, plus
-`docs-lint / docs-lint` and `standards / Standards gates`. `Deploy (pulumi up)`
+The required contexts are `Type check`, `Committed-secret guard` and
+`standards / Standards gates`. `docs-lint / docs-lint` is not required (owner
+ruling of 2 Dec 2026, REPO-4). `Deploy (pulumi up)`
 is deliberately **not** required: it is skipped on every pull request
 (`if: github.event_name == 'push' ...`), and requiring a context that never
 reports on a PR blocks every merge permanently (`REPO-4`,
 [`docs/repo-settings.md`](../../docs/repo-settings.md)).
 
 A `pass` on these contexts certifies the whole tree, not only the files a pull
-request touches. `ghost-platform-tenant-template` runs both `docs-lint / docs-lint`
-and `standards / Standards gates` in `enforce` mode: neither `.docs-lint.mode` nor
-`.standards.mode` exists on its `main`, and an absent mode file means `enforce`.
-An enforce-mode check fails on any finding anywhere in the tree, so the four
-required checks certify the whole tree at the commit they ran on. The blog's
+request touches. `ghost-platform-tenant-template` runs `standards / Standards gates` in
+`enforce` mode: no `.standards.mode` exists on its `main`, and an absent mode
+file means `enforce`. An enforce-mode check fails on any finding anywhere in
+the tree, so the required checks certify the whole tree at the commit they ran on. The blog's
 repository, generated from this template, inherits that whole-tree enforcement from day one,
 because the `warn` state that gated only diff-touched files has been cleared
 (`REPO-4`, [`docs/repo-settings.md`](../../docs/repo-settings.md)).

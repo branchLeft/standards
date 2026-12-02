@@ -2,12 +2,13 @@
 
 `protect-default-branch.json` is the REPO-1/REPO-2 shape: no deletion, no
 force-push, linear history, signed commits, and a pull request rule with
-squash-only merge. Its `required_status_checks` rule names four contexts:
+squash-only merge. Its `required_status_checks` rule names three contexts:
 
 - `Typecheck, Pre-commit & Coverage` and `End-to-end tests`, emitted by
   `.github/workflows/ci.yml`.
-- `docs-lint / docs-lint` and `standards / Standards gates`, emitted by the
-  callers in `.github/workflows/`.
+- `standards / Standards gates`, emitted by the caller in `.github/workflows/`.
+
+`docs-lint / docs-lint` is not required (owner ruling of 2 Dec 2026).
 
 A gate that runs in warn mode gates new and changed code, not the tree as a
 whole, so requiring `standards / Standards gates` is partial coverage while the

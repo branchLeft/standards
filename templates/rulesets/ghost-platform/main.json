@@ -17,7 +17,7 @@
         "require_code_owner_review": true,
         "require_last_push_approval": true,
         "require_extra_approval_for_unattributed_changes": false,
-        "required_review_thread_resolution": true,
+        "required_review_thread_resolution": false,
         "allowed_merge_methods": ["squash"],
         "dismissal_restriction": { "enabled": false, "allowed_actors": [] }
       }
@@ -31,7 +31,6 @@
           { "context": "docker build" },
           { "context": "Tenant type check" },
           { "context": "Format and lint" },
-          { "context": "docs-lint / docs-lint" },
           { "context": "standards / Standards gates" },
           { "context": "Digest-only line scope" }
         ]

@@ -34,14 +34,14 @@
         },
         "require_last_push_approval": true,
         "require_extra_approval_for_unattributed_changes": true,
-        "required_review_thread_resolution": true,
+        "required_review_thread_resolution": false,
         "allowed_merge_methods": ["squash"]
       }
     },
     {
       "type": "required_status_checks",
       "parameters": {
-        "strict_required_status_checks_policy": true,
+        "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
@@ -49,9 +49,6 @@
           },
           {
             "context": "End-to-end tests"
-          },
-          {
-            "context": "docs-lint / docs-lint"
           },
           {
             "context": "standards / Standards gates"

@@ -9,12 +9,12 @@ from it.
 ## Required checks and their scope (REPO-4)
 
 `test` and `actionlint` are the two jobs of the repo's `ci.yml`;
-`standards / Standards gates` and `docs-lint / docs-lint` come from its
-callers. All four run on every pull request with no path filter, and all four
-had reported on a real pull request before this payload named them (REPO-4
-rule 1). `standards / Standards gates` runs in `enforce` mode: the repo has no
+`standards / Standards gates` comes from its caller. All three run on every
+pull request with no path filter, and all three had reported on a real pull
+request before this payload named them (REPO-4 rule 1). `docs-lint / docs-lint`
+is not required (owner ruling of 2 Dec 2026). `standards / Standards gates` runs in `enforce` mode: the repo has no
 `.standards.mode`.
 
 `strict_required_status_checks_policy` is `false`, matching `control-plane`
 and `ghost-platform`: an approved pull request is not forced back through
-review every time `main` moves.
+review every time `main` moves. `required_review_thread_resolution` is `false` too.
