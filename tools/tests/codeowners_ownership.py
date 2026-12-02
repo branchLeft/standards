@@ -10,7 +10,8 @@ shadow a kept path, so this reads it the way GitHub does and checks a fixed
 table of sample paths: at least one per kept class and one per dropped class.
 
 Exit 0 when every answer matches, 1 listing each mismatch. `--count` prints how
-many files of the default branch the file owns, before and after. `--self-test`
+many files of the default branch the file owns, before and after, and exits 1
+when any path that had no owner in the old file has one now. `--self-test`
 shows the table is red on the old file (tools/tests/fixtures/codeowners-before.txt)
 at exactly the paths whose answer changed, and green on the real file.
 """
@@ -34,10 +35,28 @@ OWNER_TEAM = "@branchLeft/branchleft-admin"
 # The shapes that own the whole tree. None is allowed.
 CATCH_ALLS = frozenset({"*", "/*", "**", "/**", "**/*", "/**/*"})
 
-# The shared template must own the whole workflows directory, local actions and
-# Dependabot settings through one line, so no repo lists workflows one by one.
-GITHUB_DIRECTORY_LINE = "/.github/"
-
+# The shapes that own every workflow, action and Dependabot file. The shared
+# template may name single files under .github/ but never the directory: the
+# owner reviews a workflow only when it enforces a required check or gates a
+# deploy, and a directory line would hand every repo the whole tree again.
+WHOLE_GITHUB_DIRECTORY = frozenset(
+    {
+        "/.github",
+        "/.github/",
+        ".github",
+        ".github/",
+        "/.github/*",
+        "/.github/**",
+        "/.github/workflows",
+        "/.github/workflows/",
+        "/.github/workflows/*",
+        "/.github/actions",
+        "/.github/actions/",
+        "**/.github/",
+        "**/.github/workflows/",
+        "**/.github/actions/",
+    }
+)
 
 class UnsupportedSyntax(ValueError):
     """A pattern GitHub does not support; the merge route refuses these too."""
@@ -121,25 +140,28 @@ class Sample:
 
 
 # One sample per kept class and per dropped class. The kept classes are the
-# owner's: workflows and actions (`/.github/`), CODEOWNERS and ruleset payloads,
-# trust roots (licence files), scan and standards exemptions, agent
-# instructions, and the owner's prose. Everything else is agent review plus CI.
+# owner's: the workflows that enforce a required check or publish a release,
+# CODEOWNERS and ruleset payloads, trust roots (licence files), scan and
+# standards exemptions, agent instructions, and the owner's prose. Everything
+# else is agent review plus CI. No `.github` line was added or removed: a path
+# under `.github` that had no owner before has none now.
 SAMPLES: tuple[Sample, ...] = (
-    # kept: workflows, actions and Dependabot settings, all through /.github/
-    Sample(".github/workflows/ci.yml", True, "1 workflow"),
+    # kept: workflows that enforce a required check or publish a release
+    Sample(".github/workflows/ci.yml", True, "1 required check"),
     Sample(".github/workflows/publish.yml", True, "1 release workflow"),
-    Sample(".github/workflows/standards.yml", True, "1 workflow"),
-    Sample(".github/workflows/docs-lint.yml", True, "1 workflow"),
-    Sample(".github/workflows/repo-settings-audit.yml", True, "1 workflow"),
-    Sample(".github/actions/x/action.yml", True, "1 local action"),
-    Sample(".github/dependabot.yml", True, "1 Dependabot settings"),
+    Sample(".github/workflows/standards.yml", True, "1 required check, shared line"),
+    Sample(".github/workflows/docs-lint.yml", True, "1 required check, shared line"),
+    Sample(".github/workflows/repo-settings-audit.yml", True, "1 reads a repository secret"),
+    Sample(".github/dependabot.yml", False, "released: update settings, never owned"),
+    Sample(".github/actions/x/action.yml", False, "released: no action here is a gate"),
     # kept: CODEOWNERS and ruleset payloads
     Sample(".github/CODEOWNERS", True, "2 CODEOWNERS file"),
     Sample("docs/CODEOWNERS", True, "2 any CODEOWNERS file"),
     Sample("templates/codeowners", True, "2 CODEOWNERS template"),
     Sample("templates/rulesets/standards/main.json", True, "2 ruleset payload"),
     Sample("templates/org-rulesets/ghost-tenant-default-branch.json", True, "2 ruleset payload"),
-    Sample("templates/rulesets/website/README.md", True, "2 inside a ruleset directory"),
+    Sample("templates/rulesets/website/README.md", False, "released: document in a kept directory"),
+    Sample("templates/org-rulesets/README.md", False, "released: document in a kept directory"),
     # kept: trust roots
     Sample("LICENSE", True, "3 licence file"),
     Sample("LICENSE-DOCS", True, "3 licence file"),
@@ -199,13 +221,10 @@ SAMPLES: tuple[Sample, ...] = (
 # cannot pass the self-test.
 RED_ON_OLD: frozenset[str] = frozenset(
     {
-        ".github/actions/x/action.yml",
-        ".github/dependabot.yml",
         "CONTRIBUTING.md",
         "package.json",
         "packages/tsconfig/strict-1.json",
         "templates/manifest.tsv",
-        "templates/rulesets/website/README.md",
         "templates/workflows/standards.yml",
         "tools/check-tsconfig.sh",
         "tools/docs-site-tiers.tsv",
@@ -220,8 +239,9 @@ RED_ON_OLD: frozenset[str] = frozenset(
     }
 )
 
-# No owner-less line is allowed: a line that names no owner releases a path.
-STANDARDS_RELEASED: frozenset[str] = frozenset()
+# The one owner-less line allowed: it releases engineering documents inside the
+# owned template directories, as they were released before the trim.
+STANDARDS_RELEASED: frozenset[str] = frozenset({"/templates/**/*.md"})
 
 
 @dataclass(frozen=True)
@@ -258,8 +278,8 @@ def template_problems(text: str) -> list[str]:
         pattern = line.split()[0]
         if pattern in CATCH_ALLS:
             problems.append(f"the shared template owns the whole tree: '{pattern}'")
-    if GITHUB_DIRECTORY_LINE not in [ln.split()[0] for ln in content_lines(text)]:
-        problems.append(f"the shared template does not own '{GITHUB_DIRECTORY_LINE}'")
+        if pattern in WHOLE_GITHUB_DIRECTORY:
+            problems.append(f"the shared template owns a whole .github directory: '{pattern}'")
     return problems
 
 
@@ -387,7 +407,7 @@ def tree_files(ref: str) -> list[str]:
     return [line for line in result.stdout.splitlines() if line]
 
 
-def count(codeowners: Path, ref: str) -> None:
+def count(codeowners: Path, ref: str) -> int:
     files = tree_files(ref)
     before = parse(OLD_CODEOWNERS.read_text(encoding="utf-8"))
     after = parse(codeowners.read_text(encoding="utf-8"))
@@ -407,6 +427,8 @@ def count(codeowners: Path, ref: str) -> None:
         added[directory] = added.get(directory, 0) + 1
     for directory in sorted(added):
         print(f"  added in {directory}: {added[directory]}")
+    # The invariant of the trim: a path with no owner before has none after.
+    return 1 if owned_after - owned_before else 0
 
 
 def self_test() -> int:
@@ -459,7 +481,7 @@ def self_test() -> int:
 
     # Sabotage the real file in memory: each kept line dropped on its own is red.
     real_text = REAL_CODEOWNERS.read_text(encoding="utf-8")
-    for keep in ("/LICENSE", "/README.md", "**/CLAUDE.md", "/.github/"):
+    for keep in ("/LICENSE", "/README.md", "CLAUDE.md", "/.github/workflows/ci.yml"):
         kept_text = "\n".join(
             ln for ln in real_text.splitlines() if ln.split()[:1] != [keep]
         )
@@ -476,13 +498,12 @@ def self_test() -> int:
         failures.append("sabotage: a catch-all was not caught")
 
     # The hold rule reads every workflow of this repo: the real file is green, and
-    # dropping the line that owns the workflows is red on a workflow that matches.
+    # dropping the line that owns a matching workflow is red on that workflow.
     if workflow_problems(parse(real_text)):
         failures.append("green: a workflow that matches the hold rule is not owned")
-    github_dropped = "\n".join(
-        ln for ln in real_text.splitlines() if ln.split()[:1] != [GITHUB_DIRECTORY_LINE]
-    )
-    if not any("repo-settings-audit.yml" in p for p in workflow_problems(parse(github_dropped))):
+    audit_line = ["/.github/workflows/repo-settings-audit.yml"]
+    audit_dropped = "\n".join(ln for ln in real_text.splitlines() if ln.split()[:1] != audit_line)
+    if not any("repo-settings-audit.yml" in p for p in workflow_problems(parse(audit_dropped))):
         failures.append("sabotage: releasing repo-settings-audit.yml was not caught")
     reads = {
         "a secret": ("env:\n  T: ${{ secrets.TOKEN }}\n", "secrets"),
@@ -496,16 +517,11 @@ def self_test() -> int:
     if hold_reasons("env:\n  T: ${{ secrets.GITHUB_TOKEN }}\npermissions: {}\n", False):
         failures.append("hold rule: GITHUB_TOKEN alone must not match")
 
-    # The shared template owns /.github/ and never the whole tree.
+    # The shared template must not own a whole .github directory again.
     template_text = SHARED_TEMPLATE.read_text(encoding="utf-8")
     if template_problems(template_text):
-        failures.append("green: the shared template is not what it should be")
-    template_dropped = "\n".join(
-        ln for ln in template_text.splitlines() if ln.split()[:1] != [GITHUB_DIRECTORY_LINE]
-    )
-    if not template_problems(template_dropped):
-        failures.append(f"sabotage: the template without '{GITHUB_DIRECTORY_LINE}' was not caught")
-    for line in ("*", "/**", "**/*"):
+        failures.append("green: the shared template owns a whole directory")
+    for line in ("/.github/", "/.github/workflows/", "**/.github/actions/", "*"):
         if not template_problems(f"{template_text}{line}  {OWNER_TEAM}\n"):
             failures.append(f"sabotage: the template line '{line}' was not caught")
 
@@ -533,8 +549,7 @@ def main(argv: list[str]) -> int:
         return self_test()
     repo = REPOS["standards"]
     if args.count:
-        count(args.codeowners, args.tree_ref)
-        return 0
+        return count(args.codeowners, args.tree_ref)
     problems = run_checks(args.codeowners, repo)
     for problem in problems:
         print(f"FAIL: {problem}")
