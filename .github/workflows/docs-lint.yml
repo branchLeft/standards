@@ -10,4 +10,4 @@ permissions:
 
 jobs:
   docs-lint:
-    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@v1.2.6
+    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@291ad35742f009d1bdcdb39dcc96f1e2d35c5c7d # v1.2.6
