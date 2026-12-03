@@ -38,6 +38,14 @@ run "clauses-in-scope.sh"  bash "$TOOLS/clauses-in-scope.sh" --self-test
 run "ruleset-apply.sh"     bash "$TOOLS/ruleset-apply.sh" --self-test
 run "ruleset-audit.sh"     bash "$TOOLS/ruleset-audit.sh" --self-test
 run "ruleset_normalize.py"  python3 "$TOOLS/ruleset_normalize.py" --self-test
+run "ruleset_generate.py"   python3 "$TOOLS/ruleset_generate.py" --self-test
+# REPO-11: the committed payloads are what the standard file generates.
+run "ruleset payloads match the standard file" python3 "$TOOLS/ruleset_generate.py"
+run "ruleset_register.py"   python3 "$TOOLS/ruleset_register.py" --self-test
+# REPO-12 (offline half): the managed list equals the payload directories.
+run "ruleset register matches the payload directories" python3 "$TOOLS/ruleset_register.py"
+run "ruleset_sync.py"       python3 "$TOOLS/ruleset_sync.py" --self-test
+run "ruleset_drift_issue.py" python3 "$TOOLS/ruleset_drift_issue.py" --self-test
 run "check-caller-drift.sh" bash "$TOOLS/check-caller-drift.sh" --self-test
 run "check-shield-licence.py" python3 "$TOOLS/check-shield-licence.py" --self-test
 run "key_inventory.py" python3 "$TOOLS/key_inventory.py" --self-test

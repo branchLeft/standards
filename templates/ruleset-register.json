@@ -1,0 +1,27 @@
+{
+  "managed": [
+    ".github",
+    "components",
+    "content-safety",
+    "control-plane",
+    "ghost-platform",
+    "ghost-platform-docs",
+    "ghost-platform-tenant-template",
+    "ghost-tenant-blog",
+    "github-workflows",
+    "pdq-ts",
+    "shared-infra",
+    "speckify",
+    "standards",
+    "website"
+  ],
+  "fork": [
+    "Ghost",
+    "Ghost-CLI",
+    "Ghost-Docs",
+    "Ghost-architecture-diagrams",
+    "Ghost-migrate",
+    "docker-library-ghost"
+  ],
+  "not_managed": ["publicpress-website", "wedding-platform"]
+}

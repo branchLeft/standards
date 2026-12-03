@@ -1,6 +1,6 @@
 # Repository settings
 
-Repo settings are code: committed as payloads under `templates/rulesets/<repo>/<name>.json`, applied by `tools/ruleset-apply.sh` (privileged: repo and ruleset settings are never delegated under `PRIN-2`, so the owner runs it) and checked by `tools/ruleset-audit.sh`, so drift is a diff rather than a discovery.
+Repo settings are code: committed as payloads under `templates/rulesets/<repo>/<name>.json`, applied by CI when a payload lands on `main` (`REPO-13`; repo and ruleset settings are never delegated under `PRIN-2`, so the owner's review of the pull request is the decision and no agent holds the credential) and checked by `tools/ruleset-audit.sh`, so drift is a diff rather than a discovery.
 
 ## REPO-1 — the default-branch ruleset shape
 
@@ -62,7 +62,7 @@ Every repo's ruleset payload is committed under `templates/rulesets/<repo>/` (en
 
 **Check:** `tools/ruleset-audit.sh` reports each payload `ok`, `MISSING` or `DRIFT` with a diff, exits 1 on either, reports a 403 repo as blocked, and reports a repo whose ruleset listing cannot be read as a list of rulesets (not JSON, or nested past the parser's limit) as an `ERROR` for that repo only, goes on to the repos after it and exits 2.
 
-The audit runs weekly and on demand from `.github/workflows/repo-settings-audit.yml`. That workflow is read-only: it never runs `ruleset-apply.sh`. It reads the secret `RULESET_AUDIT_TOKEN`, because the default workflow token cannot read other repos' rulesets, and it fails visibly when the secret is absent. `tools/tests/run.sh` fails if the audit script, the apply script or the workflow is removed, or if the workflow stops running the audit. `tools/tests/check_audit_shape.sh`, called from `run.sh`, also refuses a workflow that could write or go quiet: a `gh api` call that is not a plain read (a non-GET method or any request body), widened permissions, triggers beyond `schedule` and `workflow_dispatch`, a missing or weakened token guard, `continue-on-error`, or an `if:` condition on the token guard step, the audit step or their job. `run.sh` proves each refusal with a generated fixture.
+`.github/workflows/ruleset-watch.yml` runs the audit daily and after every apply, with the register check (`REPO-12`), and `tools/ruleset_drift_issue.py` opens, rewrites or closes one issue in the tracker, so drift reaches someone without a workflow run being read. The audit also runs weekly and on demand from `.github/workflows/repo-settings-audit.yml`. That workflow is read-only: it never runs `ruleset-apply.sh`. It reads the secret `RULESET_AUDIT_TOKEN`, because the default workflow token cannot read other repos' rulesets, and it fails visibly when the secret is absent. `tools/tests/run.sh` fails if the audit script, the apply script or the workflow is removed, or if the workflow stops running the audit. `tools/tests/check_audit_shape.sh`, called from `run.sh`, also refuses a workflow that could write or go quiet: a `gh api` call that is not a plain read (a non-GET method or any request body), widened permissions, triggers beyond `schedule` and `workflow_dispatch`, a missing or weakened token guard, `continue-on-error`, or an `if:` condition on the token guard step, the audit step or their job. `run.sh` proves each refusal with a generated fixture.
 
 ## REPO-7 — an apply never reduces live protection
 
@@ -95,6 +95,32 @@ Every commit an agent writes carries a co-author trailer naming the model, and e
 **Why:** people reading the history are owed an accurate account of who wrote what.
 
 **Check:** a CI check that every commit in a PR raised by an agent identity carries the trailer.
+
+## REPO-11 — payloads are generated from one standard
+
+Every payload under `templates/rulesets/` is one of the standard shapes in `templates/ruleset-standard.json` plus that repository's overlay in the same file: its required checks and any field set to another value. A payload that is no variation of a shape is listed there as `literal` and kept by hand.
+
+**Why:** two dozen hand-kept copies agree only while everyone remembers to edit all of them, and a repository's difference from the standard should be a line someone can read, not something found by diffing files.
+
+**Check:** `tools/ruleset_generate.py` fails when a committed payload is not what its shape and overlay generate, or when a payload is not listed. `--write` regenerates them.
+
+## REPO-12 — every public repository is on the register
+
+`templates/ruleset-register.json` lists each public repository in the org once, as `managed` (it has payloads), `fork` or `not_managed`. Private repositories are outside it: GitHub Free gives them no rulesets.
+
+**Why:** an audit that enumerates only the repositories it already knows cannot see the one created last week.
+
+**Check:** `tools/ruleset_register.py` holds `managed` equal to the payload directories; with `--live`, run daily by `.github/workflows/ruleset-watch.yml`, it fails on a public, unarchived repository that is on no list.
+
+## REPO-13 — a merged payload is applied by CI
+
+When a pull request that changes a payload, the register or the declared reductions lands on `main`, `.github/workflows/ruleset-apply.yml` runs `tools/ruleset_sync.py`, which applies every payload of every managed repository and then runs the audit. `REPO-7` holds inside it: a reduction is applied only where `templates/ruleset-reductions.json` declares that exact finding for that repository and ruleset, a finding the guard cannot classify is never applied, and one refused payload stops every write of the run. A declaration stays in the file after it is applied, so that a later run puts back a live ruleset someone strengthened by hand.
+
+The credential is an installation token of a GitHub App that holds `Administration: write` on the managed repositories and `Issues: write` on the tracker, minted per run from the `rulesets` environment, which is limited to `main`. The App's key exists only as that environment's secret.
+
+**Why:** an apply that waits for someone to run a script does not happen, and live then stays weeks behind `main` in both directions. Making the pull request the decision puts the reduction in front of the reviewer, where a flag typed at a terminal put it in front of nobody.
+
+**Check:** `tools/ruleset_sync.py --self-test`, and the audit step that follows every apply.
 
 ## Live settings win (owner ruling, 25 Oct 2026)
 
