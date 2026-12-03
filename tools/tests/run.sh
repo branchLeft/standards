@@ -38,8 +38,19 @@ run "clauses-in-scope.sh"  bash "$TOOLS/clauses-in-scope.sh" --self-test
 run "ruleset-apply.sh"     bash "$TOOLS/ruleset-apply.sh" --self-test
 run "ruleset-audit.sh"     bash "$TOOLS/ruleset-audit.sh" --self-test
 run "ruleset_normalize.py"  python3 "$TOOLS/ruleset_normalize.py" --self-test
+run "ruleset_generate.py"   python3 "$TOOLS/ruleset_generate.py" --self-test
+# REPO-11: the committed payloads are what the standard file generates.
+run "ruleset payloads match the standard file" python3 "$TOOLS/ruleset_generate.py"
+run "ruleset_register.py"   python3 "$TOOLS/ruleset_register.py" --self-test
+# REPO-12 (offline half): the managed list equals the payload directories.
+run "ruleset register matches the payload directories" python3 "$TOOLS/ruleset_register.py"
+run "ruleset_sync.py"       python3 "$TOOLS/ruleset_sync.py" --self-test
+run "ruleset_drift_issue.py" python3 "$TOOLS/ruleset_drift_issue.py" --self-test
 run "check-caller-drift.sh" bash "$TOOLS/check-caller-drift.sh" --self-test
 run "check-shield-licence.py" python3 "$TOOLS/check-shield-licence.py" --self-test
+run "key_inventory.py" python3 "$TOOLS/key_inventory.py" --self-test
+# key_inventory: the fixtures cover every key type and refuse a private key.
+run "key_inventory tests" python3 -m unittest discover -s "$TOOLS/tests" -p "test_key_inventory.py"
 run "check-docs-site.sh"   bash "$TOOLS/check-docs-site.sh" --self-test
 # check-coverage.sh: self-tested like every other gate, but deliberately
 # absent from GATES in standards-audit.sh and from
@@ -50,6 +61,10 @@ run "check-coverage.sh"    bash "$TOOLS/check-coverage.sh" --self-test
 # green on the real one, so a release line cannot silently un-own a rule.
 run "codeowners_ownership.py" python3 "$TOOLS/tests/codeowners_ownership.py" --self-test
 run "CODEOWNERS owns what it should" python3 "$TOOLS/tests/codeowners_ownership.py"
+# The ghost-platform release-tags payload covers every tag family that triggers
+# a signing workflow: red when any pattern or REPO-3 rule is removed.
+run "release_tag_patterns.py" python3 "$TOOLS/tests/release_tag_patterns.py" --self-test
+run "ghost-platform release tags cover every signing tag family" python3 "$TOOLS/tests/release_tag_patterns.py"
 
 # ruleset-apply.sh must stop loudly when a live read hides bypass_actors (a
 # token without admin read). A stub gh stands in for the API: the listing finds
@@ -134,13 +149,45 @@ apply_findings_reach_stderr() {
   local d out rc=0
   d="$(mktemp -d)" || return 1
   apply_stub_gh "$d" yes
-  sed -i.bak 's/"bypass_actors": \[[^]]*\]/"bypass_actors": []/' "$d/live.json"
-  # live carries no bypass actor and the payload adds one: a reduction to report.
+  sed -i.bak 's/"rules": \[/"rules": [{"type": "creation"}, /' "$d/live.json"
+  grep -q '"type": "creation"' "$d/live.json" || { echo "stub edit matched nothing"; rm -rf "${d:?}"; return 1; }
+  # live carries a rule the payload lacks: a reduction to report.
   out="$(PATH="$d:$PATH" bash "$TOOLS/ruleset-apply.sh" --dry-run standards 2>&1 >/dev/null)" && { echo "exit 0 on a reduction"; rc=1; }
-  case "$out" in *"payload adds OrganizationAdmin"*) ;; *) echo "the finding did not reach stderr: $out"; rc=1 ;; esac
+  case "$out" in *"payload drops the whole \`creation\` rule"*) ;; *) echo "the finding did not reach stderr: $out"; rc=1 ;; esac
   rm -rf "${d:?}"
   return "$rc"
 }
+# REPO-2: no ruleset payload carries a bypass actor. The one recorded exception is
+# the image-digest App on ghost-platform, held to digest lines by a second
+# ruleset that has no bypass at all.
+no_bypass_actor_in_templates() {
+  local f actors rc=0 allowed='[{"actor_id":5705579,"actor_type":"Integration","bypass_mode":"pull_request"}]'
+  while IFS= read -r f; do
+    actors="$(jq -c '.bypass_actors // []' "$f")" || { echo "unreadable: $f"; rc=1; continue; }
+    [ "$actors" = "[]" ] && continue
+    case "$f" in */templates/rulesets/ghost-platform/main.json) [ "$actors" = "$allowed" ] && continue ;; esac
+    echo "bypass actor in $f: $actors"; rc=1
+  done < <(find "$TOOLS/../templates/rulesets" "$TOOLS/../templates/org-rulesets" -name '*.json' | sort)
+  return "$rc"
+}
+run "no bypass actor in any template" no_bypass_actor_in_templates
+# REPO-1/REPO-4 (owner ruling of 2 Dec 2026: a gate is cut unless it prevents
+# irreversible harm): no template requires resolved conversations or an
+# up-to-date branch, and none requires the docs-lint check.
+no_relaxed_gate_in_templates() {
+  local f hits rc=0
+  while IFS= read -r f; do
+    hits="$(jq -r '
+      .rules[]? | .parameters? // empty
+      | (if .required_review_thread_resolution == true then "required_review_thread_resolution is true" else empty end),
+        (if .strict_required_status_checks_policy == true then "strict_required_status_checks_policy is true" else empty end),
+        (.required_status_checks[]?.context | select(startswith("docs-lint")) | "requires \(.)")
+    ' "$f")" || { echo "unreadable: $f"; rc=1; continue; }
+    [ -z "$hits" ] || { echo "$f: $hits"; rc=1; }
+  done < <(find "$TOOLS/../templates/rulesets" "$TOOLS/../templates/org-rulesets" -name '*.json' | sort)
+  return "$rc"
+}
+run "no template requires thread resolution, strict checks or docs-lint" no_relaxed_gate_in_templates
 run "ruleset-apply.sh stops when bypass_actors is hidden" apply_stops_when_bypass_hidden
 run "ruleset-apply.sh stops when bypass_actors is null" apply_stops_when_bypass_null
 run "ruleset-apply.sh fails loudly when the listing call fails" apply_stops_when_api_fails listing

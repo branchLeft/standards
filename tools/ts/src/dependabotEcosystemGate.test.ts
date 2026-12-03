@@ -69,4 +69,49 @@ describe('DependabotEcosystemGate', () => {
     const files = ['docker-compose.yml', DEPENDABOT_FILE];
     expect(buildGate(files, content).run({ root: ROOT, mode: 'enforce' })).toHaveLength(0);
   });
+
+  describe('fixture directories', () => {
+    const githubOnly = ['version: 2', 'updates:', '  - package-ecosystem: "github-actions"'].join(
+      '\n'
+    );
+
+    it.each([
+      '.github/fixtures/ansible/requirements.txt',
+      '.github/actions/image-scan/fixtures/e2e-clean/package-lock.json',
+      '.github/actions/verify/fixtures/lock-clean/pnpm-lock.yaml',
+      'tests/fixtures/app/package.json',
+      'tools/ts/test/fixtures/Dockerfile',
+      'src/__tests__/fixtures/pyproject.toml',
+    ])('does not require an ecosystem for %s', (path) => {
+      const files = ['.github/workflows/ci.yml', DEPENDABOT_FILE, path];
+      expect(buildGate(files, githubOnly).run({ root: ROOT, mode: 'enforce' })).toHaveLength(0);
+    });
+
+    it.each([
+      'package-lock.json',
+      'apps/web/package.json',
+      'fixtures/package.json',
+      'src/fixtures/package.json',
+      'fixtures.json/package.json',
+      'tests/package-lock.json',
+      '.github/package-lock.json',
+      'docs/fixture/package.json',
+    ])('still requires npm for the real manifest %s', (path) => {
+      const files = ['.github/workflows/ci.yml', DEPENDABOT_FILE, path];
+      const findings = buildGate(files, githubOnly).run({ root: ROOT, mode: 'enforce' });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.message).toContain('npm');
+    });
+
+    it('still requires pip for a real lockfile next to a fixture one', () => {
+      const files = [
+        '.github/fixtures/ansible/requirements.txt',
+        'services/api/requirements.txt',
+        DEPENDABOT_FILE,
+      ];
+      const findings = buildGate(files, githubOnly).run({ root: ROOT, mode: 'enforce' });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.message).toContain('pip');
+    });
+  });
 });

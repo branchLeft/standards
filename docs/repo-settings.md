@@ -1,10 +1,10 @@
 # Repository settings
 
-Repo settings are code: committed as payloads under `templates/rulesets/<repo>/<name>.json`, applied by `tools/ruleset-apply.sh` (privileged: repo and ruleset settings are never delegated under `PRIN-2`, so the owner runs it) and checked by `tools/ruleset-audit.sh`, so drift is a diff rather than a discovery.
+Repo settings are code: committed as payloads under `templates/rulesets/<repo>/<name>.json`, applied by CI when a payload lands on `main` (`REPO-13`; repo and ruleset settings are never delegated under `PRIN-2`, so the owner's review of the pull request is the decision and no agent holds the credential) and checked by `tools/ruleset-audit.sh`, so drift is a diff rather than a discovery.
 
 ## REPO-1 — the default-branch ruleset shape
 
-The default branch allows no deletion and no force-push, requires linear history and signed commits, and requires a pull request with one approving review, stale-review dismissal, last-push approval, resolved conversations, an extra approval for unattributed changes and squash-only merge, with code-owner review required per repo as the table below says.
+The default branch allows no deletion and no force-push, requires linear history and signed commits, and requires a pull request with one approving review, stale-review dismissal, last-push approval, an extra approval for unattributed changes and squash-only merge, with code-owner review required per repo as the table below says. It does not require resolved conversations (`required_review_thread_resolution` is `false`) or an up-to-date branch (`strict_required_status_checks_policy` is `false`), and `docs-lint` is not a required check: the owner's ruling of 2 Dec 2026 is that a gate is cut unless it prevents irreversible harm, and none of these three does.
 
 **Why:** the ruleset is the only control between a push and a production deploy (`PRIN-2`), and `require_extra_approval_for_unattributed_changes` was adopted by choice so a payload that omits it reads as a deliberate reduction. On `ghost-platform` the owner's ruling of 25 Oct 2026 set this flag to `false` (live wins), so its payload records `false` rather than the default above.
 
@@ -13,22 +13,24 @@ The default branch allows no deletion and no force-push, requires linear history
 | `require_code_owner_review` | Repos                                                                                                                                                                                                                   |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `true`                      | `components`, `website`, `github-workflows`, `shared-infra`, `speckify`, `pdq-ts`, `.github`, `ghost-platform`, `standards` (live, per the owner's ruling of 25 Oct 2026; see below), `ghost-platform-tenant-template`. |
-| `false`                     | `ghost-tenant-blog` and the tenant repos generated from the template, `content-safety`, `control-plane`.                                                                                                                |
+| `false`                     | `ghost-tenant-blog` (the only tenant repository, until it is archived), `content-safety`, `control-plane`.                                                                                                              |
 | NOT AUDITED                 | Private repos, including `ghost-platform-docs`: the rulesets endpoint returns 403 on this plan, so no live value can be read and a payload value carries no force (ACCEPTED-RISKS).                                     |
 
 The owner's recorded reason for `false` on the tenant repos, verbatim: "contributing still requires org members, which is only me and my agents today."
 
-## REPO-2 — one bypass actor, in pull_request mode
+No new tenant repositories are created; a tenant is a record in the portal database. Only the blog's repository and the template carry these rules, until they are archived.
 
-The only bypass actor is `OrganizationAdmin`, in `pull_request` mode only.
+## REPO-2 — no bypass actor
 
-**Why:** that mode lets a repo admin land a merge the rules would otherwise block without a standing write exemption on direct push, an override that leaves a reviewable trace.
+No ruleset has a bypass actor: no `OrganizationAdmin`, no team, no agent App. Agents act through the author and reviewer Apps, and whether a pull request may merge is GitHub's answer alone (owner ruling, 1 Dec 2026). The one exception is the image-digest App on `ghost-platform`, in `pull_request` mode; a second ruleset there, with no bypass at all, requires its `Digest-only line scope` check, so that exemption covers digest lines and nothing else.
 
-**Check:** `templates/rulesets/` payloads and `tools/ruleset-audit.sh`.
+**Why:** a bypass on the owner's credential leaves the merge rules to whatever stands in front of that credential on a workstation. With none, breaking glass means disabling a ruleset in Settings, which GitHub records.
+
+**Check:** `templates/rulesets/` payloads, `tools/tests/run.sh` (`no bypass actor in any template`) and `tools/ruleset-audit.sh`.
 
 ## REPO-3 — release tags are immutable
 
-On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forward`, requires `required_signatures` and has no bypass actor at all, so every change ships as a new tag and every caller takes a one-line bump ([`ci-cd.md`](ci-cd.md) CI-5).
+On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forward`, requires `required_signatures` and has no bypass actor at all, so every change ships as a new tag and every caller takes a one-line bump ([`ci-cd.md`](ci-cd.md) CI-5). Every tag family a workflow signs or publishes on is named in the ruleset's patterns, because a family the patterns omit is unprotected: a repo that triggers a bundle or publish on `<package>-v*.*.*` lists that family beside `v*.*.*`.
 
 **Why:** `update` is the one people leave out, and without it a tag can be moved, so a consumer pinning `@v1.0.3` has pinned a name rather than a revision.
 
@@ -39,6 +41,8 @@ On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forw
 Never require a context before a real run has produced it; a required check on a `warn`-mode gate is partial coverage (it gates new and changed code, not the tree, see [`ratchet.md`](ratchet.md)) and the payload records that scope next to the check list; required contexts match the job names the workflow actually emits; a repo whose rulesets cannot be read (GitHub Free returns 403 for a private repo) carries a payload with no status checks.
 
 **Why:** a required context that never reports blocks every merge permanently, and renaming a job silently orphans the requirement.
+
+`docs-lint` is in no payload's required list (owner ruling of 2 Dec 2026); the workflow still runs on every pull request.
 
 **Check:** review, with `tools/ruleset-audit.sh` reading live state.
 
@@ -58,7 +62,7 @@ Every repo's ruleset payload is committed under `templates/rulesets/<repo>/` (en
 
 **Check:** `tools/ruleset-audit.sh` reports each payload `ok`, `MISSING` or `DRIFT` with a diff, exits 1 on either, reports a 403 repo as blocked, and reports a repo whose ruleset listing cannot be read as a list of rulesets (not JSON, or nested past the parser's limit) as an `ERROR` for that repo only, goes on to the repos after it and exits 2.
 
-The audit runs weekly and on demand from `.github/workflows/repo-settings-audit.yml`. That workflow is read-only: it never runs `ruleset-apply.sh`. It reads the secret `RULESET_AUDIT_TOKEN`, because the default workflow token cannot read other repos' rulesets, and it fails visibly when the secret is absent. `tools/tests/run.sh` fails if the audit script, the apply script or the workflow is removed, or if the workflow stops running the audit. `tools/tests/check_audit_shape.sh`, called from `run.sh`, also refuses a workflow that could write or go quiet: a `gh api` call that is not a plain read (a non-GET method or any request body), widened permissions, triggers beyond `schedule` and `workflow_dispatch`, a missing or weakened token guard, `continue-on-error`, or an `if:` condition on the token guard step, the audit step or their job. `run.sh` proves each refusal with a generated fixture.
+`.github/workflows/ruleset-watch.yml` runs the audit daily and after every apply, with the register check (`REPO-12`), and `tools/ruleset_drift_issue.py` opens, rewrites or closes one issue in the tracker, so drift reaches someone without a workflow run being read. The audit also runs weekly and on demand from `.github/workflows/repo-settings-audit.yml`. That workflow is read-only: it never runs `ruleset-apply.sh`. It reads the secret `RULESET_AUDIT_TOKEN`, because the default workflow token cannot read other repos' rulesets, and it fails visibly when the secret is absent. `tools/tests/run.sh` fails if the audit script, the apply script or the workflow is removed, or if the workflow stops running the audit. `tools/tests/check_audit_shape.sh`, called from `run.sh`, also refuses a workflow that could write or go quiet: a `gh api` call that is not a plain read (a non-GET method or any request body), widened permissions, triggers beyond `schedule` and `workflow_dispatch`, a missing or weakened token guard, `continue-on-error`, or an `if:` condition on the token guard step, the audit step or their job. `run.sh` proves each refusal with a generated fixture.
 
 ## REPO-7 — an apply never reduces live protection
 
@@ -92,6 +96,32 @@ Every commit an agent writes carries a co-author trailer naming the model, and e
 
 **Check:** a CI check that every commit in a PR raised by an agent identity carries the trailer.
 
+## REPO-11 — payloads are generated from one standard
+
+Every payload under `templates/rulesets/` is one of the standard shapes in `templates/ruleset-config/standard.json` plus that repository's overlay in the same file: its required checks and any field set to another value. A payload that is no variation of a shape is listed there as `literal` and kept by hand.
+
+**Why:** two dozen hand-kept copies agree only while everyone remembers to edit all of them, and a repository's difference from the standard should be a line someone can read, not something found by diffing files.
+
+**Check:** `tools/ruleset_generate.py` fails when a committed payload is not what its shape and overlay generate, or when a payload is not listed. `--write` regenerates them.
+
+## REPO-12 — every public repository is on the register
+
+`templates/ruleset-config/register.json` lists each public repository in the org once, as `managed` (it has payloads), `fork` or `not_managed`. Private repositories are outside it: GitHub Free gives them no rulesets.
+
+**Why:** an audit that enumerates only the repositories it already knows cannot see the one created last week.
+
+**Check:** `tools/ruleset_register.py` holds `managed` equal to the payload directories; with `--live`, run daily by `.github/workflows/ruleset-watch.yml`, it fails on a public, unarchived repository that is on no list.
+
+## REPO-13 — a merged payload is applied by CI
+
+When a pull request that changes a payload, the register or the declared reductions lands on `main`, `.github/workflows/ruleset-apply.yml` runs `tools/ruleset_sync.py`, which applies every payload of every managed repository and then runs the audit. `REPO-7` holds inside it: a reduction is applied only where `templates/ruleset-config/reductions.json` declares that exact finding for that repository and ruleset, a finding the guard cannot classify is never applied, and one refused payload stops every write of the run. A declaration stays in the file after it is applied, so that a later run puts back a live ruleset someone strengthened by hand.
+
+The credential is an installation token of a GitHub App that holds `Administration: write` on the managed repositories and `Issues: write` on the tracker, minted per run from the `rulesets` environment, which is limited to `main`. The App's key exists only as that environment's secret.
+
+**Why:** an apply that waits for someone to run a script does not happen, and live then stays weeks behind `main` in both directions. Making the pull request the decision puts the reduction in front of the reviewer, where a flag typed at a terminal put it in front of nobody.
+
+**Check:** `tools/ruleset_sync.py --self-test`, and the audit step that follows every apply.
+
 ## Live settings win (owner ruling, 25 Oct 2026)
 
 On 25 Oct 2026 the owner ruled that, where GitHub's live settings differ from
@@ -101,8 +131,9 @@ the committed payloads after hand edits, **the live settings win** for
 Three exclusions from that ruling, each by the owner's own decision:
 
 - `wedding-platform` is permanently outside these rules.
-- The tag bypass on `github-workflows` is the owner's own settings change; the
-  payload there is left as this standard states it.
+- The tag bypass on `github-workflows` was the owner's own settings change; the
+  owner's ruling of 1 Dec 2026 (REPO-2) removes it, so the payload, which has
+  none, is applied as it stands.
 - `ghost-tenant-blog` stays as it is.
 
 ## Organization-level rulesets

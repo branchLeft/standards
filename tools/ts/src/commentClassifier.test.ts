@@ -88,6 +88,143 @@ describe('classifyCommentLines — python, a string closed by a comma or paren',
   });
 });
 
+describe('classifyCommentLines — python, a multi-line string that is a call argument', () => {
+  // The shape of a test-case table: the string opens after other code on its
+  // line, so it is code, and its closer on a line of its own is not an opener.
+  const argument = [
+    'cases = [',
+    '    Edit(',
+    '        indented(',
+    '            r"""',
+    '            first line',
+    '            second line',
+    '            """,',
+    '            4,',
+    '        ),',
+    '    ),',
+    ']',
+  ];
+
+  it.each([
+    { name: 'LF', transform: (lines: readonly string[]): readonly string[] => lines },
+    {
+      name: 'CRLF',
+      transform: (lines: readonly string[]): readonly string[] => lines.map((line) => `${line}\r`),
+    },
+  ])('flags no line of it as a comment ($name)', ({ transform }) => {
+    const flags = classifyCommentLines(transform(argument), 'pyhash');
+    expect(flags.filter(Boolean)).toHaveLength(0);
+  });
+
+  it('reads a mid-line opener closed by a bare paren the same way', () => {
+    const lines = ['run(f"""', 'body', '""")', 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+
+  it('reads a single-quoted triple-quote opener after an assignment the same way', () => {
+    const lines = ["text = '''", 'body', "''',", 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+
+  it('reads a mid-line opener closed by a bare triple quote on its own line as code', () => {
+    const lines = ['STUB = """#!/bin/bash', 'echo hi', '"""', 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+
+  it('does not take a triple quote inside an ordinary string or after a hash as an opener', () => {
+    const lines = ['x = "a"""', 'y = 1  # """', 'z = 2'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false]);
+  });
+
+  it('still flags a real docstring that follows such a string', () => {
+    const lines = [...argument, 'def f():', '    """doc', '    more', '    """', '    return 1'];
+    const flags = classifyCommentLines(lines, 'pyhash');
+    expect(flags.slice(argument.length)).toEqual([false, true, true, true, false]);
+  });
+});
+
+describe('classifyCommentLines — bypass attempts', () => {
+  const docstringBlock = [
+    '"""',
+    ...Array.from({ length: 25 }, (_, index) => `line ${index}`),
+    '"""',
+  ];
+  const hashBlock = Array.from({ length: 26 }, (_, index) => `# line ${index}`);
+  const slashBlock = ['/*', ...Array.from({ length: 25 }, (_, index) => ` * line ${index}`), ' */'];
+  const cases = [
+    { name: 'a 25+ line docstring', style: 'pyhash', lines: docstringBlock },
+    { name: 'a 25+ line # block', style: 'pyhash', lines: hashBlock },
+    { name: 'a 25+ line # block in shell', style: 'hash', lines: hashBlock },
+    { name: 'a 25+ line /* */ block', style: 'c', lines: slashBlock },
+  ] as const;
+  const variants = [
+    { name: 'plain', transform: (lines: readonly string[]): readonly string[] => lines },
+    {
+      name: 'BOM',
+      transform: (lines: readonly string[]): readonly string[] => [
+        `\uFEFF${lines[0] ?? ''}`,
+        ...lines.slice(1),
+      ],
+    },
+    {
+      name: 'CRLF',
+      transform: (lines: readonly string[]): readonly string[] => lines.map((line) => `${line}\r`),
+    },
+    {
+      name: 'BOM and CRLF',
+      transform: (lines: readonly string[]): readonly string[] =>
+        lines.map((line, index) => (index === 0 ? `\uFEFF${line}\r` : `${line}\r`)),
+    },
+  ];
+
+  it.each(cases.flatMap((c) => variants.map((v) => ({ ...c, variant: v }))))(
+    'still counts every line of $name as a comment ($variant.name)',
+    ({ style, lines, variant }) => {
+      const flags = classifyCommentLines(variant.transform(lines), style);
+      expect(flags.every(Boolean)).toBe(true);
+    }
+  );
+
+  it('ignores a BOM before a line-1 shebang', () => {
+    expect(classifyCommentLines(['\uFEFF#!/bin/sh', '# note'], 'hash')).toEqual([false, true]);
+  });
+});
+
+describe('classifyCommentLines — python, a string opened mid-line', () => {
+  it('reads a bare closing """ as the close of a string opened after code, not as a docstring', () => {
+    const lines = [
+      'STUB = """#!/usr/bin/env bash',
+      '# not a comment: inside the string',
+      'echo hi',
+      '"""',
+      'def f():',
+      '    return 1',
+      '    # a real comment',
+      'x = 2',
+    ];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("reads a bare closing ''' the same way for a single-quoted string opened mid-line", () => {
+    const lines = ["STUB = '''#!/bin/sh", '# inside', "'''", 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+
+  it('closes a mid-line string whose closer is followed by a call argument', () => {
+    const lines = ['print(f("""', 'text', '""")', 'x = 1'];
+    expect(classifyCommentLines(lines, 'pyhash')).toEqual([false, false, false, false]);
+  });
+});
+
 describe('classifyCommentLines — shell', () => {
   it('excludes a line-1 shebang and flags # lines after it', () => {
     const lines = ['#!/usr/bin/env bash', '# narrative', 'echo hi'];

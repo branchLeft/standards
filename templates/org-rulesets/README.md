@@ -18,12 +18,12 @@ only `ref_name`. Confirmed against GitHub's REST schema for
 
 ## `ghost-tenant-default-branch.json`
 
-Targets `ghost-tenant-*` — every tenant infrastructure repo, present and
-future — and applies the estate's standard default-branch shape (modelled on
+Targets `ghost-tenant-*` — today only `ghost-tenant-blog` matches, and no new
+tenant repositories are created — and applies the estate's standard default-branch shape (modelled on
 `templates/rulesets/ghost-platform-tenant-template/main.json`: no deletion, no
 force-push, linear history, signed commits, one approving review, squash-only).
 `require_code_owner_review` is `false`, matching the REPO-1 clause in
-[`docs/repo-settings.md`](../../docs/repo-settings.md) for the tenant repos.
+[`docs/repo-settings.md`](../../docs/repo-settings.md) for the tenant repositories.
 The payload is inert on GitHub Free today (the org rulesets endpoint returns
 403; see "Applying" below).
 
@@ -32,7 +32,7 @@ excluded deliberately rather than left to the plan-tier block to make it moot
 (a plan change would otherwise re-expose it, silently).
 `conditions.repository_name.exclude` is `["*-archive"]` — a
 general suffix exclusion, not a literal `ghost-tenant-blog-archive`, so it
-also covers a future tenant that is later archived without this payload
+also covers any matching repository that is archived later without this payload
 needing an edit each time. `repository_name.exclude` is confirmed against
 GitHub's REST schema for `POST /orgs/{org}/rulesets` (same include/exclude
 pattern shape as `ref_name`, not verified live since the endpoint 403s — see
@@ -40,20 +40,20 @@ pattern shape as `ref_name`, not verified live since the endpoint 403s — see
 
 ### Required status checks — evidence
 
-The required contexts are `Type check` and `Committed-secret guard`, plus
-`docs-lint / docs-lint` and `standards / Standards gates`. `Deploy (pulumi up)`
+The required contexts are `Type check`, `Committed-secret guard` and
+`standards / Standards gates`. `docs-lint / docs-lint` is not required (owner
+ruling of 2 Dec 2026, REPO-4). `Deploy (pulumi up)`
 is deliberately **not** required: it is skipped on every pull request
 (`if: github.event_name == 'push' ...`), and requiring a context that never
 reports on a PR blocks every merge permanently (`REPO-4`,
 [`docs/repo-settings.md`](../../docs/repo-settings.md)).
 
 A `pass` on these contexts certifies the whole tree, not only the files a pull
-request touches. `ghost-platform-tenant-template` runs both `docs-lint / docs-lint`
-and `standards / Standards gates` in `enforce` mode: neither `.docs-lint.mode` nor
-`.standards.mode` exists on its `main`, and an absent mode file means `enforce`.
-An enforce-mode check fails on any finding anywhere in the tree, so the four
-required checks certify the whole tree at the commit they ran on. Every tenant
-generated from this template inherits that whole-tree enforcement from day one,
+request touches. `ghost-platform-tenant-template` runs `standards / Standards gates` in
+`enforce` mode: no `.standards.mode` exists on its `main`, and an absent mode
+file means `enforce`. An enforce-mode check fails on any finding anywhere in
+the tree, so the required checks certify the whole tree at the commit they ran on. The blog's
+repository, generated from this template, inherits that whole-tree enforcement from day one,
 because the `warn` state that gated only diff-touched files has been cleared
 (`REPO-4`, [`docs/repo-settings.md`](../../docs/repo-settings.md)).
 
@@ -90,6 +90,8 @@ category of speculative ask as the upgrade itself. If the plan ever changes,
 extend them then.
 
 ### Handover command (currently fails with the 403 above; not runnable until the org is on GitHub Team)
+
+No new tenant repositories are created; a tenant is a record in the portal database. The `ghost-tenant-*` pattern below therefore matches only the existing blog repository, `ghost-tenant-blog`, and the naming precondition at the end of this section does not apply. The blog's repository and the template carry these rules until they are archived.
 
 ```bash
 gh api --method POST orgs/branchLeft/rulesets --input templates/org-rulesets/ghost-tenant-default-branch.json

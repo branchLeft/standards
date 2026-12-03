@@ -1,2 +1,7 @@
 packages:
   - 'packages/*'
+  - 'policy-packs/*'
+
+# protobufjs (via @pulumi/pulumi) has an optional postinstall; it is not needed to run.
+allowBuilds:
+  protobufjs: false

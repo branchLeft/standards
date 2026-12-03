@@ -81,3 +81,55 @@ describe('CommentRatioGate', () => {
     expect(findings[0]?.level).toBe('exempt');
   });
 });
+
+describe('CommentRatioGate — multi-line string arguments and bypass attempts', () => {
+  const stringArgument = [
+    'cases = [',
+    '    Case(',
+    '        indented(',
+    '            r"""',
+    '            text',
+    '            """,',
+    '            4,',
+    '        ),',
+    '    ),',
+    ']',
+  ];
+  const commentHeavy = [
+    '"""',
+    ...Array.from({ length: 25 }, (_, index) => `prose line ${index}`),
+    '"""',
+    'x = 1',
+    'y = 2',
+  ];
+  const variants = [
+    { name: 'plain', render: (lines: readonly string[]): string => `${lines.join('\n')}\n` },
+    { name: 'BOM', render: (lines: readonly string[]): string => `\uFEFF${lines.join('\n')}\n` },
+    { name: 'CRLF', render: (lines: readonly string[]): string => `${lines.join('\r\n')}\r\n` },
+    {
+      name: 'BOM and CRLF',
+      render: (lines: readonly string[]): string => `\uFEFF${lines.join('\r\n')}\r\n`,
+    },
+  ];
+
+  function run(content: string): readonly string[] {
+    const fs = new FakeFileSystem();
+    fs.set(ROOT, 'subject.py', content);
+    return buildGate(['subject.py'], fs)
+      .run({ root: ROOT, mode: 'enforce' })
+      .map((finding) => finding.clause);
+  }
+
+  it.each(variants)('passes a file whose only triple quotes are a string argument ($name)', (v) => {
+    expect(run(v.render(stringArgument))).toEqual([]);
+  });
+
+  it.each(variants)('still fails a file of 25+ comment lines over 2 code lines ($name)', (v) => {
+    expect(run(v.render(commentHeavy))).toEqual(['CMT-4']);
+  });
+
+  it('still fails a comment-heavy file that also holds a string argument', () => {
+    const lines = [...stringArgument, ...commentHeavy];
+    expect(run(`${lines.join('\n')}\n`)).toEqual(['CMT-4']);
+  });
+});

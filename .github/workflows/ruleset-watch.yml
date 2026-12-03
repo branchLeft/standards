@@ -1,0 +1,66 @@
+# REPO-6 — the daily ruleset watch: audit, register check, and one issue.
+#
+# Read-only towards every ruleset. It runs tools/ruleset-audit.sh and
+# tools/ruleset_register.py --live, and tools/ruleset_drift_issue.py opens,
+# rewrites or closes one issue in the tracker, so drift reaches someone without
+# anyone reading a workflow run. The findings never land in this repository.
+#
+# It mints its token from the same App as ruleset-apply.yml, with
+# administration: write and issues: write. It writes no ruleset: GitHub shows
+# a ruleset's bypass list only to a token that could change it, and with
+# administration: read every ruleset reads as drift.
+name: Ruleset watch
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_run:
+    workflows: ['Ruleset apply']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruleset-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Audit live rulesets and report drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: rulesets
+    steps:
+      - name: Check out the standards repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail visibly when the App is not set up
+        env:
+          APP_ID: ${{ vars.RULESET_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_ID" ]; then
+            echo "::error::the rulesets environment has no RULESET_APP_ID; live rulesets cannot be read"
+            exit 1
+          fi
+
+      - name: Mint the watch token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RULESET_APP_ID }}
+          private-key: ${{ secrets.RULESET_APP_PRIVATE_KEY }}
+          owner: branchLeft
+          permission-administration: write
+          permission-issues: write
+
+      - name: Audit, check the register, and report
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          RULESET_DRIFT_TRACKER: branchLeft/workspace
+          RULESET_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ruleset_drift_issue.py
