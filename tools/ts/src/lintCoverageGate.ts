@@ -89,10 +89,8 @@ const UNCHECKED_SOURCE_TYPES: readonly { label: string; extensions: readonly str
 ];
 
 /**
- * LINT-2 and LINT-4: every tracked code-like file type has a linter or
- * formatter wired into pre-commit, and the same tool runs in CI too. Both
- * stay `pending` in docs/index.md; see lintCoverageGate.md for the rule
- * table's scope and why LINT-4 is skipped once LINT-2 already failed.
+ * LINT-2 and LINT-4: each tracked code-like type has a linter or formatter in pre-commit
+ * and CI. Both `pending`; see lintCoverageGate.md for the scope and the LINT-4 skip.
  */
 export class LintCoverageGate implements Gate {
   readonly id = 'lint-coverage';

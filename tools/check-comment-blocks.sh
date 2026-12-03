@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# CMT-3 (block length) per file. CMT-4 (comment/code ratio) moved to
-# tools/ts/src/commentRatioGate.ts — TypeScript-only, docs/index.md's `pending`
-# row. Classification rules: tools/lib/comments.md.
-# Limits (CMT-3): a comment block of 5 lines warns; a block of 25 lines or more
-# fails. Both numbers are the CMT-3 rows of tools/thresholds.tsv.
+# CMT-3 (block length) per file; CMT-4 lives in tools/ts/src/commentRatioGate.ts.
+# Rules: tools/lib/comments.md. Limits: 5 lines warn, 25 fail (tools/thresholds.tsv).
 # Usage: check-comment-blocks.sh [--mode warn|enforce] [--json] [--self-test]
 
 set -uo pipefail
@@ -141,12 +138,9 @@ self_test() {
       echo 'echo hi'
     } > long.sh
 
-    # A triple-quoted string opened mid-line (an f-string, here) — its own
-    # opening line does not start with the delimiter, so the classifier must
-    # track that a string is open some other way. Before the fix, the lone
-    # closing `"""` on its own line read as a fresh docstring opener with
-    # nothing left to close it, so every line to EOF was swallowed as one
-    # comment block.
+    # A triple-quoted string opened mid-line (an f-string) does not start with the delimiter,
+    # so the classifier must track it open another way. Before that fix, the lone closing
+    # `"""` read as a new docstring opener and swallowed every line to EOF.
     {
       echo 'query = f"""'
       echo 'SELECT 1'

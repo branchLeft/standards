@@ -4,9 +4,8 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 /**
- * A real, throwaway git repository on disk — for tests that exercise
- * {@link NodeGitClient}/{@link NodeFileSystem} or run bash gates as
- * subprocesses, neither of which a fake can stand in for.
+ * A real, throwaway git repository on disk, for tests of {@link NodeGitClient} and
+ * {@link NodeFileSystem} or bash gates run as subprocesses, which no fake can stand in for.
  */
 export class ScratchRepository {
   readonly root: string;

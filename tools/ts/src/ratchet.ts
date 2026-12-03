@@ -17,9 +17,8 @@ export interface RatchetOptions {
   /** Explicit file list, bypassing `git ls-files` — mirrors `ratchet_init`'s trailing args. */
   readonly files?: readonly string[];
   /**
-   * Clauses whose TypeScript gate is promoted to `auto`: `findingPromotable`
-   * grades them by mode like `finding`. Empty by default, so a gate stays
-   * advisory until a clause is listed in `tools/ts-promoted.tsv`.
+   * Clauses whose TypeScript gate is promoted to `auto`, graded by mode like `finding`.
+   * Empty by default: a gate stays advisory until listed in `tools/ts-promoted.tsv`.
    */
   readonly promoted?: ReadonlySet<string>;
 }
@@ -69,10 +68,8 @@ function computeEnforced(
 }
 
 /**
- * The ratchet every standards gate shares: which files are enforced today,
- * `.standardsignore` and inline-allow exemptions, and the level a finding
- * gets as a result. A faithful port of `tools/lib/ratchet.sh` — see that
- * file's comments for the reasoning behind each rule.
+ * The ratchet every standards gate shares: enforced files, exemptions and the resulting level.
+ * A faithful port of `tools/lib/ratchet.sh`, whose comments give each rule's reasoning.
  */
 export class Ratchet {
   readonly root: string;

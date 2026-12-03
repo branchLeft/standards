@@ -7,9 +7,8 @@ import { isSecretLikeEnvironmentVariable } from './secretEnvironmentVariable.ts'
 import type { Ratchet } from './ratchet.ts';
 
 /**
- * CRED-10: a secret-shaped environment variable should be a mounted file
- * (the `*_FILE` convention) instead. Stays `pending` — see
- * secretsFileGate.md.
+ * CRED-10: a secret-shaped environment variable should be a mounted `*_FILE` instead.
+ * Stays `pending`; see secretsFileGate.md.
  */
 export class SecretsFileGate implements Gate {
   readonly id = 'secrets-file';

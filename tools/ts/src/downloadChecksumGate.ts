@@ -32,10 +32,8 @@ function downloadProblem(body: string, verifiers: readonly string[]): string | u
 }
 
 /**
- * SEC-10: a tool a workflow downloads is verified against a digest or a
- * signature, and never fetched by a movable tag. Stays `pending` in
- * docs/index.md and every finding is `advisory`; see downloadChecksumGate.md
- * for how a download and a verification are told apart.
+ * SEC-10: a downloaded tool is verified by digest or signature, never a movable tag.
+ * Stays `pending`, findings `advisory`; see downloadChecksumGate.md.
  */
 export class DownloadChecksumGate implements Gate {
   readonly id = 'download-checksum';

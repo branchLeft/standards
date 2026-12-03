@@ -29,11 +29,9 @@ UNCLASSIFIED = 3
 
 
 def elem_key(elem):
-    """A hashable identity for a list entry.
-
-    Status checks key on `context` alone: the API fills in `integration_id` and
-    a committed payload does not, so keying on the whole object would report
-    every required check as removed and block every apply.
+    """A hashable identity for a list entry. Status checks key on `context` alone: the API
+    fills `integration_id` and a committed payload does not, so the whole object would
+    report every check removed and block every apply.
     """
     if isinstance(elem, dict) and "context" in elem:
         return elem["context"]
@@ -118,12 +116,8 @@ HIDDEN_BYPASS = (
 
 
 def bypass_actors(ruleset):
-    """Bypass actors as a map, or None when the ruleset does not say.
-
-    GitHub omits the `bypass_actors` key from a read made without admin rights
-    instead of returning an empty list, so an absent or null key is unknown and
-    an empty list is none. Reading the first as the second turns a hidden bypass
-    into a clean pass.
+    """Bypass actors as a map, or None when unknown: a read without admin rights
+    omits the key, and an empty list means none. Treating unknown as none would hide a bypass.
     """
     if ruleset.get("bypass_actors") is None:
         return None

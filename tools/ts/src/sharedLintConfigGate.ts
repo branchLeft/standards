@@ -29,12 +29,8 @@ function namesPackage(content: string, packageName: string): boolean {
 }
 
 /**
- * LINT-3: each repo's ESLint and Prettier configuration extends the shared
- * package. Only configuration files the repo actually tracks are read: a repo
- * with no ESLint config at all is LINT-2's finding, not this one. The ESLint
- * rule is read from the file's own imports; the Prettier rule also accepts a
- * `prettier` key in package.json that names the shared package as a string.
- * Advisory in warn mode: a new gate ships advisory until its repo sweep.
+ * LINT-3: each repo's ESLint and Prettier configuration extends the shared package. Only
+ * tracked config is read; no ESLint config at all is LINT-2's finding. Advisory in warn mode.
  */
 export class SharedLintConfigGate implements Gate {
   readonly id = 'shared-lint-config';

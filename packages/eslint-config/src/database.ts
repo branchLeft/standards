@@ -21,11 +21,10 @@ const RESTRICTED_PACKAGES: readonly string[] = [
 
 const REASON = 'Database access goes through drizzle-orm (better-sqlite3 for SQLite).';
 
-// `no-restricted-imports` only inspects static `import`/`export` syntax, so a
-// `require(...)` call or a dynamic `import(...)` reaches the same package
-// unflagged. These selectors cover require() and import() with a plain string
-// or an interpolation-free template literal; a spec built at runtime is not
-// statically resolvable (see the package README).
+// `no-restricted-imports` only sees static `import`/`export`, so `require()` and
+// dynamic `import()` reach the same package unflagged. These selectors cover
+// plain-string and interpolation-free template forms; a runtime-built spec is
+// not statically resolvable (see the package README).
 function restrictedSyntaxEntries(
   packages: readonly string[]
 ): readonly { selector: string; message: string }[] {

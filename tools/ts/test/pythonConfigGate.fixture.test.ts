@@ -1,8 +1,6 @@
-// A realistic fixture for PY-2/PY-3/TYP-5: a real git repo, on real disk,
-// with a provisioning folder of loose Python scripts and their `test_*.py`
-// siblings and no `pyproject.toml` anywhere — the shape a fleet repo like
-// ghost-platform's db/provision actually has. Exercises the real
-// NodeFileSystem/NodeGitClient, not the fakes pythonConfigGate.test.ts uses.
+// A realistic fixture for PY-2/PY-3/TYP-5: a real git repo with loose provisioning scripts and
+// their `test_*.py` siblings and no `pyproject.toml`, the shape of ghost-platform's db/provision.
+// Uses the real NodeFileSystem/NodeGitClient, not the fakes the unit test uses.
 import { afterEach, describe, expect, it } from 'vitest';
 import { NodeFileSystem } from '../src/fileSystemPort.ts';
 import { NodeGitClient } from '../src/gitClient.ts';

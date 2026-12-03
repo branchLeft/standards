@@ -44,11 +44,8 @@ function readIndexRow(line: string): { id: string; gate: string } | undefined {
 }
 
 /**
- * The three-way split every clause in `docs/index.md` falls into: mechanically
- * `auto`-enforced, `measured, not enforced` (named in `tools/thresholds.tsv`),
- * or `not checked` at all. A faithful port of `standards-audit.sh`'s
- * `clause_coverage`, including reading this checkout's own docs and
- * thresholds rather than the audited repo's.
+ * Splits each `docs/index.md` clause three ways: `auto`-enforced, `measured, not
+ * enforced` (in `tools/thresholds.tsv`), or `not checked`. A port of `clause_coverage`.
  */
 export function readClauseCoverage(
   fs: FileSystemPort,

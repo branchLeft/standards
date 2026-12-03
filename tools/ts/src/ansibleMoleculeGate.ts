@@ -39,9 +39,8 @@ function platformsOf(root: YamlNode | undefined): readonly { map: YamlMapNode; l
 }
 
 /**
- * ANS-15 (the container-only Molecule scenario) and the ANS-11 half that a
- * scenario file shows: the test sequence keeps `idempotence`. Advisory-only
- * while the clauses stay `pending`; see `ansibleGates.md`.
+ * ANS-15 (the container-only Molecule scenario) and the ANS-11 half a scenario file
+ * shows: the sequence keeps `idempotence`. Advisory; see `ansibleGates.md`.
  */
 export class AnsibleMoleculeGate implements Gate {
   readonly id = 'ansible-molecule';

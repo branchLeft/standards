@@ -243,12 +243,9 @@ run "no new grep -q pipe in a pipefail script" bash "$TOOLS/tests/check_pipefail
 run "lint refuses a pipe, passes a here-string, enforces the baseline" pipefail_lint_fixtures
 run "assertion holds on 200 KiB output with an early match" bash "$TOOLS/tests/pipefail_big_output.sh"
 
-# The gate list and the reusable workflow are two lists in two files, and until
-# this check existed nothing tied them together: a gate could be written,
-# self-tested, indexed and documented while running in no consumer at all, and
-# every signal a reviewer looks at would still be green. Both positions are
-# asserted, because a gate the workflow runs without self-testing first is a
-# matcher trusted without evidence it still matches.
+# The gate list and the reusable workflow are two lists in two files; nothing tied them
+# together, so a gate could run in no consumer while every signal stayed green. Both
+# positions are asserted, since a gate run without self-testing first is untrusted.
 echo "workflow:"
 REAL_STANDARDS_WORKFLOW="$TOOLS/../.github/workflows/standards.yml"
 
@@ -324,12 +321,9 @@ workflow_takes_its_runner_from_input() {
 }
 run "reusable workflow takes its runner from the runs-on input" workflow_takes_its_runner_from_input
 
-# REPO-6: the audit is what makes drift visible, so it must keep running on a
-# schedule. The schedule, the manual trigger and the audit step are asserted
-# here; the shape of the rest (permissions, triggers, the token guard, the gh api
-# methods) is asserted by check_audit_shape.sh, which refuses anything it cannot
-# positively recognise. Both are run against mutated copies below, so each
-# refusal is shown by name and a mutation that stops matching fails.
+# REPO-6: the schedule, manual trigger and audit step are asserted here; the rest of the audit
+# shape is asserted by check_audit_shape.sh, which refuses anything it cannot positively
+# recognise. Both run against mutated copies below, so each refusal is shown by name.
 echo "scheduled audit:"
 REAL_WORKFLOW="$TOOLS/../.github/workflows/repo-settings-audit.yml"
 REAL_AUDIT="$TOOLS/ruleset-audit.sh"

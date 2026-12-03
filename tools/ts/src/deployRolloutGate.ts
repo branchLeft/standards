@@ -19,13 +19,10 @@ const DEPLOY_SECRET_SUBSTRINGS: readonly string[] = ['DEPLOY', 'PULUMI', 'HCLOUD
 const HEALTH_PATTERN = /health[-_ ]?check/i;
 const ROLLBACK_PATTERN = /roll[-_ ]?back/i;
 
-// OPS-2: every deploy job has a health-check step and an automatic rollback
-// step. `pending` in docs/index.md — a deploy job is identified by its name,
-// or by holding a deploy-shaped secret together with an `environment:` or an
-// apply step. A secret alone is not enough: a read-only plan or preview job
-// holds the same credentials and has nothing to roll back. A health-check or
-// rollback only counts when it sits in a step that runs something: a step that
-// carries the name and nothing else would otherwise satisfy the clause.
+// OPS-2: every deploy job has a health-check step and an automatic rollback step.
+// A deploy job is named as one, or holds a deploy-shaped secret plus an `environment:`
+// or apply step; a secret alone is not enough (a read-only plan holds it too). A check
+// or rollback counts only in a step that runs something, not one that merely has a name.
 export class DeployRolloutGate implements Gate {
   readonly id = 'deploy-rollout';
   readonly clauses = ['OPS-2'];

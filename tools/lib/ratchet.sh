@@ -250,15 +250,10 @@ ratchet__json() {
     "$1" "$2" "${3:-0}" "$4" "$(printf '%s' "$5" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 
-# A finding whose level is always "advisory" — never "error", never "warning"
-# — because it is measured against a provisional setting in
-# tools/thresholds.tsv, not an owner-set gate: the reader exists before the
-# number does, and no consuming repo's build may go red over a threshold
-# nobody has chosen yet. Ratchet mode therefore plays no part in the level
-# this emits, unlike ratchet_finding — only the exemption mechanisms do,
-# because a .standardsignore or inline-allow entry naming the clause is a
-# deliberate, reviewed decision to stop reporting a path, not a side effect
-# of enforce vs warn.
+# Always "advisory", never error or warning: measured against a provisional
+# setting in tools/thresholds.tsv, so no build goes red over an unchosen number.
+# Ratchet mode plays no part here; only the exemption mechanisms do, since an
+# allow entry is a deliberate decision to stop reporting a path.
 ratchet_finding_advisory() {
   local clause="$1" file="$2" line="$3" msg="$4"
 
@@ -296,15 +291,10 @@ ratchet_summary() {
   [ "$RATCHET_FAILURES" -eq 0 ]
 }
 
-# Builds the scratch repository a self-test runs against. Called from inside the
-# test's subshell, so the unsets are scoped to it.
-#
-# Git exports GIT_DIR and friends to every hook it runs. Inherited by a gate's
-# self-test, they point the fixture's commands at the repository being committed
-# to: `git init` re-initialises it and `git add -A` writes its index. Clearing
-# them is what makes the fixture a fixture. core.hooksPath is neutralised for the
-# same reason — a globally templated hook would otherwise run inside the fixture
-# and fail it for having no config of its own.
+# Builds the scratch repository a self-test runs against, from inside the test's subshell.
+# Git exports GIT_DIR and friends to every hook; inherited, they point the fixture at the
+# repository being committed to. Clearing them makes it a fixture, and core.hooksPath is
+# neutralised so a globally templated hook cannot run inside it.
 ratchet_scratch_repo_init() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
         GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX

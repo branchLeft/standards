@@ -1,11 +1,8 @@
 import type { Linter } from 'eslint';
 
 /**
- * Relaxations scoped to test and story files.
- *
- * Kept narrow on purpose: a test file is still shipped source that someone has
- * to read, and the usual reason to relax a rule in tests is that the test is
- * doing something worth questioning.
+ * Relaxations scoped to test and story files. Kept narrow: a test file is still
+ * shipped source, and relaxing a rule there usually means the test needs questioning.
  */
 export const tests: Linter.Config[] = [
   {

@@ -2,11 +2,8 @@ import globals from 'globals';
 import type { Linter } from 'eslint';
 
 /**
- * A Pulumi program or component library — see `docs/stacks/pulumi.md`.
- *
- * The structural conventions (URN shape, `registerOutputs`, `{ parent }`,
- * documented Args) are checked by `tools/check-pulumi.sh` rather than here:
- * they need cross-line context that a lint rule would have to reimplement.
+ * A Pulumi program or component library (`docs/stacks/pulumi.md`). URN shape,
+ * `registerOutputs`, `{ parent }` and Args are checked by `tools/check-pulumi.sh`.
  */
 export const pulumi: Linter.Config[] = [
   {
@@ -16,12 +13,9 @@ export const pulumi: Linter.Config[] = [
   },
 ];
 
-// A Pulumi program is almost entirely async, and a dropped promise produces a
-// resource that is silently never created — so `no-floating-promises` is the
-// highest-value rule for this stack. It is deliberately NOT here: it needs
-// parser services, and enabling a type-aware rule without them does not degrade,
-// it throws while linting. It arrives with the `typeChecked` preset, whose
-// recommendedTypeChecked set already includes it.
+// `no-floating-promises` is the highest-value rule here, since a dropped promise makes a
+// resource silently never created. It is deliberately not set: it needs parser services
+// and throws without them. It arrives with the `typeChecked` preset.
 
 /** Standalone scripts: node globals, and console output is the interface. */
 export const scripts: Linter.Config[] = [

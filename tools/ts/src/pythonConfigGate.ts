@@ -25,11 +25,8 @@ function joinPath(directory: string, name: string): string {
 }
 
 /**
- * PY-2, PY-3 and TYP-5: every Python project configures strict mypy and
- * ruff, the two checkers target `requires-python`, and pre-commit and CI run
- * both. Reports nothing where the repo has no Python. A clause listed in
- * tools/ts-promoted.tsv (TYP-5) fails a build; the others report through the
- * same call and stay advisory until listed — see `pythonConfigGate.md`.
+ * PY-2, PY-3 and TYP-5: strict mypy and ruff configured, targeting `requires-python`, run
+ * in pre-commit and CI. TYP-5 fails a build; the rest stay advisory (see pythonConfigGate.md).
  */
 export class PythonConfigGate implements Gate {
   readonly id = 'python-config';

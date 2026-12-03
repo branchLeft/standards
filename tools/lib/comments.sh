@@ -61,14 +61,10 @@ comment_flags_c_style() {
   '
 }
 
-# One 0/1 per input line for the `#` family. pyish=1 also tracks a
-# triple-quoted docstring block opened at the start of a line, and a
-# triple-quoted string opened anywhere else on a line (an f-string, an
-# assignment's right-hand side) — the latter is not a comment itself, but its
-# lone closing delimiter on its own later line must be read as a close, not
-# as a second docstring opening. The delimiters are passed in rather than
-# written as awk literals so this never has to escape a single quote inside a
-# single-quoted awk program.
+# One 0/1 per input line for the `#` family. pyish=1 also tracks triple-quoted
+# docstrings, and a triple-quoted string opened mid-line, whose lone closing
+# delimiter must read as a close. Delimiters are passed in, so no awk literal
+# escapes a single quote.
 comment_flags_hash_style() {
   local file="$1" pyish="$2" dq='"""' sq="'''"
   # A tokenizer, not a substring search, for the reason on find_delim below:
@@ -80,14 +76,10 @@ comment_flags_hash_style() {
     # content does — otherwise a closing delimiter right at end-of-line never
     # reads as bare.
     function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
-    # Walks the line once rather than substring-searching it, so a delimiter
-    # sequence inside an ordinary quoted string, or after an unquoted hash,
-    # is never mistaken for a real one: an ordinary string is skipped whole
-    # (its escaped characters included) without its content ever being
-    # tested, and a hash outside any string ends the scan on the spot,
-    # nothing after it being code. Returns the delimiter position, leftmost,
-    # or 0 with DELIM left empty; awk has no multi-value return, hence the
-    # global.
+    # Walks the line once, so a delimiter inside an ordinary quoted string, or after an unquoted
+    # hash, is never mistaken for a real one: strings are skipped whole, and a hash outside a
+    # string ends the scan. Returns the leftmost delimiter position (0 if none) in global DELIM;
+    # awk has no multi-value return.
     function find_delim(s,    i, n, c, cc, q) {
       n = length(s)
       i = 1

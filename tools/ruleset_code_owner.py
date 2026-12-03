@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
-"""REPO-1 — the code-owner field must agree with the clause's table.
-
-The table is the REPO-1 section of docs/repo-settings.md. Its rows have a first
-cell of `true`, `false` or NOT AUDITED and name repositories in backticks in the
-second cell. A repository named in no row is outside the table. A repository in
-the NOT AUDITED row is reported and not judged.
-
-Usage:
-  ruleset_code_owner.py field < ruleset.json
-      prints true, false, absent, invalid or no-pr-rule; a body that is not
-      a ruleset (not JSON, nested too deeply, not an object) prints ERROR and
-      exits 1
-  ruleset_code_owner.py judge --doc DOC --repo REPO --value VALUE
-      prints STATUS: detail; exits 1 on DISAGREE, OUTSIDE or ERROR
-  ruleset_code_owner.py --self-test
+"""REPO-1: the code-owner field must agree with docs/repo-settings.md (REPO-1 table).
+Rows are true, false or NOT AUDITED; a repo in no row is OUTSIDE. Usage: `field` < ruleset.json,
+or `judge --doc DOC --repo REPO --value VALUE`; `--self-test`.
 """
 
 from __future__ import annotations
@@ -30,10 +18,9 @@ BACKTICKED = re.compile(r"`([^`]+)`")
 
 
 def parse_table(text: str) -> dict[str, str]:
-    """Return {repo: 'true' | 'false' | 'not-audited'} from the REPO-1 section.
-
-    Refuses a missing or duplicated section, a repository in two rows and an
-    empty table, so a broken table cannot make every repository look outside it.
+    """Return {repo: 'true' | 'false' | 'not-audited'} from the REPO-1 section. Refuses a
+    missing or duplicated section, a repo in two rows, or an empty table, so a broken table
+    cannot make every repo look outside it.
     """
     lines = text.splitlines()
     starts = [i for i, line in enumerate(lines) if SECTION.match(line)]

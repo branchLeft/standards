@@ -50,9 +50,8 @@ function scalarText(node: YamlNode | undefined): string | undefined {
 }
 
 /**
- * ANS-2 (custom modules), ANS-7 (argument specs) and ANS-8 (a library module's
- * name prefix), read per role. Advisory-only while the clauses stay `pending`;
- * see `ansibleGates.md`.
+ * ANS-2 (custom modules), ANS-7 (argument specs) and ANS-8 (library module name prefix),
+ * read per role. Advisory; see `ansibleGates.md`.
  */
 export class AnsibleRoleGate implements Gate {
   readonly id = 'ansible-roles';

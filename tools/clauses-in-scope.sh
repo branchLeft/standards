@@ -36,23 +36,13 @@ clause_paths_rows() {
   awk -F'\t' '/^[ \t]*#/ || NF < 2 { next } { print }' "$1"
 }
 
-# Matching is tools/lib/ratchet.sh's own ratchet_glob_matches() — called, not
-# copied. This file already sources ratchet.sh unconditionally above (for
-# changed_files()'s ratchet_init call), so a second copy of the matcher would
-# be pure duplication, and ratchet_glob_matches()'s own comment names exactly
-# what that costs: "two copies of this would eventually disagree, and the
-# disagreement would show up as an exemption reported stale while it is
-# still suppressing a finding." The same failure shows up here as a clause
-# silently going out of scope, or into it, after a glob-syntax change lands
-# in one file and not the other.
+# Matching is ratchet_glob_matches() from tools/lib/ratchet.sh, called not copied:
+# two copies would disagree, and a clause would silently go in or out of scope
+# after a glob-syntax change landed in one file only.
 
-# The changed-file set: either a caller-supplied list, or exactly what
-# ratchet_init's warn mode already computes for every other gate — merge-base
-# against origin/main (falling back to main) diffed to HEAD, plus whatever is
-# uncommitted. --mode warn is forced regardless of any .standards.mode file
-# in the working tree: this tool's whole purpose is "what changed", never
-# "the whole repo", so the repo's enforce/warn choice for its real gates does
-# not apply here.
+# The changed-file set: a caller-supplied list, or what ratchet_init's warn mode computes
+# (merge-base against origin/main, diffed to HEAD, plus uncommitted). Warn mode is forced,
+# whatever .standards.mode says: this tool asks "what changed", never "the whole repo".
 changed_files() {
   local files_arg="$1"
   if [ -n "$files_arg" ]; then

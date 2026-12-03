@@ -8,19 +8,14 @@ export interface ComposeService {
 }
 
 /**
- * `name:tag@sha256:64hex` — CON-3's exact shape. The tag is the last `:`
- * segment before the `@` and holds no `/`, so a registry port
- * (`host:5000/name@sha256:…`) is not mistaken for one.
+ * `name:tag@sha256:64hex` (CON-3's shape). The tag is the last `:` segment before the `@`
+ * and holds no `/`, so a registry port (`host:5000/name@sha256:…`) is not mistaken for one.
  */
 export const DIGEST_PINNED_PATTERN = /^[^\s@]+:[^\s@:/]+@sha256:[0-9a-f]{64}$/;
 
 /**
- * A Compose file, whether named `compose.yml`, `docker-compose.yml`, or the
- * fleet's own per-stack convention (`<stack>.compose.yml`, e.g.
- * `entry-tenant.compose.yml`) — anything with "compose" somewhere in its
- * final path segment. Deliberately loose: a plain `(docker-)?compose*.yml`
- * anchor missed every rendered tenant stack file in the ghost-platform
- * checkout this gate set was proven against.
+ * A Compose file: `compose.yml`, `docker-compose.yml`, or `<stack>.compose.yml`; any name
+ * with "compose" in its final segment counts. Deliberately loose: a strict anchor missed tenant stacks.
  */
 export const COMPOSE_FILE_PATTERN = /(^|\/)[\w.-]*compose[\w.-]*\.ya?ml$/i;
 

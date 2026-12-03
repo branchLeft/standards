@@ -39,13 +39,9 @@ scan_component() {
   done < <(grep -nE 'new[[:space:]]+pulumi\.StackReference' "$f" 2>/dev/null)
 }
 
-# A file where PUL-3 applies: it declares a ComponentResource, or it exports a
-# factory that receives a parent to attach to.
-#
-# Scope matters more than the check here. A top-level stack program has no
-# component to parent to, so its resources legitimately take no `parent` —
-# running this everywhere reports most of the fleet and teaches people that the
-# gate is noise.
+# A file where PUL-3 applies: it declares a ComponentResource, or exports a
+# factory that receives a parent. A top-level stack program has no component to
+# parent to, so running this everywhere would report most of the fleet.
 takes_parent() {
   is_component_file "$1" && return 0
   grep -qE 'parent[[:space:]]*:[[:space:]]*pulumi\.(Resource|ComponentResource)' "$1" 2>/dev/null

@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Checks the shape of the scheduled repo-settings audit so it can only read.
-#
-# Usage: check_audit_shape.sh <workflow-file> <audit-script>
-# Prints one line per violation and exits non-zero if there is any. Anything
-# that is not positively recognised as the safe shape is a violation, so a new
-# construct fails closed. Comment lines are dropped before every check.
-#
-# Portable on purpose: no regex intervals and no GNU-only awk or sed features,
-# because this runs under mawk in CI and BSD awk on macOS.
+# Checks the scheduled repo-settings audit can only read. Usage: check_audit_shape.sh
+# <workflow-file> <audit-script>. Prints one line per violation, exits non-zero on any;
+# unrecognised constructs fail closed. Portable: no regex intervals or GNU-only features.
 set -uo pipefail
 
 WORKFLOW="${1:-}"

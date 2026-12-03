@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defineStandardTest } from './index.js';
 
-// The failure mode this package exists to prevent is silent: with no
-// `coverage.include`, v8 instruments only files some test already imported, so
-// an untested module is absent from the report rather than present at zero, and
-// the percentage cannot fall when coverage is lost. Every assertion here is
-// about something that would produce a passing, wrong number.
+// The failure this package prevents is silent: without `coverage.include`, v8 reports only
+// files a test imported, so an untested module is absent rather than zero and the number
+// cannot fall. Every assertion here is about something that would pass with a wrong number.
 
 describe('defineStandardTest', () => {
   it('always sets a non-empty coverage.include', () => {
@@ -67,12 +65,10 @@ describe('defineStandardTest', () => {
   });
 
   it('does not exclude a single-file package’s index.ts from coverage', () => {
-    // A package whose whole implementation lives in index.ts — this one
-    // included — must have that file counted, not dropped by a filename
-    // exclusion that cannot distinguish an implementation from a barrel.
-    // Matched against a real relative path, not the glob source, so this
-    // fails if any future pattern reintroduces the exclusion under a
-    // different spelling.
+    // A package whose whole implementation lives in index.ts must have that file
+    // counted, not dropped by a filename exclusion that cannot tell an
+    // implementation from a barrel. Matched against a real relative path, so any
+    // future pattern reintroducing the exclusion fails.
     const globToRegExp = (glob: string): RegExp =>
       new RegExp(
         `^${glob

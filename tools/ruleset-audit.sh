@@ -1,18 +1,7 @@
 #!/usr/bin/env bash
-# Report drift between the committed ruleset payloads and each repo's live state.
-# Private repos on GitHub Free return 403 for the rulesets endpoint — that's
-# reported as blocked, not as drift. Exits 1 on missing or drifted, and on a
-# require_code_owner_review (REPO-1) that disagrees with the table in
-# docs/repo-settings.md or is set by a repo outside it. Exits 2 when a repo's
-# listing could not be read as a JSON list of rulesets (a 403 body, text that is
-# not JSON, or JSON nested past the parser's recursion limit); that repo reports
-# an ERROR and the audit goes on to the repos after it.
-# Usage: ruleset-audit.sh [repo ...] | --self-test
-#
-# This is where REPO-1, REPO-2, REPO-3 and REPO-6 are decided, and where CI-6
-# reads the live required-check list. They are absent from standards-audit.sh
-# because they need `gh api` — a network call and a credential no pre-commit
-# run can assume.
+# Report drift between committed ruleset payloads and live state. A 403 on a private
+# free repo is "blocked". Exit 1 on missing or drifted, 2 on unreadable listings.
+# This is where REPO-1, REPO-2, REPO-3 and REPO-6 are decided. Usage: ruleset-audit.sh [repo ...] | --self-test
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -93,12 +82,9 @@ if [ "${1:-}" = "--self-test" ]; then
   exit 0
 fi
 
-# Every repo with a committed payload. Adding a directory under
-# templates/rulesets/ is enough to bring a repo under audit.
-#
-# find, not a `*/` glob: the org's `.github` repo is a legitimate target and a
-# glob skips dot-directories, so it would be captured and then silently never
-# audited.
+# Every repo with a committed payload: adding a directory under templates/rulesets/ brings it under audit.
+# Uses find, not a `*/` glob, because a glob skips the org's dot-directory `.github` repo, which
+# would then be silently never audited.
 repos=()
 while IFS= read -r d; do
   repos+=("$(basename "$d")")

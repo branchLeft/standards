@@ -89,11 +89,8 @@ function handleLine(state: SplitState, jobs: WorkflowJob[], line: string, index:
 }
 
 /**
- * Splits a workflow file into its top-level jobs by indentation, the same
- * way `check-workflows.sh`'s `scan_timeouts` tracks a job block — no real
- * YAML parser, so an anchor/alias or a flow-mapping job entry is not
- * recognised. Comments should be stripped first (`pythonToolInvocation.ts`'s
- * `stripYamlComments`) so a commented-out job key is never read as real.
+ * Splits a workflow into top-level jobs by indentation (no real YAML parser: anchors and
+ * flow-mapping jobs are not recognised). Strip comments first, so a commented job key is never read.
  */
 export function splitWorkflowJobs(content: string): readonly WorkflowJob[] {
   const jobs: WorkflowJob[] = [];
@@ -117,9 +114,8 @@ export function splitWorkflowJobs(content: string): readonly WorkflowJob[] {
 const SECRET_REFERENCE = /secrets\.([A-Za-z0-9_]+)/g;
 
 /**
- * True when `body` reads a secret whose name contains one of `substrings` —
- * GitHub secret names are conventionally upper-case, so this is
- * case-sensitive by design (a lower-case coincidence should not match).
+ * True when `body` reads a secret whose name contains one of `substrings`. Case-sensitive by
+ * design: GitHub secret names are conventionally upper-case, so a lower-case match is a coincidence.
  */
 export function usesDeploySecret(body: string, substrings: readonly string[]): boolean {
   for (const match of body.matchAll(SECRET_REFERENCE)) {

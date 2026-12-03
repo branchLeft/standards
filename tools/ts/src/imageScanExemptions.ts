@@ -174,9 +174,8 @@ function entryProblems(
 }
 
 /**
- * Every way an exemptions file falls short of SEC-5, one problem per missing
- * or unusable part of each entry. `today` is the day number the expiry is read
- * against: a clock is an input, never read here.
+ * Every way an exemptions file falls short of SEC-5, one problem per missing or unusable
+ * part. `today` is the expiry's day number: a clock is an input, never read here.
  */
 export function checkExemptionFile(
   source: string,

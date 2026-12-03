@@ -45,12 +45,8 @@ function extractToolSection(pyprojectText: string, prefix: string): string {
 }
 
 /**
- * Parses PY-2/PY-3/TYP-5's inputs: a project's `pyproject.toml` plus whatever
- * standalone ruff and mypy config files sit beside it. Regex-based, like
- * `migrationClassifier.ts` — see `pythonConfigGate.md` for what this misses.
- * A standalone config file counts as "configured" the moment it exists,
- * since the whole file is that tool's; a `pyproject.toml` table only counts
- * once its own `[tool.ruff...]`/`[tool.mypy...]` heading appears.
+ * Parses PY-2/PY-3/TYP-5's inputs: `pyproject.toml` and any standalone ruff or mypy config
+ * beside it (regex-based; see pythonConfigGate.md). A pyproject counts once its tool table appears.
  */
 export function parsePythonProjectConfig(sources: PythonConfigSources): PythonProjectConfig {
   const pyproject = sources.pyprojectText ?? '';
@@ -73,14 +69,9 @@ export function parsePythonProjectConfig(sources: PythonConfigSources): PythonPr
   };
 }
 
-// mypy (real-world verified, mypy 1.19.0): a second `[mypy]` header anywhere
-// in a standalone `mypy.ini`/`setup.cfg` — before, after, position makes no
-// difference — makes mypy discard the file's settings entirely and run with
-// its untyped defaults, printing only a non-fatal "section already exists"
-// warning. `pyproject.toml`'s `[tool.mypy]` can't have this shape: TOML
-// rejects a duplicate table outright (a hard parse error), the same
-// protection `ruff.toml`'s `[lint]` has — so this check only applies to a
-// standalone ini file.
+// mypy 1.19.0: a second `[mypy]` header in a standalone `mypy.ini`/`setup.cfg` makes mypy
+// discard the file's settings and run with defaults, printing only a non-fatal warning. TOML
+// rejects a duplicate `[tool.mypy]` outright, so this applies only to standalone ini files.
 function hasMypyDuplicateSection(mypyConfigText: string | undefined): boolean {
   if (mypyConfigText === undefined) {
     return false;

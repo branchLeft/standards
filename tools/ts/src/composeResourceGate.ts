@@ -19,12 +19,8 @@ function hasScalar(service: ComposeService, ...path: readonly string[]): boolean
 }
 
 /**
- * CON-10: every service sets a memory limit, a CPU limit and a process
- * (pids) limit — either the legacy `mem_limit`/`cpus`/`pids_limit` keys the
- * Compose CLI still honours outside Swarm, or `deploy.resources.limits`
- * for memory and CPU alongside `pids_limit` (Compose has no
- * `deploy.resources.limits.pids`). Fails a build because CON-10 is listed in
- * tools/ts-promoted.tsv — see composeResourceGate.md.
+ * CON-10: every service sets memory, CPU and pids limits, via `mem_limit`/`cpus`/`pids_limit`
+ * or `deploy.resources.limits` (Compose has no `limits.pids`). Fails a build; see composeResourceGate.md.
  */
 export class ComposeResourceGate implements Gate {
   readonly id = 'compose-resources';

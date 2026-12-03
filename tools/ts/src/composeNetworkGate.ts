@@ -17,19 +17,14 @@ import { readThresholdSetting, splitThresholdList } from './thresholdSettings.ts
 
 const DEFAULT_EDGE_NAMES: readonly string[] = ['edge'];
 /**
- * `x-egress` is this checker's convention for CON-9's "destinations it may
- * reach, in code beside the service" — a Compose extension field (the `x-`
- * prefix Docker itself ignores) listing hostnames or CIDRs. No other
- * artefact defines this yet; it is this gate's own contract until CON-9's
- * firewall-rule generator picks a shape.
+ * `x-egress` is this checker's convention for CON-9's destinations (hostnames or CIDRs in a
+ * Compose extension field). It is this gate's contract until CON-9's generator picks a shape.
  */
 const EGRESS_KEY = 'x-egress';
 
 /**
- * CON-7, CON-8 and CON-9: only the edge service publishes a port reachable
- * from the internet, a service declaring no egress sits only on internal
- * networks, and every other service names its egress list. All three stay
- * `pending` — see composeNetworkGate.md.
+ * CON-7, CON-8, CON-9: only the edge publishes a port; no-egress services stay internal and
+ * others name their egress list. All `pending`; see composeNetworkGate.md.
  */
 export class ComposeNetworkGate implements Gate {
   readonly id = 'compose-network';

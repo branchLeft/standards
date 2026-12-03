@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
-"""DEP-9: a PolyForm Shield repo links no GPL, AGPL or SSPL code.
-
-Usage: check-shield-licence.py [ROOT] | --self-test
-
-Reads ROOT (default: the current directory) and reports, one `DEP-9:` line per
-finding, when:
-
-  1. a package.json (outside node_modules) has no licence field;
-  2. its licence reads `SEE LICENSE IN <path>` and that path does not exist;
-  3. package-lock.json's root entry licence disagrees with its package.json;
-  4. a lockfile records a GPL, AGPL or SSPL licence on any package;
-  5. an installed package under node_modules declares one.
-
-LGPL and MPL are accepted: the rule allows them unmodified as libraries.
-Exit status 0 when clean, 1 when any finding is reported.
+"""DEP-9: a PolyForm Shield repo links no GPL, AGPL or SSPL code (LGPL, MPL ok).
+Checks the licence field, SEE LICENSE path, lockfile root, GPL/AGPL/SSPL in lock
+or node_modules. Usage: check-shield-licence.py [ROOT] | --self-test. Exit 1 on finding.
 """
 
 from __future__ import annotations

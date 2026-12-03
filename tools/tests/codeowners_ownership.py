@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
-"""Prove what .github/CODEOWNERS owns, path by path.
+"""Prove what .github/CODEOWNERS owns, path by path, the way GitHub reads it.
 
-Usage: codeowners_ownership.py [--codeowners PATH] [--tree-ref REF] [--count]
-                               [--self-test]
-
-GitHub applies the LAST matching pattern, and a pattern with no owner leaves a
-path unowned. Reading the file by eye cannot show that a later line did not
-shadow a kept path, so this reads it the way GitHub does and checks a fixed
-table of sample paths: at least one per kept class and one per dropped class.
-
-Exit 0 when every answer matches, 1 listing each mismatch. `--count` prints how
-many files of the default branch the file owns, before and after, and exits 1
-when any path that had no owner in the old file has one now. `--self-test`
-shows the table is red on the old file (tools/tests/fixtures/codeowners-before.txt)
-at exactly the paths whose answer changed, and green on the real file.
+GitHub applies the LAST matching pattern; an ownerless pattern releases the path.
+Checks a fixed sample table. Usage: codeowners_ownership.py [--codeowners PATH]
+[--tree-ref REF] [--count] [--self-test].
 """
 
 from __future__ import annotations
@@ -289,10 +279,8 @@ def content_lines(text: str) -> list[str]:
 
 def hold_reasons(text: str, is_action: bool) -> list[str]:
     """Why a workflow or action file stays owned, read from its own text.
-
-    A file stays owned when it names a secret other than GITHUB_TOKEN, carries
-    an environment, grants any write permission, has no explicit permissions
-    block, or declares secrets on workflow_call.
+    It stays owned when it names a secret other than GITHUB_TOKEN, carries an environment,
+    grants any write permission, has no permissions block, or declares workflow_call secrets.
     """
     out: list[str] = []
     if (

@@ -32,11 +32,8 @@ function auditLine(ratchet: Ratchet, lineNumber: number, glob: string, matched: 
 }
 
 /**
- * `STD-002` for DB-1's tooling-scope declarations — inventoried the same way
- * `.standardsignore` exemptions are. A refused line is listed too, for
- * visibility, but raises no finding here: `check-raw-sql.sh`'s own BashGate
- * run already reported it, and a second copy would double-count it. A
- * faithful port of `standards-audit.sh`'s `audit_db_tooling`.
+ * `STD-002` for DB-1's tooling-scope declarations. A refused line is listed but raises no
+ * finding: `check-raw-sql.sh`'s own run reports it, and a second copy would double-count.
  */
 export function auditDatabaseTooling(
   ratchet: Ratchet,

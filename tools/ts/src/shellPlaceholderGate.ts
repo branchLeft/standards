@@ -80,10 +80,8 @@ function shellPlaceholders(lines: readonly string[]): readonly Hit[] {
 }
 
 /**
- * SH-4: a fenced shell block in a markdown document never carries an unfilled
- * placeholder, because a reader pastes the block and runs it. Advisory only:
- * the reader cannot tell a block meant to be copied from one that illustrates a
- * command's shape, so the clause stays `pending` until a repo sweep decides.
+ * SH-4: a fenced shell block in markdown never carries an unfilled placeholder, since a
+ * reader pastes and runs it. Advisory and `pending` until a repo sweep decides.
  */
 export class ShellPlaceholderGate implements Gate {
   readonly id = 'shell-placeholders';

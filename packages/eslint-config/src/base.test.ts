@@ -77,13 +77,9 @@ describe('library', () => {
 });
 
 describe('TS-7 composed with a stack preset', () => {
-  // A structural scan of the array is what got a predecessor's assertions on
-  // this package wrong on a first run — `js.configs.recommended` sets rules
-  // upstream of a hand-picked block, so the block a scan finds is not
-  // necessarily the one that wins. Running the real ESLint `Linter` against a
-  // real file sidesteps that: it resolves `files` matching and rule merging
-  // the same way a consuming repo's lint run would, so what these assert on is
-  // the effective value, not the shape of the config that produced it.
+  // Scanning the config array by hand can pick the wrong block: upstream rules
+  // in js.configs.recommended sit before ours. The real ESLint Linter resolves
+  // files and rule merging as a consuming repo would, so these assert the value.
   const linter = new Linter();
   const reported = (config: Linter.Config[], filename: string, code: string): boolean =>
     linter
@@ -110,12 +106,10 @@ describe('TS-7 composed with a stack preset', () => {
   });
 
   it('loses the route exemption if the exception block moves ahead of the ban', () => {
-    // Reproduces the failure the ordering exists to prevent. `reactApp()`
-    // returns [ban, exception, serverGlobals]; swapping the first two puts the
-    // exception before the rule it is meant to turn off, so last-wins
-    // resolves to the ban again and a legitimate route module starts failing
-    // TS-7. This is the mutation that would go unnoticed if these assertions
-    // only inspected block order rather than what ESLint actually reports.
+    // Reproduces the failure the ordering prevents: `reactApp()` returns
+    // [ban, exception, serverGlobals]. Swapping the first two lets last-wins resolve
+    // to the ban again and fails a legitimate route module at TS-7. Block order alone
+    // would miss this mutation; the assertions check what ESLint reports.
     const [ban, exception, ...rest] = reactApp();
     // Non-null: `reactApp()` always returns [ban, exception, serverGlobals] —
     // pinned by `reactApp.test.ts`'s ordering test — so both elements exist;

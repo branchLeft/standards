@@ -8,12 +8,8 @@ const DOCKERFILE_PATTERN = /(^|\/)Dockerfile(\.[^/]+)?$/;
 const DISABLED_HEALTHCHECK = /^NONE$/i;
 
 /**
- * CON-14's Dockerfile half only: every shipped image declares a
- * `HEALTHCHECK`. The clause also requires CI to boot the image and exercise
- * that check — a workflow-level assertion, out of scope for a Dockerfile
- * and Compose checker and left to whatever audits `.github/workflows`.
- * Fails a build because CON-14 is listed in tools/ts-promoted.tsv — see
- * healthcheckGate.md.
+ * CON-14's Dockerfile half: every shipped image declares a `HEALTHCHECK`. Booting the image
+ * is a workflow-level check, left to whatever audits workflows. Fails a build (healthcheckGate.md).
  */
 export class HealthcheckGate implements Gate {
   readonly id = 'healthcheck';

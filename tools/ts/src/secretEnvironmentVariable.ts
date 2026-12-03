@@ -1,8 +1,6 @@
 /**
- * Recognises secret-shaped environment variable names for CRED-10, whatever
- * casing convention names it (`SCREAMING_SNAKE`, `camelCase`, or Ghost's own
- * `double__underscore` nesting). Regex-based, like `migrationClassifier.ts`
- * — see secretEnvironmentVariable.md for what it does and doesn't catch.
+ * Recognises secret-shaped environment variable names for CRED-10, in any casing convention
+ * (including Ghost's `double__underscore`). Regex-based; see secretEnvironmentVariable.md.
  */
 const SECRET_SEGMENTS: ReadonlySet<string> = new Set([
   'password',

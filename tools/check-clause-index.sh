@@ -71,13 +71,10 @@ clause_paths_scope() {
     '/^[ \t]*#/ || NF < 3 { next } $1 == id { print $3; found = 1 } END { exit !found }' "$file"
 }
 
-# Three shapes the derivation just below cannot see on its own — a shell
-# variable, not a literal string (TS-1..3); ratchet_finding bypassed entirely
-# (PUL-12); no ratchet_scope_files call at all, an unfiltered scan instead
-# (STD-000, STD-002). Hand-maintained for the same reason standards-audit.sh's
-# own COVERED list is: check-clause-index.md. Every entry is checked against
-# the tools/*.sh gates by gate_scope_override_stale() below, and the self-test
-# injects its own list through the environment.
+# Three shapes the derivation cannot see: a shell-variable clause name (TS-1..3), a
+# ratchet_finding bypass (PUL-12), and an unfiltered scan (STD-000, STD-002). Hand-kept
+# like standards-audit.sh's COVERED (check-clause-index.md); gate_scope_override_stale() checks each.
+# The self-test injects its own list through the environment.
 GATE_SCOPE_OVERRIDE="${GATE_SCOPE_OVERRIDE-TS-1 TS-2 TS-3 PUL-12 STD-000 STD-002}"
 
 # Every clause a real tools/*.sh gate scopes to specific files with
@@ -321,14 +318,10 @@ self_test() {
 
     write_index() { cat > docs/index.md; }
 
-    # Every existing fixture below writes an index and immediately calls
-    # gate(), which now requires a matching tools/clause-paths.tsv (assertion
-    # 7) or it fails a test that has nothing to do with clause-paths.tsv at
-    # all. Auto-deriving one from whatever index.md currently says — one row
-    # per indexed ID, same extraction the real script uses — keeps every
-    # pre-existing case below unchanged. SYNC_PATHS=0 turns this off for the
-    # dedicated clause-paths.tsv cases near the end, which corrupt the file
-    # on purpose and must not have gate() silently repair it first.
+    # Each fixture writes an index and calls gate(), which requires a matching
+    # tools/clause-paths.tsv. Auto-deriving one from index.md keeps the existing
+    # cases unchanged. SYNC_PATHS=0 turns it off for the dedicated clause-paths.tsv
+    # cases, which corrupt the file on purpose.
     sync_paths_to_index() {
       : > tools/clause-paths.tsv
       local id

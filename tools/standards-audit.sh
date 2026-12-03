@@ -20,14 +20,9 @@ GATES=(check-tsconfig.sh check-workflows.sh check-pulumi.sh check-pulumi-secrets
 # split: standards-audit.md.
 ADVISORY_GATES=(check-coverage.sh)
 
-# The clauses this run can speak to, listed rather than derived. Grepping the
-# gates under-reports — check-tsconfig emits TS-2 and TS-3 through a helper's
-# TSV rather than a literal `ratchet_finding "TS-2"` — and over-reports, because
-# a gate's header names the clause it deliberately leaves to another tool. The
-# set decides only whether an unused exemption reads as stale or as unverified,
-# so a wrong entry mislabels an inventory row; it never changes a verdict.
-# CMT-2 and CMT-4 are deliberately absent — TypeScript-only now, per the
-# `audit.ts` COVERED_CLAUSES comment.
+# The clauses this run can speak to, listed by hand: grepping the gates both
+# under- and over-reports. The set only labels unused exemptions as stale or
+# unverified, never changes a verdict. CMT-2 and CMT-4 are TypeScript-only.
 COVERED="STD-000 TS-2 TS-3 TS-4 TS-5 CI-1 CI-2 CI-3 CI-4 CI-5 CI-9 CI-10 PUL-1 PUL-2 PUL-3 PUL-4 PUL-5 PUL-12 SYNC-1 CMT-3 COV-1 DB-1"
 
 # Every indexed clause, sorted into enforced/measured/not-checked, read from
@@ -252,13 +247,9 @@ native_suppressions() {
 render_table() {
   local tsv="$1"
   [ -s "$tsv" ] || { printf '  no findings\n'; return; }
-  # Five levels a finding can carry, ranked worst-first: "error" and
-  # "warning" are ratchet_finding's (mode decides which); "advisory" is
-  # ratchet_finding_advisory's own fixed level, and reads the same as
-  # "warning" — both mean "does not fail the build" — so it shares that
-  # display word; "info" is COV-1's "nothing to read" case, kept visually
-  # distinct from "exempt" so an absent coverage report is never mistaken for
-  # a suppressed one.
+  # Five levels, worst first: "error" and "warning" come from ratchet_finding (mode decides);
+  # "advisory" reads as "warning" (neither fails the build); "info" is COV-1's "nothing to
+  # read", kept distinct from "exempt" so an absent report is not a suppressed one.
   awk -F'\t' '
     { rank = ($2 == "error")    ? 5 \
            : ($2 == "warning")  ? 4 \

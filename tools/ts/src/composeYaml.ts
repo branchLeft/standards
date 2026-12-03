@@ -1,10 +1,6 @@
 /**
- * A small YAML subset parser for Compose files: block maps, block
- * sequences, flow sequences (`[a, b]`) and scalars, plus anchors (`&name`),
- * aliases (`*name`) and merge keys (`<<: *name`) in block context — each
- * node carrying the source line it started on. No multi-document streams,
- * no block scalars (`|`/`>`), no flow mappings, no alias/anchor support
- * inside a flow sequence — see composeYaml.md.
+ * A YAML subset parser for Compose (block maps and sequences, flow sequences, scalars,
+ * anchors, aliases, merge keys), each node carrying its start line. See composeYaml.md.
  */
 export type YamlScalar = string | number | boolean | null;
 
@@ -241,9 +237,8 @@ function resolveMergeSources(rest: string, anchors: Anchors): readonly YamlMapNo
 }
 
 /**
- * Own (explicit) keys always win over merged ones; among merge sources
- * themselves, the first-listed source wins a key collision — both match
- * standard YAML merge-key semantics.
+ * Own keys always win over merged ones; among merge sources, the first-listed source wins
+ * a collision, as standard YAML merge-key semantics require.
  */
 function finalizeMapEntries(
   own: readonly YamlMapEntry[],

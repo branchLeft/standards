@@ -33,15 +33,9 @@ scan_workflow() {
       in_run=0
     fi
 
-    # CI-9 — an empty expression is a startup failure: no jobs run, no log is
-    # produced, and the only signal is "this run likely failed because of a
-    # workflow file issue".
-    #
-    # Scoped to the positions Actions evaluates. A run: block scalar is
-    # substituted whole, so a shell comment inside one counts. A YAML comment
-    # outside a scalar is removed by the parser before expressions are read, and
-    # an empty expression there is inert — reporting it fires the gate on
-    # documentation that breaks nothing, which is how a gate earns a suppression.
+    # CI-9: an empty expression is a startup failure (no jobs run, no log), so it is reported
+    # in the positions Actions evaluates: `run:` scalars, not YAML comments, which the parser
+    # strips before expressions are read.
     if [ "$in_run" -eq 1 ] || [ "${trimmed:0:1}" != "#" ]; then
       if grep -qE '\$\{\{[[:space:]]*\}\}' <<< "$line"; then
         ratchet_finding "CI-9" "$f" "$ln" \
@@ -386,16 +380,10 @@ EOF
     grep -q "job 'bounded'" <<< "$out" && {
       echo "FAIL: CI-10 fired on a job that sets its own timeout-minutes"; echo "$out"; exit 1; }
 
-    # A reusable-workflow caller job takes neither branch of the omission
-    # rule. GitHub rejects timeout-minutes on a uses: job, so requiring it
-    # would make the clause unsatisfiable for every repo that calls a shared
-    # workflow -- and setting it anyway invalidates the file, which is why
-    # `invalid` below must be reported rather than passed over.
-    #
-    # `exempt` and `invalid` sit in the same file as an ordinary unbounded
-    # steps job: a caller must not suppress a real finding on its sibling,
-    # and the exemption must not leak to jobs that merely contain a step
-    # with its own `uses:`.
+    # A reusable-workflow caller takes neither branch of the omission rule: GitHub
+    # rejects timeout-minutes on a `uses:` job, so `invalid` must be reported. The
+    # exemption sits beside an unbounded steps job and must not suppress its finding,
+    # nor leak to jobs that merely contain a step with their own `uses:`.
     rm -f .github/workflows/mixed.yml
     cat > .github/workflows/calls.yml <<'EOF'
 name: Calls

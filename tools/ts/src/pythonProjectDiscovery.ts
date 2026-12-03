@@ -30,11 +30,8 @@ function deepestOwner(file: string, directories: readonly string[]): string | un
 }
 
 /**
- * Groups tracked `pyproject.toml` and `.py` files into projects: one per
- * `pyproject.toml`, plus one per directory of `.py` files that no
- * `pyproject.toml` governs — a provisioning folder of loose scripts, for
- * example. Pure: no filesystem access, so it is trivial to test against a
- * plain file list.
+ * Groups tracked `pyproject.toml` and `.py` files into projects: one per `pyproject.toml`,
+ * plus one per `.py` directory no `pyproject.toml` governs. Pure; tests use a plain file list.
  */
 export function discoverPythonProjects(trackedFiles: readonly string[]): readonly PythonProject[] {
   const pyprojectFiles = trackedFiles.filter((path) => /(^|\/)pyproject\.toml$/.test(path));
