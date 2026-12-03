@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prove what .github/CODEOWNERS owns, path by path, the way GitHub reads it.
+GitHub applies the LAST matching pattern; an ownerless pattern releases the path.
 Usage: codeowners_ownership.py [--codeowners PATH] [--tree-ref REF] [--count] [--self-test]
-GitHub applies the LAST matching pattern; an ownerless pattern releases the path. Exit 1 on mismatch.
 """
 
 from __future__ import annotations
@@ -127,9 +127,8 @@ class Sample:
     why: str
 
 
-# One sample per kept and per dropped class; kept classes are the owner's
-# (see CLAUDE.md "Guardrails"). No `.github` line was added or removed: a path
-# under `.github` that had no owner before has none now.
+# One sample per kept and per dropped class; the kept classes are the owner's.
+# No `.github` line was added or removed.
 SAMPLES: tuple[Sample, ...] = (
     # kept: workflows that enforce a required check or publish a release
     Sample(".github/workflows/ci.yml", True, "1 required check"),
@@ -273,9 +272,9 @@ def content_lines(text: str) -> list[str]:
 
 
 def hold_reasons(text: str, is_action: bool) -> list[str]:
-    """Why a workflow or action stays owned, read from its own text.
-
-    Owned when it names a secret, has an environment, writes, or lacks permissions.
+    """Why a workflow or action file stays owned, read from its own text.
+    It stays owned when it names a secret other than GITHUB_TOKEN, carries an environment,
+    grants any write permission, has no permissions block, or declares workflow_call secrets.
     """
     out: list[str] = []
     if (
