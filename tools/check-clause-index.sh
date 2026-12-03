@@ -38,12 +38,9 @@ clause_is_named() {
     [ -d "$ROOT/$d" ] || continue
     hits=$(grep -rlE "$(printf '\\b%s\\b' "$id")" "$ROOT/$d" \
       --exclude-dir=node_modules --exclude-dir=dist -- 2>/dev/null)
-    # tools/thresholds.tsv is excluded for the same reason clause-paths.tsv is
-    # just below: it names every clause it carries a setting for by
-    # construction, so a provisional threshold row alone would otherwise read
-    # as "an artefact names this clause" before any reader exists at all.
-    # tools/ts-promoted.tsv is excluded likewise: a promotion row names its
-    # clause by construction, and the gate file it points at must do so itself.
+    # tools/thresholds.tsv and tools/ts-promoted.tsv are excluded like clause-paths.tsv:
+    # they name clauses by construction, so a setting or promotion row alone would
+    # read as an artefact naming the clause.
     hits=$(printf '%s\n' "$hits" | grep -vFx "$ROOT/tools/clause-paths.tsv" \
                                   | grep -vFx "$ROOT/tools/thresholds.tsv" \
                                   | grep -vFx "$ROOT/tools/ts-promoted.tsv")
@@ -111,11 +108,9 @@ gate_scope_override_stale() {
   done
 }
 
-# True if PKG has a row in tools/package-consumers.tsv — the committed record
-# that a shared-config package (as opposed to a tools/ script) is genuinely
-# consumed somewhere in the fleet. Standards' own package.json is deliberately
-# not read as evidence here: a package naming itself as its own consumer is
-# not evidence anything else acts on it.
+# True if PKG has a row in tools/package-consumers.tsv, the committed record of a
+# shared-config package's real consumers. Standards' own package.json is not read
+# here: a package naming itself as consumer is not evidence anything acts on it.
 package_has_consumers() {
   local pkg="$1" file="$2"
   [ -f "$file" ] || return 1
@@ -174,13 +169,9 @@ check_index() {
       echo "::error::$c is defined in docs/ but missing from index.md"; rc=1; }
   done <<< "$defined"
 
-  # The reverse direction is advisory while families are still being authored:
-  # index.md deliberately declares pending families so nothing invents a
-  # competing ID scheme in the meantime.
-  #
-  # Advisory means the run still passes. It does not mean the run may claim
-  # everything agrees — a summary asserting agreement over a list of
-  # disagreements is read instead of the list, not alongside it.
+  # The reverse direction is advisory: index.md declares pending families on
+  # purpose. An advisory run still passes, but a summary of agreement must not
+  # replace the list of disagreements.
   local undefined=0
   while IFS= read -r c; do
     [ -n "$c" ] || continue
@@ -194,11 +185,9 @@ check_index() {
       auto)
         auto_ok=0
         clause_is_named "$id" tools && auto_ok=1
-        # The second legitimate shape: a package-encoded clause with a
-        # committed consumer record. Only a package value is eligible — a
-        # path under tools/ or templates/ that isn't found above is a script
-        # or payload that genuinely does not exist, and package-consumers.tsv
-        # cannot rescue that.
+        # Second shape: a package-encoded clause with a committed consumer record.
+        # Only a package value is eligible; a tools/ or templates/ path that is not
+        # found above is a missing script or payload, which the TSV cannot rescue.
         if [ "$auto_ok" -eq 0 ] && [ "$header" = "Encoded by" ]; then
           case "$value" in
             @branchleft/*)
@@ -453,12 +442,10 @@ EOF
     gate
     [ "$grc" -eq 0 ] || { echo "FAIL: existing package exited $grc"; echo "$out"; exit 1; }
 
-    # The whole point of the tools/ restriction: the ID appearing inside the
-    # package's own source is exactly the real defect this closes — a test
-    # file or comment naming the clause read as evidence under the old, broad
-    # ARTEFACT_DIRS search. Clear tools/gate.sh, which was incidentally
-    # vouching for AA-1 above, and put the ID only where a package's own
-    # source would carry it.
+    # The point of the tools/ restriction: the ID inside a package's own source is
+    # the real defect this closes, since the old broad search read a test or comment
+    # as evidence. Clear tools/gate.sh (it vouched for AA-1) and put the ID only in
+    # a package's own source.
     rm -f tools/gate.sh
     printf "// AA-1 is what this preset implements\n" > packages/eslint-config/note.ts
     write_index <<'EOF'
@@ -482,13 +469,10 @@ EOF
     [ "$grc" -eq 0 ] || { echo "FAIL: package backed by a tools/ script exited $grc"; echo "$out"; exit 1; }
     rm -f packages/eslint-config/note.ts
 
-    # Shape two of a legitimate `auto`: a package-encoded clause with a
-    # committed consumer record, and nothing under tools/ at all. This is
-    # deliberately worded to avoid the literal clause ID it mirrors in the
-    # real index — that exact word appearing in this comment would satisfy
-    # clause_is_named() against this script's own text, the same
-    # self-contamination the tools/-only search exists to avoid elsewhere.
-    # tools/gate.sh is cleared so only the consumer record can carry it.
+    # Shape two of a legitimate `auto`: a package-encoded clause with a committed
+    # consumer record, and nothing under tools/. Do not name the mirrored clause
+    # here, or clause_is_named() matches this text. tools/gate.sh is cleared so
+    # only the consumer record can carry it.
     rm -f tools/gate.sh
     printf '# package	consumers
 @branchleft/eslint-config	website:pre-commit
@@ -739,11 +723,9 @@ EOF
     gate
     [ "$grc" -eq 0 ] || { echo "FAIL: [gate]-tagged scoped clause still exited $grc"; echo "$out"; exit 1; }
 
-    # The control case: a gate that reports AA-1 but never calls
-    # ratchet_scope_files must not be required to carry [gate] — the same
-    # fixture's non-gate tag from the very first honest-index case above
-    # passed for exactly this reason, proven again here so this assertion
-    # can't quietly start flagging every gate regardless of scope.
+    # Control: a gate reporting AA-1 but never calling ratchet_scope_files must
+    # not need a [gate] tag. The first honest-index case showed this, and this
+    # assertion keeps every gate from being flagged regardless of scope.
     printf 'ratchet_finding "AA-1"\n' > tools/gate.sh
     printf 'AA-1\t*\t[fleet] not scoped by this gate\n' > tools/clause-paths.tsv
     gate

@@ -98,10 +98,8 @@ ratchet_is_enforced() {
 }
 
 # `*` matches across directory separators, so `templates/*` covers nested paths.
-#
-# Public because the audit judges the same globs for staleness. Two copies of
-# this would eventually disagree, and the disagreement would show up as an
-# exemption reported stale while it is still suppressing a finding.
+# Public: the audit judges the same globs for staleness, and two copies would
+# disagree, showing a live exemption as stale.
 ratchet_glob_matches() {
   local glob path
   glob=$(ratchet_collapse_glob "$1")

@@ -43,12 +43,9 @@ export const base: Linter.Config[] = [
   },
   {
     // TS-7: the floor every repo gets, including one that composes neither
-    // `reactApp` nor `library` — `[...base, ...pulumi]` has nowhere else this
-    // would come from. `reactApp` (APP-1) and `library` (LIB-4) already carry
-    // their own version of this ban for the exception or strictness they each
-    // need; because a stack preset is always spread after `base`, its blocks
-    // sit later in the composed array and win, so this floor neither fights
-    // nor duplicates what they do — it only covers what they don't.
+    // `reactApp` nor `library`. Both stack presets carry their own version of
+    // this ban (APP-1, LIB-4); spread after `base`, their blocks win, so this
+    // only covers what they do not.
     rules: {
       'no-restricted-exports': ['error', { restrictDefaultExports: { direct: true, named: true } }],
     },

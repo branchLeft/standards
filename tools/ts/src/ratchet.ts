@@ -186,9 +186,8 @@ export class Ratchet {
   }
 
   /**
-   * Always level `advisory` (or `exempt`) — measured against a provisional
-   * `tools/thresholds.tsv` setting, never promoted by mode, and never counted
-   * toward failures.
+   * Always level `advisory` (or `exempt`), measured against a provisional
+   * threshold, never promoted by mode, never counted toward failures.
    */
   findingAdvisory(clause: string, file: string, line: number, message: string): Finding {
     if (this.exemptOrAllowed(file, line, clause)) {

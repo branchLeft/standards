@@ -13,10 +13,8 @@ const RUN_KEY = /^(\s*(?:-\s*)?)run:\s*(.*)$/;
 const BLOCK_SCALAR_HEADER = /^[|>][+-]?$/;
 
 /**
- * Text a guard can match safely: no UTF-8 byte-order mark, one line ending,
- * and no comments. Without the first two a BOM or a CRLF file defeats an
- * anchored match; without the third a commented-out command passes for a
- * real one.
+ * Text a guard can match safely: no byte-order mark, one line ending, and no
+ * comments; without each, an anchored match or a commented command slips past.
  */
 export function normalizeWorkflowText(content: string): string {
   const withoutMark = content.startsWith(BYTE_ORDER_MARK) ? content.slice(1) : content;
@@ -48,10 +46,8 @@ function readBlockScalar(lines: readonly string[], start: number, keyIndent: num
 }
 
 /**
- * Every `run:` step in `normalized` (see {@link normalizeWorkflowText}), one
- * entry per step so a caller can ask a question of a single step's script.
- * Indentation-based, like `workflowJobs.ts`: no YAML parser, so a `run:`
- * written as a flow mapping is not seen.
+ * Every `run:` step in `normalized`, one entry each. Indentation-based like
+ * `workflowJobs.ts`: a `run:` written as a flow mapping is not seen.
  */
 export function extractRunSteps(normalized: string): readonly RunStep[] {
   const lines = normalized.split('\n');

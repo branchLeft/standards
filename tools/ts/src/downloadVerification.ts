@@ -146,9 +146,8 @@ function verifies(line: string, tool: string): boolean {
 }
 
 /**
- * True when `body` runs a command that checks a downloaded file against a
- * digest or a signature. Naming the tool in an `echo`, or computing a digest
- * without comparing it, does not count.
+ * True when `body` runs a command that checks a download against a digest or
+ * signature. An `echo` naming the tool, or a bare digest, does not count.
  */
 export function verifiesDownload(body: string, tools: readonly string[]): boolean {
   const lines = logicalLines(body);

@@ -169,11 +169,8 @@ self_test() {
   run_audit on-latest no-caller >/dev/null 2>&1 && rc=0 || rc=$?
   [ "$rc" -eq 0 ] || { echo "FAIL: an all-clean run exited non-zero"; return 1; }
 
-  # The control case for "all clear": a run given ZERO repos must not be
-  # able to report the same clean result as a genuine all-clear scan. An
-  # empty scan is indistinguishable from a matching one unless this is
-  # checked explicitly — the loop alone would happily iterate zero times
-  # and return STATUS=0.
+  # A run given zero repos must not exit 0: an empty scan looks like a clean
+  # one, and the loop alone would iterate zero times and return 0.
   STATUS=0
   rc=0
   out=$(run_audit 2>&1) && rc=0 || rc=$?
@@ -196,11 +193,9 @@ self_test() {
     || { echo "FAIL: a fetch failure was not reported as ERROR"; printf '%s\n' "$out"; return 1; }
   [ "$rc" -ne 0 ] || { echo "FAIL: a run with a fetch error exited 0"; return 1; }
 
-  # extract_uses is the only part of the fetch path testable without a
-  # network call, and until it was split out of fetch_caller_uses nothing
-  # tested it at all — the regex that decides what counts as a caller had
-  # zero coverage while every other branch of this script had some. Both
-  # defects guarded here were proved against live repo data, not imagined.
+  # extract_uses is the only testable part of the fetch path without a network
+  # call. Before it was split out, the caller regex had no coverage. Both
+  # defects guarded here were proved against live repo data.
   local parsed
   parsed=$(printf '%s\n' \
     '  uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@v1.0.6' \

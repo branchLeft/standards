@@ -521,10 +521,8 @@ def self_test():
 
 def judge(payload_text, live_text):
     """Compare two ruleset documents; return (printable lines, exit code).
-
-    Any failure here, however it arises (bad JSON, a missing key, a parser
-    stack overflow), is a finding the guard could not classify and exits 3. An
-    uncaught crash exits 1, which `--allow-weakening` is allowed to accept.
+    Any failure, however it arises, exits 3 as unclassified. An uncaught crash
+    exits 1, which `--allow-weakening` may accept.
     """
     try:
         findings = weakenings(json.loads(live_text), json.loads(payload_text))
