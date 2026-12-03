@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prove what .github/CODEOWNERS owns, path by path, the way GitHub reads it: the LAST
-matching pattern wins, and an ownerless pattern releases the path. Checks a fixed sample
-table. Usage: codeowners_ownership.py [--repo ...] [--codeowners PATH] [--tree-ref REF] [--count] [--self-test].
+"""Prove what .github/CODEOWNERS owns, path by path, the way GitHub reads it.
+Usage: codeowners_ownership.py [--codeowners PATH] [--tree-ref REF] [--count] [--self-test]
+GitHub applies the LAST matching pattern; an ownerless pattern releases the path. Exit 1 on mismatch.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ REAL_CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
 FIXTURES = ROOT / "tools" / "tests" / "fixtures"
 OLD_CODEOWNERS = FIXTURES / "codeowners-before.txt"
 SHARED_TEMPLATE = ROOT / "templates" / "codeowners"
-PROMOTED_REGISTER = ROOT / "tools" / "ts-promoted.tsv"
 OWNER_TEAM = "@branchLeft/branchleft-admin"
 
 # The shapes that own the whole tree. None is allowed.
@@ -46,7 +45,6 @@ WHOLE_GITHUB_DIRECTORY = frozenset(
         "**/.github/actions/",
     }
 )
-
 
 class UnsupportedSyntax(ValueError):
     """A pattern GitHub does not support; the merge route refuses these too."""
@@ -129,222 +127,106 @@ class Sample:
     why: str
 
 
-# criteria 4 to 7 (mail, what the public can reach, money, data that cannot be
-# got back) have no path in this repo, so no sample stands for them.
+# One sample per kept and per dropped class; kept classes are the owner's
+# (see CLAUDE.md "Guardrails"). No `.github` line was added or removed: a path
+# under `.github` that had no owner before has none now.
 SAMPLES: tuple[Sample, ...] = (
-    # criterion 1: the rules themselves
-    Sample(".github/CODEOWNERS", True, "1 CODEOWNERS file"),
-    Sample("templates/rulesets/standards/main.json", True, "1 ruleset definition"),
-    Sample("templates/org-rulesets/ghost-tenant-default-branch.json", True, "1 ruleset definition"),
-    Sample("templates/codeowners", True, "1 CODEOWNERS template"),
-    Sample("templates/manifest.tsv", True, "1 how the template is compared"),
-    Sample("tools/thresholds.tsv", True, "1 floor"),
-    Sample("tools/ts-promoted.tsv", True, "1 which gates fail a build"),
-    Sample("tools/docs-site-tiers.tsv", True, "1 floor"),
-    Sample("tools/floors.tsv", True, "1 floor file, the name other repos use"),
-    Sample("tools/check-tsconfig.sh", True, "1 gate code"),
-    Sample("tools/ruleset_guard.py", True, "1 gate code"),
-    Sample("tools/ts/src/commentRatioGate.ts", True, "1 gate code"),
-    Sample("tools/ts/src/commentRatioGate.test.ts", True, "1 test of a gate"),
-    Sample("tools/tests/run.sh", True, "1 runs the gates' self-tests"),
-    Sample("packages/tsconfig/strict-1.json", True, "1 TS-4 floor tier"),
-    Sample("CLAUDE.md", True, "1 rulebook"),
-    Sample("AUTHORISATIONS.md", True, "1 rulebook"),
-    Sample("tools/CLAUDE.md", True, "1 rulebook, not released as a .md"),
-    Sample("docs/CODEOWNERS", True, "1 any CODEOWNERS file"),
-    Sample(".standardsignore", True, "1 exemption file"),
-    Sample(".standards.mode", True, "1 mode file"),
-    Sample(".standards-db-tooling", True, "1 exemption file"),
-    Sample(".docs-lint.yml", True, "1 exemption file"),
-    # criterion 2: keys, secrets and access
-    Sample(".npmrc", False, "released: registry settings, not an agent guardrail"),
-    Sample("packages/eslint-config/.npmrc", False, "released: any .npmrc"),
-    # released: the publish job's package files and install settings are not guardrails
-    Sample("package.json", True, "1 root scripts: selftest runs every gate test"),
-    Sample("packages/eslint-config/package.json", False, "released: package scripts and dependency bumps"),
-    Sample("packages/vitest-config/package.json", False, "released: package scripts and dependency bumps"),
-    Sample("packages/tsconfig/package.json", True, "1 inside the TS-4 floor glob"),
-    Sample("pnpm-workspace.yaml", False, "released: install settings"),
-    Sample(".pnpmfile.cjs", False, "released: install hook"),
-    Sample("packages/eslint-config/.pnpmfile.cjs", False, "released: install hook"),
-    # criterion 3: workflows that enforce a required check or gate a release
-    Sample(".github/workflows/publish.yml", True, "3 release workflow"),
-    Sample(".github/workflows/ci.yml", True, "3 required check"),
-    Sample(".github/workflows/standards.yml", True, "3 required check, shared line"),
-    Sample(".github/workflows/docs-lint.yml", True, "3 required check, shared line"),
-    Sample("templates/workflows/standards.yml", True, "3 workflow template"),
-    Sample(".github/workflows/repo-settings-audit.yml", True, "3 reads a repository secret"),
-    Sample(".github/dependabot.yml", False, "released: update settings"),
+    # kept: workflows that enforce a required check or publish a release
+    Sample(".github/workflows/ci.yml", True, "1 required check"),
+    Sample(".github/workflows/publish.yml", True, "1 release workflow"),
+    Sample(".github/workflows/standards.yml", True, "1 required check, shared line"),
+    Sample(".github/workflows/docs-lint.yml", True, "1 required check, shared line"),
+    Sample(".github/workflows/repo-settings-audit.yml", True, "1 reads a repository secret"),
+    Sample(".github/dependabot.yml", False, "released: update settings, never owned"),
     Sample(".github/actions/x/action.yml", False, "released: no action here is a gate"),
-    # criterion 8: the owner's words
-    Sample("LICENSE", True, "8 legal text"),
-    Sample("LICENSE-DOCS", True, "8 legal text"),
-    # released: documents, wherever they sit
-    Sample("docs/principles.md", False, "released: document"),
-    Sample("docs/index.md", False, "released: document, feeds a report only"),
-    Sample("docs/stacks/ansible.md", False, "released: document"),
-    Sample("tools/check-clause-index.md", False, "released: document in a kept directory"),
-    Sample("tools/ts/src/glob.md", False, "released: document in a kept directory"),
+    # kept: CODEOWNERS and ruleset payloads
+    Sample(".github/CODEOWNERS", True, "2 CODEOWNERS file"),
+    Sample("docs/CODEOWNERS", True, "2 any CODEOWNERS file"),
+    Sample("templates/codeowners", True, "2 CODEOWNERS template"),
+    Sample("templates/rulesets/standards/main.json", True, "2 ruleset payload"),
+    Sample("templates/org-rulesets/ghost-tenant-default-branch.json", True, "2 ruleset payload"),
     Sample("templates/rulesets/website/README.md", False, "released: document in a kept directory"),
     Sample("templates/org-rulesets/README.md", False, "released: document in a kept directory"),
-    # released: discovery files that judge nothing, and the lockfile
-    Sample("tools/clause-paths.tsv", False, "released: discovery file"),
-    Sample("pnpm-lock.yaml", False, "released: lockfile, deep review instead"),
-    # released: style and prose
-    Sample("README.md", True, "b human-facing document"),
-    Sample("CONTRIBUTING.md", True, "b human-facing document"),
-    Sample("NOTICE", True, "b legal text"),
-    Sample("packages/tsconfig/README.md", False, "released: package readme"),
-    Sample("ADOPTION.md", False, "released: engineering prose"),
-    Sample("RELEASING.md", False, "released: engineering prose"),
-    Sample("packages/eslint-config/src/base.ts", False, "released: shared style config"),
-    Sample("templates/mypy.ini", False, "released: drift-compared config"),
+    # kept: trust roots
+    Sample("LICENSE", True, "3 licence file"),
+    Sample("LICENSE-DOCS", True, "3 licence file"),
+    Sample("NOTICE", True, "3 licence file"),
+    # kept: scan and standards exemptions
+    Sample(".standardsignore", True, "4 exemption file"),
+    Sample(".standards.mode", True, "4 mode file"),
+    Sample(".standards-db-tooling", True, "4 exemption file"),
+    Sample(".docs-lint.yml", True, "4 exemption file"),
+    # kept: agent instructions
+    Sample("CLAUDE.md", True, "5 agent instructions"),
+    Sample("tools/CLAUDE.md", True, "5 agent instructions at any depth"),
+    # kept: the owner's prose
+    Sample("README.md", True, "6 the owner's prose"),
+    # dropped: gate code, floors and their tests, which CI runs
+    Sample("tools/thresholds.tsv", False, "dropped: floor"),
+    Sample("tools/ts-promoted.tsv", False, "dropped: which gates fail a build"),
+    Sample("tools/docs-site-tiers.tsv", False, "dropped: floor"),
+    Sample("tools/floors.tsv", False, "dropped: floor file, the name other repos use"),
+    Sample("tools/check-tsconfig.sh", False, "dropped: gate code"),
+    Sample("tools/ruleset_guard.py", False, "dropped: gate code"),
+    Sample("tools/ts/src/commentRatioGate.ts", False, "dropped: gate code"),
+    Sample("tools/ts/src/commentRatioGate.test.ts", False, "dropped: test of a gate"),
+    Sample("tools/tests/run.sh", False, "dropped: runs the gates' self-tests"),
+    Sample("tools/tests/codeowners_ownership.py", False, "dropped: test of CODEOWNERS"),
+    Sample("tools/clause-paths.tsv", False, "dropped: discovery file"),
+    Sample("tools/check-clause-index.md", False, "dropped: engineering document"),
+    # dropped: lint, type, test and format configuration, and package files
+    Sample("packages/tsconfig/strict-1.json", False, "dropped: tsconfig"),
+    Sample("tsconfig.json", False, "dropped: tsconfig"),
+    Sample("eslint.config.js", False, "dropped: lint configuration"),
+    Sample("vitest.config.ts", False, "dropped: test configuration"),
+    Sample(".pre-commit-config.yaml", False, "dropped: pre-commit configuration"),
+    Sample(".gitignore", False, "dropped: ignore file"),
+    Sample("package.json", False, "dropped: package file"),
+    Sample("packages/eslint-config/package.json", False, "dropped: package file"),
+    Sample("packages/eslint-config/src/base.ts", False, "dropped: shared style config"),
+    Sample("pnpm-workspace.yaml", False, "dropped: install settings"),
+    Sample("pnpm-lock.yaml", False, "dropped: lockfile"),
+    Sample(".npmrc", False, "dropped: registry settings"),
+    Sample(".pnpmfile.cjs", False, "dropped: install hook"),
+    # dropped: templates other than CODEOWNERS and rulesets
+    Sample("templates/manifest.tsv", False, "dropped: registry of how templates are compared"),
+    Sample("templates/workflows/standards.yml", False, "dropped: workflow template"),
+    Sample("templates/mypy.ini", False, "dropped: drift-compared config"),
+    # dropped: engineering documents and contributor pages
+    Sample("docs/principles.md", False, "dropped: document"),
+    Sample("docs/index.md", False, "dropped: document"),
+    Sample("docs/stacks/ansible.md", False, "dropped: document"),
+    Sample("CONTRIBUTING.md", False, "dropped: contributor page, arguable"),
+    Sample("ADOPTION.md", False, "dropped: engineering prose"),
+    Sample("RELEASING.md", False, "dropped: engineering prose"),
 )
 
 # Samples whose answer differs between the old file and the new one. The red
 # run must name exactly these, so a fixture or a table edited to hide a change
 # cannot pass the self-test.
-RED_ON_OLD = frozenset(
+RED_ON_OLD: frozenset[str] = frozenset(
     {
-        ".github/dependabot.yml",
-        ".github/actions/x/action.yml",
-        ".npmrc",
-        "packages/eslint-config/.npmrc",
-        "packages/eslint-config/package.json",
-        "packages/vitest-config/package.json",
-        "pnpm-workspace.yaml",
-        ".pnpmfile.cjs",
-        "packages/eslint-config/.pnpmfile.cjs",
-        "README.md",
         "CONTRIBUTING.md",
-        "NOTICE",
+        "package.json",
+        "packages/tsconfig/strict-1.json",
+        "templates/manifest.tsv",
+        "templates/workflows/standards.yml",
+        "tools/check-tsconfig.sh",
+        "tools/docs-site-tiers.tsv",
+        "tools/floors.tsv",
+        "tools/ruleset_guard.py",
+        "tools/tests/codeowners_ownership.py",
+        "tools/tests/run.sh",
+        "tools/thresholds.tsv",
+        "tools/ts-promoted.tsv",
+        "tools/ts/src/commentRatioGate.test.ts",
+        "tools/ts/src/commentRatioGate.ts",
     }
 )
 
-
-# The other two repos' sample tables and CODEOWNERS fixtures, as of their last
-# sync with the shared template. This one matcher (`--repo`) asserts them. A
-# repo's own table change is carried here in the next sync.
-GITHUB_WORKFLOWS_SAMPLES: tuple[Sample, ...] = (
-    Sample(".github/workflows/docs-lint.yml", True, "criterion 3, shared line"),
-    Sample(".github/workflows/standards.yml", True, "criterion 3, shared line"),
-    Sample(".github/workflows/docs-lint-self.yml", True, "criterion 3, the required docs-lint check"),
-    Sample(".github/workflows/opv-lint.yml", True, "criterion 3, reusable gate"),
-    Sample(".github/workflows/image-scan.yml", True, "criterion 3, reusable gate"),
-    Sample(".github/workflows/ansible-gated-apply.yml", True, "criterion 3, deploy gate"),
-    Sample(".github/workflows/ansible-gated-step.yml", True, "criterion 3, deploy gate"),
-    Sample(".github/actions/spend-gate/spend-gate.py", True, "criterion 3"),
-    Sample("sub/.github/actions/a/b.py", True, "criterion 3"),
-    Sample(".github/CODEOWNERS", True, "criterion 1, shared line"),
-    Sample(".github/workflows/spend-gate-self.yml", False, "released: self-test, not required"),
-    Sample(".github/workflows/opv-lint-self.yml", False, "released: self-test, not required"),
-    Sample(".github/workflows/codeowners-self.yml", False, "released: self-test, not required"),
-    Sample(".github/workflows/ansible-drift-check.yml", False, "released: reports drift, gates nothing"),
-    Sample(".github/workflows/nightly-image-rescan.yml", False, "released: scheduled rescan"),
-    Sample(".github/workflows/image-scan-report.yml", False, "released: manual report"),
-    Sample("sub/.github/workflows/a.yml", False, "released: a nested path is no workflow"),
-    Sample(".github/dependabot.yml", False, "released: update settings"),
-    Sample("x/CODEOWNERS", True, "criterion 1"),
-    Sample("x/codeowners", True, "criterion 1"),
-    Sample("x/CodeOwners", True, "criterion 1"),
-    Sample("x/ruleset.json", True, "criterion 1"),
-    Sample("x/Ruleset.json", True, "criterion 1"),
-    Sample("x/RULESET.json", True, "criterion 1"),
-    Sample("x/branch-protection.json", True, "criterion 1"),
-    Sample("x/Branch-Protection.json", True, "criterion 1"),
-    Sample("x/BRANCH-PROTECTION.md", True, "criterion 1"),
-    Sample("x/branch_protection.tf", True, "criterion 1"),
-    Sample("x/Branch_Protection.tf", True, "criterion 1"),
-    Sample("x/BRANCH_PROTECTION.md", True, "criterion 1"),
-    Sample("x/branchprotection.json", True, "criterion 1"),
-    Sample("x/BranchProtection.json", True, "criterion 1"),
-    Sample("x/BRANCHPROTECTION.json", True, "criterion 1"),
-    Sample("tools/docs-lint.test.sh", True, "criterion 1, test of a required gate"),
-    Sample("tools/docs-lint-workflow.test.sh", True, "criterion 1, test of a required gate"),
-    Sample("tools/docs-lint.sh", True, "criterion 1"),
-    Sample("tools/sabotage.py", True, "criterion 1"),
-    Sample("tools/resolve-pinned-ref.sh", True, "criterion 1"),
-    Sample("tools/test_ansible_gated_apply.py", True, "criterion 1, test of a gate"),
-    Sample("tools/test_codeowners.py", True, "criterion 1, test of the rules"),
-    Sample("tools/test_codeowners.md", True, "criterion 1"),
-    Sample("tools/floors.tsv", True, "criterion 1"),
-    Sample(".pre-commit-hooks.yaml", True, "criterion 1"),
-    Sample(".opv-lintignore", True, "criterion 1"),
-    Sample(".docs-lintignore", True, "criterion 1"),
-    Sample(".standards.mode", True, "criterion 1"),
-    Sample(".standardsignore", True, "criterion 1"),
-    Sample(".standards-db-tooling", True, "criterion 1"),
-    Sample("keys/allowed_signers", True, "criterion 2"),
-    Sample("ansible/trust/host.txt", True, "criterion 2"),
-    Sample(".npmrc", False, "released: no guard"),
-    Sample("Pulumi.prod.yaml", False, "released: no guard"),
-    Sample("ansible/library/x.py", False, "released: no guard"),
-    Sample("ansible/roles/r/module_utils/x.py", False, "released: no guard"),
-    Sample("ansible/filter_plugins/x.py", False, "released: no guard"),
-    Sample("etc/sudoers", False, "released: no guard"),
-    Sample("etc/sudoers.d/x", False, "released: no guard"),
-    Sample("home/.ssh/authorized_keys", False, "released: no guard"),
-    Sample("mail/x.ts", False, "released: mail code"),
-    Sample("README.md", True, "human-facing doc"),
-    Sample("LICENSE", True, "human-facing doc"),
-    Sample("tools/docs-lint-rules.md", False, "released gate prose"),
-    Sample("tools/opv-lint-rules.md", False, "released gate prose"),
-    Sample("tools/resolve-pinned-ref.md", False, "released gate prose"),
-    Sample("RUNBOOK.md", False, "unowned prose"),
-    Sample(".editorconfig", False, "unowned file"),
-    Sample(".gitignore", False, "unowned file"),
-    Sample("scripts/run.sh", False, "dropped name-only line"),
-    Sample("x/deploy-notes.md", False, "dropped name-only line"),
-    Sample("x/approval.py", False, "dropped name-only line"),
-    Sample("x/guard.py", False, "dropped name-only line"),
-)
-WEBSITE_SAMPLES: tuple[Sample, ...] = (
-    Sample(".github/CODEOWNERS", True, "1: the rules themselves"),
-    Sample("CLAUDE.md", True, "1: agent guidance"),
-    Sample(".claude/.gitignore", True, "1: agent guidance directory"),
-    Sample("tools/floors.tsv", True, "1: floor file"),
-    Sample("vitest.config.ts", True, "1: coverage thresholds CI reads"),
-    Sample("tsconfig.json", True, "1: CI-config file"),
-    Sample(".github/workflows/ci.yml", True, "3: required checks and the deploy"),
-    Sample(".github/workflows/standards.yml", True, "3: required check, shared line"),
-    Sample(".github/workflows/docs-lint.yml", True, "3: required check, shared line"),
-    Sample(".github/actions/setup-pnpm-node/action.yml", True, "3: local action ci.yml calls"),
-    Sample(".standards.mode", True, "1: exemption and floor file"),
-    Sample("app/routes/privacy.tsx", True, "8: legal text"),
-    Sample("LICENSE", True, "8: legal text"),
-    Sample("README.md", True, "8: top-level doc for other people"),
-    Sample("app/routes/home.tsx", True, "8: marketing prose"),
-    Sample("app/lib/codeowners-ownership.test.ts", True, "1: the test of this file"),
-    Sample("package.json", False, "released: dependency bumps land on agent review"),
-    Sample("pnpm-workspace.yaml", False, "released"),
-    Sample(".npmrc", False, "released"),
-    Sample("Dockerfile", False, "released"),
-    Sample("deploy/compose.yml", False, "released"),
-    Sample("app/lib/sendContactEmail.server.ts", False, "released"),
-    Sample("app/routes.ts", False, "released: route table"),
-    Sample("app/components/Button.tsx", False, "released: components"),
-    Sample("public/robots.txt", False, "released: public files"),
-    Sample(".github/workflows/codeql.yml", False, "released: not a required check"),
-    Sample(".github/dependabot.yml", False, "released: update settings"),
-    Sample("pnpm-lock.yaml", False, "lockfile"),
-    Sample("deploy/RUNBOOK-app1-website.md", False, "document inside a once-owned directory"),
-    Sample("app/lib/dockerfile-pins.test.ts", False, "test of a released file"),
-    Sample("tests/home.spec.ts", False, "end-to-end test"),
-    Sample("app/styles/theme.css", False, "styles"),
-    Sample("app/lib/security-headers.ts", False, "no criterion names it"),
-    Sample("vite.config.ts", False, "runs only in steps that hold no secret"),
-    Sample(".nvmrc", False, "version pin"),
-    Sample("tests/approval-flow.spec.ts", False, "name only: approv"),
-    Sample("app/lib/guard-notes.ts", False, "name only: guard"),
-    Sample("scripts/format.py", False, "name only: scripts directory"),
-)
-
-STANDARDS_RELEASED: frozenset[str] = frozenset(
-    {"/tools/**/*.md", "/templates/**/*.md", "/tools/clause-paths.tsv"}
-)
-GITHUB_WORKFLOWS_RELEASED: frozenset[str] = frozenset(
-    {"/tools/docs-lint-rules.md", "/tools/opv-lint-rules.md", "/tools/resolve-pinned-ref.md"}
-)
+# The one owner-less line allowed: it releases engineering documents inside the
+# owned template directories, as they were released before the trim.
+STANDARDS_RELEASED: frozenset[str] = frozenset({"/templates/**/*.md"})
 
 
 @dataclass(frozen=True)
@@ -360,15 +242,6 @@ class RepoProof:
 
 REPOS: dict[str, RepoProof] = {
     "standards": RepoProof("standards", SAMPLES, STANDARDS_RELEASED, REAL_CODEOWNERS),
-    "github-workflows": RepoProof(
-        "github-workflows",
-        GITHUB_WORKFLOWS_SAMPLES,
-        GITHUB_WORKFLOWS_RELEASED,
-        FIXTURES / "codeowners-github-workflows.txt",
-    ),
-    "website": RepoProof(
-        "website", WEBSITE_SAMPLES, frozenset(), FIXTURES / "codeowners-website.txt"
-    ),
 }
 
 
@@ -400,9 +273,9 @@ def content_lines(text: str) -> list[str]:
 
 
 def hold_reasons(text: str, is_action: bool) -> list[str]:
-    """Why a workflow or action file stays owned, read from its own text.
-    It stays owned when it names a secret other than GITHUB_TOKEN, carries an environment,
-    grants any write permission, has no permissions block, or declares workflow_call secrets.
+    """Why a workflow or action stays owned, read from its own text.
+
+    Owned when it names a secret, has an environment, writes, or lacks permissions.
     """
     out: list[str] = []
     if (
@@ -468,19 +341,7 @@ def check_structure(rules: list[Rule], text: str, repo: RepoProof | None = None)
     own = content_lines(text)
     if own[-len(shared) :] != shared:
         problems.append("templates/codeowners lines are not the file's final lines, in order")
-    if repo.name != "standards":
-        return problems
     problems.extend(workflow_problems(rules))
-    # A promoted gate, and its test, must be owned: promoting one more clause
-    # must not add a judge that nobody reviews.
-    for raw in PROMOTED_REGISTER.read_text(encoding="utf-8").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        gate = raw.split("\t")[1].strip()
-        for name in (gate, gate.replace(".ts", ".test.ts")):
-            path = f"tools/ts/src/{name}"
-            if not is_owned(rules, path):
-                problems.append(f"{path} is a promoted gate file and is not owned")
     return problems
 
 
@@ -529,7 +390,7 @@ def tree_files(ref: str) -> list[str]:
     return [line for line in result.stdout.splitlines() if line]
 
 
-def count(codeowners: Path, ref: str) -> None:
+def count(codeowners: Path, ref: str) -> int:
     files = tree_files(ref)
     before = parse(OLD_CODEOWNERS.read_text(encoding="utf-8"))
     after = parse(codeowners.read_text(encoding="utf-8"))
@@ -549,6 +410,8 @@ def count(codeowners: Path, ref: str) -> None:
         added[directory] = added.get(directory, 0) + 1
     for directory in sorted(added):
         print(f"  added in {directory}: {added[directory]}")
+    # The invariant of the trim: a path with no owner before has none after.
+    return 1 if owned_after - owned_before else 0
 
 
 def self_test() -> int:
@@ -599,13 +462,9 @@ def self_test() -> int:
     # Green: the real file passes everything.
     failures.extend(f"green: {p}" for p in run_checks(REAL_CODEOWNERS))
 
-    # Sabotage the real file in memory: drop a kept line, then add a catch-all.
+    # Sabotage the real file in memory: each kept line dropped on its own is red.
     real_text = REAL_CODEOWNERS.read_text(encoding="utf-8")
-    dropped = "\n".join(ln for ln in real_text.splitlines() if not ln.startswith("/LICENSE "))
-    if not check_samples(parse(dropped)):
-        failures.append("sabotage: removing the LICENSE line was not caught")
-    # Each line that keeps a root script or a human-facing document, dropped on its own.
-    for keep in ("/package.json", "/README.md", "/CONTRIBUTING.md"):
+    for keep in ("/LICENSE", "/README.md", "CLAUDE.md", "/.github/workflows/ci.yml"):
         kept_text = "\n".join(
             ln for ln in real_text.splitlines() if ln.split()[:1] != [keep]
         )
@@ -613,13 +472,11 @@ def self_test() -> int:
             failures.append(f"sabotage: the line '{keep}' is not in the real file")
         elif not check_samples(parse(kept_text)):
             failures.append(f"sabotage: removing the '{keep}' line was not caught")
-    # Releasing a package.json again, after the kept lines, must be caught.
-    released = real_text.replace(
-        "/tools/**/*.md\n", "/tools/**/*.md\n/package.json\n", 1
-    )
+    # A line that releases a kept path after the owned lines, and a catch-all.
+    released = real_text.rstrip("\n") + "\n/README.md\n"
     if not check_samples(parse(released)):
-        failures.append("sabotage: releasing package.json was not caught")
-    catch_all = real_text.replace("/tools/ ", "* ", 1)
+        failures.append("sabotage: releasing README.md was not caught")
+    catch_all = real_text.replace("/templates/rulesets/ ", "* ", 1)
     if not any("catch-all" in p for p in check_structure(parse(catch_all), catch_all)):
         failures.append("sabotage: a catch-all was not caught")
 
@@ -665,8 +522,7 @@ def self_test() -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Prove what CODEOWNERS owns.")
-    parser.add_argument("--repo", choices=sorted(REPOS), default="standards")
-    parser.add_argument("--codeowners", type=Path, default=None)
+    parser.add_argument("--codeowners", type=Path, default=REAL_CODEOWNERS)
     parser.add_argument("--tree-ref", default="origin/main")
     parser.add_argument("--count", action="store_true")
     parser.add_argument("--self-test", action="store_true")
@@ -674,14 +530,10 @@ def main(argv: list[str]) -> int:
 
     if args.self_test:
         return self_test()
-    repo = REPOS[args.repo]
-    codeowners = args.codeowners or (REAL_CODEOWNERS if args.repo == "standards" else None)
-    if codeowners is None:
-        parser.error(f"--codeowners is required for --repo {args.repo}")
+    repo = REPOS["standards"]
     if args.count:
-        count(codeowners, args.tree_ref)
-        return 0
-    problems = run_checks(codeowners, repo)
+        return count(args.codeowners, args.tree_ref)
+    problems = run_checks(args.codeowners, repo)
     for problem in problems:
         print(f"FAIL: {problem}")
     if problems:

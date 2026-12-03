@@ -48,7 +48,7 @@ Dependabot tracks every package ecosystem a repo uses, including the image diges
 
 **Why:** a pinned digest freezes old vulnerabilities along with working code unless something moves it forward.
 
-**Check:** `tools/ts/src/dependabotEcosystemGate.ts` (the TypeScript audit, which fails the Standards job): `.github/dependabot.yml` lists every ecosystem the repo's files use, including `docker` for both Dockerfiles and Compose files.
+**Check:** `tools/ts/src/dependabotEcosystemGate.ts` (the TypeScript audit, which fails the Standards job): `.github/dependabot.yml` lists every ecosystem the repo's files use, including `docker` for both Dockerfiles and Compose files. Files inside a `fixtures` directory that sits under `.github/` or under a test directory (`test`, `tests`, `__tests__`, `spec`, `specs`, `e2e`) are test input, not something the repo uses, and are not counted.
 
 ## DEP-9 — no copyleft code in a PolyForm Shield repo
 

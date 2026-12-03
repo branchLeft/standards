@@ -1,0 +1,436 @@
+{
+  "shapes": {
+    "default-branch": {
+      "name": "Protect default branch",
+      "target": "branch",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "include": ["~DEFAULT_BRANCH"],
+          "exclude": []
+        }
+      },
+      "bypass_actors": [],
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "required_linear_history"
+        },
+        {
+          "type": "required_signatures"
+        },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 1,
+            "dismiss_stale_reviews_on_push": true,
+            "required_reviewers": [],
+            "require_code_owner_review": true,
+            "require_last_push_approval": true,
+            "require_extra_approval_for_unattributed_changes": true,
+            "required_review_thread_resolution": false,
+            "allowed_merge_methods": ["squash"],
+            "dismissal_restriction": {
+              "enabled": false,
+              "allowed_actors": []
+            }
+          }
+        },
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "do_not_enforce_on_create": false,
+            "required_status_checks": "<CHECKS>"
+          }
+        }
+      ]
+    },
+    "release-tags": {
+      "name": "release tags",
+      "target": "tag",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "include": ["refs/tags/v[0-9]*.[0-9]*.[0-9]*"],
+          "exclude": []
+        }
+      },
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "update"
+        },
+        {
+          "type": "required_signatures"
+        }
+      ],
+      "bypass_actors": []
+    }
+  },
+  "repos": {
+    ".github": {
+      "protect-default-branch.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "literal": true
+      }
+    },
+    "components": {
+      "protect-default-branch.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "Lint, Format & Test"
+          },
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      },
+      "protect-release-tags.json": {
+        "shape": "release-tags",
+        "set": {
+          "conditions.ref_name.include": ["refs/tags/v*"],
+          "name": "Protect release tags"
+        }
+      }
+    },
+    "content-safety": {
+      "main.json": {
+        "shape": "default-branch",
+        "set": {
+          "rules.pull_request.require_code_owner_review": false
+        },
+        "checks": [
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags"
+      }
+    },
+    "control-plane": {
+      "main.json": {
+        "shape": "default-branch",
+        "set": {
+          "rules.pull_request.require_code_owner_review": false
+        },
+        "checks": [
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags"
+      }
+    },
+    "ghost-platform": {
+      "digest-line-scope.json": {
+        "shape": "default-branch",
+        "drop_rules": ["required_linear_history", "required_signatures", "pull_request"],
+        "set": {
+          "name": "Digest-only line scope, no bypass"
+        },
+        "checks": [
+          {
+            "context": "Digest-only line scope",
+            "integration_id": 15368
+          }
+        ]
+      },
+      "main.json": {
+        "shape": "default-branch",
+        "set": {
+          "bypass_actors": [
+            {
+              "actor_id": 5705579,
+              "actor_type": "Integration",
+              "bypass_mode": "pull_request"
+            }
+          ],
+          "rules.pull_request.require_extra_approval_for_unattributed_changes": false
+        },
+        "checks": [
+          {
+            "context": "docker build"
+          },
+          {
+            "context": "Tenant type check"
+          },
+          {
+            "context": "Format and lint"
+          },
+          {
+            "context": "standards / Standards gates"
+          },
+          {
+            "context": "Digest-only line scope"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags",
+        "set": {
+          "conditions.ref_name.include": [
+            "refs/tags/v[0-9]*.[0-9]*.[0-9]*",
+            "refs/tags/broker-v[0-9]*.[0-9]*.[0-9]*",
+            "refs/tags/provisioning-controller-v[0-9]*.[0-9]*.[0-9]*",
+            "refs/tags/ring-controller-v[0-9]*.[0-9]*.[0-9]*",
+            "refs/tags/render-core-v[0-9]*.[0-9]*.[0-9]*"
+          ]
+        }
+      }
+    },
+    "ghost-platform-docs": {
+      "main.json": {
+        "shape": "default-branch",
+        "drop_rules": ["required_status_checks"]
+      }
+    },
+    "ghost-platform-tenant-template": {
+      "main.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "Committed-secret guard"
+          },
+          {
+            "context": "Type check"
+          },
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      }
+    },
+    "ghost-tenant-blog": {
+      "main.json": {
+        "shape": "default-branch",
+        "set": {
+          "rules.pull_request.require_code_owner_review": false
+        },
+        "checks": [
+          {
+            "context": "Type check"
+          },
+          {
+            "context": "Committed-secret guard"
+          },
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      }
+    },
+    "github-workflows": {
+      "main.json": {
+        "shape": "default-branch",
+        "set": {
+          "name": "main"
+        },
+        "checks": [
+          {
+            "context": "standards / Standards gates",
+            "integration_id": 15368
+          }
+        ]
+      },
+      "versions.json": {
+        "shape": "release-tags",
+        "set": {
+          "conditions.ref_name.include": ["refs/tags/v*"],
+          "name": "versions"
+        }
+      }
+    },
+    "pdq-ts": {
+      "main.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "test"
+          },
+          {
+            "context": "actionlint"
+          },
+          {
+            "context": "standards / Standards gates"
+          },
+          {
+            "context": "reference (ubuntu-24.04, g++)"
+          },
+          {
+            "context": "reference (ubuntu-24.04, clang++)"
+          },
+          {
+            "context": "reference (ubuntu-24.04-arm, g++)"
+          },
+          {
+            "context": "reference (ubuntu-24.04-arm, clang++)"
+          },
+          {
+            "context": "engine (node 22, ubuntu-24.04)"
+          },
+          {
+            "context": "engine (node 24, ubuntu-24.04)"
+          },
+          {
+            "context": "engine (node 24, ubuntu-24.04-arm)"
+          },
+          {
+            "context": "engine (node 26, ubuntu-24.04-arm)"
+          },
+          {
+            "context": "engine (bun latest, ubuntu-24.04)"
+          },
+          {
+            "context": "engine (bun latest, ubuntu-24.04-arm)"
+          },
+          {
+            "context": "engine (deno v2.x, ubuntu-24.04)"
+          },
+          {
+            "context": "engine (deno v2.x, ubuntu-24.04-arm)"
+          },
+          {
+            "context": "browsers (ubuntu-24.04)"
+          },
+          {
+            "context": "browsers (ubuntu-24.04-arm)"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags"
+      }
+    },
+    "shared-infra": {
+      "main.json": {
+        "shape": "default-branch",
+        "set": {
+          "rules.merge_queue": {
+            "merge_method": "SQUASH",
+            "max_entries_to_build": 4,
+            "min_entries_to_merge": 1,
+            "max_entries_to_merge": 5,
+            "min_entries_to_merge_wait_minutes": 5,
+            "grouping_strategy": "ALLGREEN",
+            "check_response_timeout_minutes": 240
+          }
+        },
+        "checks": [
+          {
+            "context": "Type check"
+          },
+          {
+            "context": "Type check (mail)"
+          },
+          {
+            "context": "Lint + test (mail/provision)"
+          },
+          {
+            "context": "Type check (hetzner)"
+          },
+          {
+            "context": "Type check + test (hetzner-host)"
+          },
+          {
+            "context": "Lint + test (hetzner/provision)"
+          },
+          {
+            "context": "Validate (edge Caddy config)"
+          },
+          {
+            "context": "Test (scripts)"
+          },
+          {
+            "context": "Audit (Pulumi secrets + state backends)"
+          },
+          {
+            "context": "Validate (monitoring stack config)"
+          },
+          {
+            "context": "Lint and test the Ansible roles"
+          },
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      }
+    },
+    "speckify": {
+      "main.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "test"
+          },
+          {
+            "context": "actionlint"
+          },
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags"
+      }
+    },
+    "standards": {
+      "main.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "Lint, typecheck and self-test"
+          },
+          {
+            "context": "Dogfood the reusable workflow / Standards gates"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags"
+      }
+    },
+    "website": {
+      "protect-default-branch.json": {
+        "shape": "default-branch",
+        "checks": [
+          {
+            "context": "Typecheck, Pre-commit & Coverage"
+          },
+          {
+            "context": "End-to-end tests"
+          },
+          {
+            "context": "standards / Standards gates"
+          }
+        ]
+      },
+      "release-tags.json": {
+        "literal": true
+      }
+    }
+  }
+}

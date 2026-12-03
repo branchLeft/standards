@@ -1,0 +1,86 @@
+# REPO-13 — apply the committed ruleset payloads when they land on `main`.
+#
+# A merged pull request that changes a payload is the decision; this run makes
+# it live, then the audit confirms it. tools/ruleset_sync.py judges every
+# payload against live first (REPO-7) and applies a reduction only where
+# templates/ruleset-config/reductions.json declares it, so nothing is decided here.
+#
+# The credential is a GitHub App installation token minted for this run, from
+# the App named by the `rulesets` environment's variable RULESET_APP_ID and its
+# secret RULESET_APP_PRIVATE_KEY. The environment is limited to `main`, so a
+# pull request's code never holds the key. The owner creates the App and the
+# environment; see docs/repo-settings.md REPO-13.
+name: Ruleset apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'templates/rulesets/**'
+      - 'templates/ruleset-config/reductions.json'
+      - 'templates/ruleset-config/register.json'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Judge every payload against live and write nothing.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruleset-apply
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply the payloads to the live rulesets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: rulesets
+    steps:
+      - name: Check out the standards repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail visibly when the App is not set up
+        env:
+          APP_ID: ${{ vars.RULESET_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_ID" ]; then
+            echo "::error::the rulesets environment has no RULESET_APP_ID; nothing can be applied"
+            exit 1
+          fi
+
+      - name: Mint the ruleset token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RULESET_APP_ID }}
+          private-key: ${{ secrets.RULESET_APP_PRIVATE_KEY }}
+          owner: branchLeft
+          permission-administration: write
+
+      - name: Check the payloads are what the standard file generates
+        run: python3 tools/ruleset_generate.py
+
+      - name: Apply
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 tools/ruleset_sync.py --dry-run
+          else
+            python3 tools/ruleset_sync.py
+          fi
+
+      - name: Audit live against the payloads
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: tools/ruleset-audit.sh
