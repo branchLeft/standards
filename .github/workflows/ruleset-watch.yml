@@ -5,8 +5,10 @@
 # rewrites or closes one issue in the tracker, so drift reaches someone without
 # anyone reading a workflow run. The findings never land in this repository.
 #
-# It mints its token from the same App as ruleset-apply.yml, asking only for
-# administration: read (to see bypass actors) and issues: write.
+# It mints its token from the same App as ruleset-apply.yml, with
+# administration: write and issues: write. It writes no ruleset: GitHub shows
+# a ruleset's bypass list only to a token that could change it, and with
+# administration: read every ruleset reads as drift.
 name: Ruleset watch
 
 on:
@@ -53,7 +55,7 @@ jobs:
           app-id: ${{ vars.RULESET_APP_ID }}
           private-key: ${{ secrets.RULESET_APP_PRIVATE_KEY }}
           owner: branchLeft
-          permission-administration: read
+          permission-administration: write
           permission-issues: write
 
       - name: Audit, check the register, and report
