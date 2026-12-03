@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """REPO-12: every public repository in the org is on the ruleset register.
 
-`templates/ruleset-register.json` lists each repository once: `managed` (it
+`templates/ruleset-config/register.json` lists each repository once: `managed` (it
 has payloads under `templates/rulesets/`), `fork` (an upstream's code, read
 only) or `not_managed`. A repository created later is on no list, and this
 check fails until someone decides which list it belongs on, so a repository
@@ -24,7 +24,7 @@ import sys
 from typing import Any, Dict, Iterable, List
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REGISTER = os.path.join(HERE, "..", "templates", "ruleset-register.json")
+REGISTER = os.path.join(HERE, "..", "templates", "ruleset-config", "register.json")
 RULESETS = os.path.join(HERE, "..", "templates", "rulesets")
 ORG = "branchLeft"
 LISTS = ("managed", "fork", "not_managed")

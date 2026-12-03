@@ -98,7 +98,7 @@ Every commit an agent writes carries a co-author trailer naming the model, and e
 
 ## REPO-11 — payloads are generated from one standard
 
-Every payload under `templates/rulesets/` is one of the standard shapes in `templates/ruleset-standard.json` plus that repository's overlay in the same file: its required checks and any field set to another value. A payload that is no variation of a shape is listed there as `literal` and kept by hand.
+Every payload under `templates/rulesets/` is one of the standard shapes in `templates/ruleset-config/standard.json` plus that repository's overlay in the same file: its required checks and any field set to another value. A payload that is no variation of a shape is listed there as `literal` and kept by hand.
 
 **Why:** two dozen hand-kept copies agree only while everyone remembers to edit all of them, and a repository's difference from the standard should be a line someone can read, not something found by diffing files.
 
@@ -106,7 +106,7 @@ Every payload under `templates/rulesets/` is one of the standard shapes in `temp
 
 ## REPO-12 — every public repository is on the register
 
-`templates/ruleset-register.json` lists each public repository in the org once, as `managed` (it has payloads), `fork` or `not_managed`. Private repositories are outside it: GitHub Free gives them no rulesets.
+`templates/ruleset-config/register.json` lists each public repository in the org once, as `managed` (it has payloads), `fork` or `not_managed`. Private repositories are outside it: GitHub Free gives them no rulesets.
 
 **Why:** an audit that enumerates only the repositories it already knows cannot see the one created last week.
 
@@ -114,7 +114,7 @@ Every payload under `templates/rulesets/` is one of the standard shapes in `temp
 
 ## REPO-13 — a merged payload is applied by CI
 
-When a pull request that changes a payload, the register or the declared reductions lands on `main`, `.github/workflows/ruleset-apply.yml` runs `tools/ruleset_sync.py`, which applies every payload of every managed repository and then runs the audit. `REPO-7` holds inside it: a reduction is applied only where `templates/ruleset-reductions.json` declares that exact finding for that repository and ruleset, a finding the guard cannot classify is never applied, and one refused payload stops every write of the run. A declaration stays in the file after it is applied, so that a later run puts back a live ruleset someone strengthened by hand.
+When a pull request that changes a payload, the register or the declared reductions lands on `main`, `.github/workflows/ruleset-apply.yml` runs `tools/ruleset_sync.py`, which applies every payload of every managed repository and then runs the audit. `REPO-7` holds inside it: a reduction is applied only where `templates/ruleset-config/reductions.json` declares that exact finding for that repository and ruleset, a finding the guard cannot classify is never applied, and one refused payload stops every write of the run. A declaration stays in the file after it is applied, so that a later run puts back a live ruleset someone strengthened by hand.
 
 The credential is an installation token of a GitHub App that holds `Administration: write` on the managed repositories and `Issues: write` on the tracker, minted per run from the `rulesets` environment, which is limited to `main`. The App's key exists only as that environment's secret.
 

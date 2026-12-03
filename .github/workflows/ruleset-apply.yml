@@ -3,7 +3,7 @@
 # A merged pull request that changes a payload is the decision; this run makes
 # it live, then the audit confirms it. tools/ruleset_sync.py judges every
 # payload against live first (REPO-7) and applies a reduction only where
-# templates/ruleset-reductions.json declares it, so nothing is decided here.
+# templates/ruleset-config/reductions.json declares it, so nothing is decided here.
 #
 # The credential is a GitHub App installation token minted for this run, from
 # the App named by the `rulesets` environment's variable RULESET_APP_ID and its
@@ -17,8 +17,8 @@ on:
     branches: [main]
     paths:
       - 'templates/rulesets/**'
-      - 'templates/ruleset-reductions.json'
-      - 'templates/ruleset-register.json'
+      - 'templates/ruleset-config/reductions.json'
+      - 'templates/ruleset-config/register.json'
   workflow_dispatch:
     inputs:
       dry_run:

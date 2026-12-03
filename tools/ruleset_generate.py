@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """REPO-11: every ruleset payload is the standard shape plus a small overlay.
 
-`templates/ruleset-standard.json` holds the standard shapes (one per kind of
+`templates/ruleset-config/standard.json` holds the standard shapes (one per kind of
 ruleset) and, for each payload under `templates/rulesets/`, which shape it
 takes and where it differs: its required checks, and any field set to another
 value. A change to the standard is one edit to a shape; a repo's difference
@@ -28,7 +28,7 @@ import tempfile
 from typing import Any, Dict, List, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STANDARD = os.path.join(HERE, "..", "templates", "ruleset-standard.json")
+STANDARD = os.path.join(HERE, "..", "templates", "ruleset-config", "standard.json")
 RULESETS = os.path.join(HERE, "..", "templates", "rulesets")
 CHECKS_RULE = "required_status_checks"
 

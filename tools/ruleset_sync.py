@@ -7,7 +7,7 @@ It applies every payload of every managed repository, so live is whatever
 
 REPO-7 still holds: each payload is judged against live by `ruleset_guard.py`
 first. Where the guard finds a reduction, the apply goes ahead only if
-`templates/ruleset-reductions.json` declares that exact finding for that
+`templates/ruleset-config/reductions.json` declares that exact finding for that
 repository and ruleset. The declaration is part of the pull request, so the
 review that approves the payload approves the reduction with it, and nothing
 is decided at the moment of the run. A finding the guard could not classify
@@ -37,8 +37,8 @@ sys.path.insert(0, HERE)
 import ruleset_guard  # noqa: E402
 
 RULESETS = os.path.join(HERE, "..", "templates", "rulesets")
-REGISTER = os.path.join(HERE, "..", "templates", "ruleset-register.json")
-REDUCTIONS = os.path.join(HERE, "..", "templates", "ruleset-reductions.json")
+REGISTER = os.path.join(HERE, "..", "templates", "ruleset-config", "register.json")
+REDUCTIONS = os.path.join(HERE, "..", "templates", "ruleset-config", "reductions.json")
 ORG = "branchLeft"
 FREE_PLAN = "Upgrade to GitHub Pro"
 
@@ -99,7 +99,7 @@ def plan_one(repo: str, payload_path: str, declared: Declared, api: Api) -> Opti
     if undeclared:
         raise Refused(
             "%s / %s: the payload is weaker than live in a way the pull request did not "
-            "declare. To make it deliberate, add to templates/ruleset-reductions.json:\n"
+            "declare. To make it deliberate, add to templates/ruleset-config/reductions.json:\n"
             "      %s" % (repo, name, json.dumps({repo: {name: undeclared}})))
     return Plan(repo, name, payload_path, live_id, findings)
 
