@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""REPO-13: a merged payload is applied by CI, and a reduction only if declared.
+
+Run by `.github/workflows/ruleset-apply.yml` when a payload lands on `main`.
+It applies every payload of every managed repository, so live is whatever
+`main` says and a hand change to a live ruleset is put back.
+
+REPO-7 still holds: each payload is judged against live by `ruleset_guard.py`
+first. Where the guard finds a reduction, the apply goes ahead only if
+`templates/ruleset-config/reductions.json` declares that exact finding for that
+repository and ruleset. The declaration is part of the pull request, so the
+review that approves the payload approves the reduction with it, and nothing
+is decided at the moment of the run. A finding the guard could not classify
+is never applied.
+
+Nothing is written unless every payload of the run is cleared: one refused
+payload stops the whole run before the first write.
+
+    ruleset_sync.py [--dry-run] [repo ...]
+    ruleset_sync.py --self-test
+
+Exit 0 applied (or would be), 1 refused or failed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import ruleset_guard  # noqa: E402
+
+RULESETS = os.path.join(HERE, "..", "templates", "rulesets")
+REGISTER = os.path.join(HERE, "..", "templates", "ruleset-config", "register.json")
+REDUCTIONS = os.path.join(HERE, "..", "templates", "ruleset-config", "reductions.json")
+ORG = "branchLeft"
+FREE_PLAN = "Upgrade to GitHub Pro"
+
+# (returncode, output) of one `gh api` call; `body` is a file to send.
+Api = Callable[[str, str, Optional[str]], Tuple[int, str]]
+Declared = Dict[str, Dict[str, List[str]]]
+
+
+class Plan(NamedTuple):
+    repo: str
+    name: str
+    payload_path: str
+    live_id: Optional[int]
+    reductions: List[str]
+
+
+class Refused(Exception):
+    pass
+
+
+def gh_api(method: str, path: str, body: Optional[str]) -> Tuple[int, str]:
+    command = ["gh", "api", "--method", method, path]
+    if body is not None:
+        command += ["--input", body]
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    return done.returncode, done.stdout if done.returncode == 0 else done.stdout + done.stderr
+
+
+def plan_one(repo: str, payload_path: str, declared: Declared, api: Api) -> Optional[Plan]:
+    """The write this payload needs; None for a repository that cannot hold a
+    ruleset. Raises Refused with every reason it may not be applied."""
+    with open(payload_path, encoding="utf-8") as fh:
+        payload_text = fh.read()
+    name = json.loads(payload_text)["name"]
+    code, listing = api("GET", "repos/%s/%s/rulesets" % (ORG, repo), None)
+    if FREE_PLAN in listing:
+        return None
+    if code != 0:
+        raise Refused("%s: the ruleset listing could not be read: %s" % (repo, listing.strip()[:300]))
+    try:
+        live_id = next((r["id"] for r in json.loads(listing) if r["name"] == name), None)
+    except (ValueError, TypeError, KeyError, RecursionError) as err:
+        raise Refused("%s: the ruleset listing is not a list of rulesets (%s)"
+                      % (repo, type(err).__name__))
+    if live_id is None:
+        return Plan(repo, name, payload_path, None, [])
+    code, live = api("GET", "repos/%s/%s/rulesets/%s" % (ORG, repo, live_id), None)
+    if code != 0:
+        raise Refused("%s: ruleset %s could not be read: %s" % (repo, live_id, live.strip()[:300]))
+    lines, verdict = ruleset_guard.judge(payload_text, live)
+    findings = [line.strip() for line in lines]
+    if verdict not in (0, 1):
+        raise Refused("%s / %s: the guard could not classify the difference from live; "
+                      "no declaration covers that:\n      %s"
+                      % (repo, name, "\n      ".join(findings)))
+    allowed = set(declared.get(repo, {}).get(name, []))
+    undeclared = [f for f in findings if f not in allowed]
+    if undeclared:
+        raise Refused(
+            "%s / %s: the payload is weaker than live in a way the pull request did not "
+            "declare. To make it deliberate, add to templates/ruleset-config/reductions.json:\n"
+            "      %s" % (repo, name, json.dumps({repo: {name: undeclared}})))
+    return Plan(repo, name, payload_path, live_id, findings)
+
+
+def run(repos: List[str], rulesets: str, declared: Declared, api: Api,
+        dry_run: bool, out: Callable[[str], None]) -> int:
+    plans: List[Plan] = []
+    refusals: List[str] = []
+    for repo in repos:
+        directory = os.path.join(rulesets, repo)
+        for filename in sorted(os.listdir(directory)):
+            if not filename.endswith(".json"):
+                continue
+            try:
+                plan = plan_one(repo, os.path.join(directory, filename), declared, api)
+            except Refused as err:
+                refusals.append(str(err))
+                continue
+            if plan is None:
+                out("== %s == skipped: a private repository on GitHub Free holds no ruleset" % repo)
+                break
+            plans.append(plan)
+    if refusals:
+        for reason in refusals:
+            out("REFUSED: %s" % reason)
+        out("Nothing was written: %d of this run's payloads may not be applied." % len(refusals))
+        return 1
+    failed = 0
+    for plan in plans:
+        head = "== %s: %s ==" % (plan.repo, plan.name)
+        for finding in plan.reductions:
+            out("%s declared reduction: %s" % (head, finding))
+        if dry_run:
+            out("%s dry run: would %s" % (head, "update %s" % plan.live_id if plan.live_id else "create"))
+            continue
+        if plan.live_id is None:
+            code, text = api("POST", "repos/%s/%s/rulesets" % (ORG, plan.repo), plan.payload_path)
+        else:
+            code, text = api("PUT", "repos/%s/%s/rulesets/%s" % (ORG, plan.repo, plan.live_id),
+                             plan.payload_path)
+        if code != 0:
+            failed += 1
+            out("%s FAILED: %s" % (head, text.strip()[:300]))
+        else:
+            out("%s %s" % (head, "updated %s" % plan.live_id if plan.live_id else "created"))
+    return 1 if failed else 0
+
+
+def self_test() -> int:
+    failures: List[str] = []
+
+    def expect(name: str, ok: bool) -> None:
+        if not ok:
+            failures.append(name)
+
+    def ruleset(extra_rule: bool) -> Dict[str, object]:
+        rules: List[Dict[str, object]] = [{"type": "deletion"}]
+        if extra_rule:
+            rules.append({"type": "non_fast_forward"})
+        return {"name": "demo", "target": "branch", "enforcement": "active",
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": rules, "bypass_actors": []}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for repo in ("one", "two"):
+            os.makedirs(os.path.join(tmp, repo))
+            with open(os.path.join(tmp, repo, "main.json"), "w", encoding="utf-8") as fh:
+                json.dump(ruleset(False), fh)
+
+        def scenario(live_one: object, live_two: object, declared: Declared,
+                     dry_run: bool = False, listing_two: Optional[str] = None):
+            writes: List[str] = []
+            lines: List[str] = []
+
+            def api(method: str, path: str, body: Optional[str]) -> Tuple[int, str]:
+                repo = path.split("/")[2]
+                live = live_one if repo == "one" else live_two
+                if method != "GET":
+                    writes.append("%s %s" % (method, path))
+                    return 0, "{}"
+                if path.endswith("/rulesets"):
+                    if repo == "two" and listing_two is not None:
+                        return 1, listing_two
+                    return 0, json.dumps([] if live is None else [{"id": 7, "name": "demo"}])
+                return 0, live if isinstance(live, str) else json.dumps(dict(live, id=7))  # type: ignore[call-overload]
+
+            code = run(["one", "two"], tmp, declared, api, dry_run, lines.append)
+            return code, writes, "\n".join(lines)
+
+        same, stronger = ruleset(False), ruleset(True)
+        code, writes, text = scenario(same, same, {})
+        expect("equal live is updated", code == 0 and len(writes) == 2 and "updated 7" in text)
+        code, writes, text = scenario(None, same, {})
+        expect("a missing ruleset is created",
+               code == 0 and writes[0] == "POST repos/branchLeft/one/rulesets")
+        code, writes, text = scenario(same, stronger, {})
+        expect("an undeclared reduction is refused", code == 1 and "REFUSED: two / demo" in text)
+        expect("a refusal stops every write of the run", writes == [])
+        expect("the refusal prints the declaration to add",
+               '{"two": {"demo": [' in text)
+        finding = [line.strip() for line in ruleset_guard.judge(
+            json.dumps(same), json.dumps(dict(stronger, id=7)))[0]]
+        code, writes, text = scenario(same, stronger, {"two": {"demo": finding}})
+        expect("a declared reduction is applied",
+               code == 0 and len(writes) == 2 and "declared reduction" in text)
+        code, writes, text = scenario(same, stronger, {"one": {"demo": finding}})
+        expect("a declaration for another repository does not cover it", code == 1 and writes == [])
+        code, writes, text = scenario(same, stronger, {"two": {"other": finding}})
+        expect("a declaration for another ruleset does not cover it", code == 1 and writes == [])
+        hidden = {k: v for k, v in same.items() if k != "bypass_actors"}
+        code, writes, text = scenario(same, hidden, {"two": {"demo": finding}})
+        expect("a hidden bypass list is refused whatever is declared",
+               code == 1 and writes == [] and "could not classify" in text)
+        code, writes, text = scenario(same, "not json", {})
+        expect("unreadable live is refused", code == 1 and writes == [])
+        code, writes, text = scenario(same, same, {}, dry_run=True)
+        expect("a dry run writes nothing", code == 0 and writes == [] and "would update 7" in text)
+        code, writes, text = scenario(same, same, {}, listing_two="HTTP 502")
+        expect("a failed listing is refused", code == 1 and writes == [])
+        code, writes, text = scenario(same, same, {}, listing_two=FREE_PLAN + " to enable")
+        expect("a private repository on Free is skipped", code == 0 and len(writes) == 1
+               and "skipped" in text)
+
+    for name in failures:
+        print("  FAIL %s" % name)
+    if failures:
+        return 1
+    print("ruleset_sync.py: self-test passed")
+    return 0
+
+
+def main(argv: List[str]) -> int:
+    if argv == ["--self-test"]:
+        return self_test()
+    dry_run = "--dry-run" in argv
+    repos = [a for a in argv if a != "--dry-run"]
+    if any(a.startswith("-") for a in repos):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    with open(REGISTER, encoding="utf-8") as fh:
+        managed = json.load(fh)["managed"]
+    unknown = [r for r in repos if r not in managed]
+    if unknown:
+        print("not on the register's `managed` list: %s" % ", ".join(unknown), file=sys.stderr)
+        return 2
+    with open(REDUCTIONS, encoding="utf-8") as fh:
+        declared = json.load(fh)
+    return run(repos or managed, RULESETS, declared, gh_api, dry_run, print)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -26,8 +26,17 @@
 /.github/workflows/ci.yml            @branchLeft/branchleft-admin
 /.github/workflows/publish.yml       @branchLeft/branchleft-admin
 /.github/workflows/repo-settings-audit.yml  @branchLeft/branchleft-admin
+# These two hold the App that can change every repository's ruleset.
+/.github/workflows/ruleset-apply.yml  @branchLeft/branchleft-admin
+/.github/workflows/ruleset-watch.yml  @branchLeft/branchleft-admin
 # Ruleset payloads and the CODEOWNERS template.
 /templates/rulesets/                 @branchLeft/branchleft-admin
+# What CI applies on merge is decided by these: the standard the payloads are
+# generated from, the register of repositories and the declared reductions.
+# The scripts that judge and apply are gate code, released like the rest.
+/templates/ruleset-config/standard.json     @branchLeft/branchleft-admin
+/templates/ruleset-config/register.json     @branchLeft/branchleft-admin
+/templates/ruleset-config/reductions.json   @branchLeft/branchleft-admin
 /templates/org-rulesets/             @branchLeft/branchleft-admin
 /templates/codeowners                @branchLeft/branchleft-admin
 # Licence files and the owner's prose.

@@ -236,18 +236,21 @@ live ruleset state. CI-11 runs the same way, for the same reason — see
 
 ## Repository settings — `repo-settings.md`
 
-| ID      | Gate      | Encoded by               |
-| ------- | --------- | ------------------------ |
-| REPO-1  | `auto`    | `templates/rulesets/`    |
-| REPO-2  | `auto`    | `templates/rulesets/`    |
-| REPO-3  | `auto`    | `templates/rulesets/`    |
-| REPO-4  | `review`  | `tools/ruleset-audit.sh` |
-| REPO-5  | `pending` | —                        |
-| REPO-6  | `auto`    | `tools/ruleset-audit.sh` |
-| REPO-7  | `auto`    | `tools/ruleset-apply.sh` |
-| REPO-8  | `pending` | —                        |
-| REPO-9  | `pending` | —                        |
-| REPO-10 | `pending` | —                        |
+| ID      | Gate      | Encoded by                  |
+| ------- | --------- | --------------------------- |
+| REPO-1  | `auto`    | `templates/rulesets/`       |
+| REPO-2  | `auto`    | `templates/rulesets/`       |
+| REPO-3  | `auto`    | `templates/rulesets/`       |
+| REPO-4  | `review`  | `tools/ruleset-audit.sh`    |
+| REPO-5  | `pending` | —                           |
+| REPO-6  | `auto`    | `tools/ruleset-audit.sh`    |
+| REPO-7  | `auto`    | `tools/ruleset-apply.sh`    |
+| REPO-8  | `pending` | —                           |
+| REPO-9  | `pending` | —                           |
+| REPO-10 | `pending` | —                           |
+| REPO-11 | `auto`    | `tools/ruleset_generate.py` |
+| REPO-12 | `auto`    | `tools/ruleset_register.py` |
+| REPO-13 | `auto`    | `tools/ruleset_sync.py`     |
 
 **`update` is the clause people leave out**, and leaving it out is the whole
 vulnerability: without it a tag can be moved, so a consumer pinning `@v1.0.3`
