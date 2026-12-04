@@ -192,13 +192,16 @@ def self_test() -> int:
     baseline = check_text(real.name, text, names)
     if baseline:
         failures.append(f"the real workflow is not green: {baseline}")
-    sha = ATTEST.search(next(line for line in text.splitlines() if ATTEST.search(line))).group(1)
+    attest_line = next(line for line in text.splitlines() if ATTEST.search(line))
+    sha = ATTEST.search(attest_line).group(1)
+    # The version comes from the pinned line itself, so a bump cannot leave the mutations stale.
+    version = re.search(r"# (v\d+\.\d+\.\d+)", attest_line).group(1)
     vitest_step = re.compile(r"      - name: Attest @branchleft/vitest-config\n(?:        .*\n)+\n?")
     mutations = {
         "an attest step removed": lambda t: vitest_step.sub("", t, count=1),
         "every attest step removed": lambda t: re.sub(r"      - name: Attest @branchleft/[a-z-]+\n(?:        .*\n)+\n?", "", t),
-        "a tag in place of the SHA": lambda t: t.replace("@" + sha + " # v1.2.0", "@v1.2.0", 1),
-        "the version comment dropped": lambda t: t.replace("@" + sha + " # v1.2.0", "@" + sha, 1),
+        "a tag in place of the SHA": lambda t: t.replace("@" + sha + " # " + version, "@" + version, 1),
+        "the version comment dropped": lambda t: t.replace("@" + sha + " # " + version, "@" + sha, 1),
         "attestations: write dropped": lambda t: t.replace("      attestations: write\n", "", 1),
         "id-token: write dropped": lambda t: t.replace("      id-token: write\n", "", 1),
         "a third permission added": lambda t: t.replace("      attestations: write\n", "      attestations: write\n      pull-requests: write\n", 1),
