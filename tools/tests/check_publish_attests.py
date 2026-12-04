@@ -195,7 +195,13 @@ def self_test() -> int:
     attest_line = next(line for line in text.splitlines() if ATTEST.search(line))
     sha = ATTEST.search(attest_line).group(1)
     # The version comes from the pinned line itself, so a bump cannot leave the mutations stale.
-    version = re.search(r"# (v\d+\.\d+\.\d+)", attest_line).group(1)
+    version_match = re.search(r"# (v\d+\.\d+\.\d+)", attest_line)
+    if version_match is None:
+        failures.append(f"the attest pin carries no vX.Y.Z comment, so the sabotage mutations have no version: {attest_line.strip()}")
+        for failure in failures:
+            print(f"FAIL: {failure}", file=sys.stderr)
+        return 1
+    version = version_match.group(1)
     vitest_step = re.compile(r"      - name: Attest @branchleft/vitest-config\n(?:        .*\n)+\n?")
     mutations = {
         "an attest step removed": lambda t: vitest_step.sub("", t, count=1),
