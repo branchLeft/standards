@@ -25,6 +25,9 @@
 # stays owned. The Dependabot settings are released: nothing requires them.
 /.github/workflows/ci.yml            @branchLeft/branchleft-admin
 /.github/workflows/publish.yml       @branchLeft/branchleft-admin
+# release.yml opens the release pull request with an App token from the release
+# environment, so it stays owned.
+/.github/workflows/release.yml       @branchLeft/branchleft-admin
 /.github/workflows/repo-settings-audit.yml  @branchLeft/branchleft-admin
 # These two hold the App that can change every repository's ruleset.
 /.github/workflows/ruleset-apply.yml  @branchLeft/branchleft-admin
@@ -39,6 +42,11 @@
 /templates/ruleset-config/reductions.json   @branchLeft/branchleft-admin
 /templates/org-rulesets/             @branchLeft/branchleft-admin
 /templates/codeowners                @branchLeft/branchleft-admin
+# The release pull request is an owner merge until AUTHORISATIONS grants agents a
+# release tag. Every release pull request writes each bumped package's CHANGELOG
+# and an ordinary pull request never does (changesets generates it), so owning
+# that one path holds the release pull request for the owner and nothing else.
+/packages/*/CHANGELOG.md             @branchLeft/branchleft-admin
 # Licence files and the owner's prose.
 /LICENSE                             @branchLeft/branchleft-admin
 /LICENSE-DOCS                        @branchLeft/branchleft-admin
