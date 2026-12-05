@@ -6,6 +6,7 @@ Usage: check_release_wiring.py [WORKFLOW] | --self-test. Rules: check_release_wi
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,10 +20,18 @@ MINT = re.compile(r"uses:\s*actions/create-github-app-token@(\S+)(?:\s+#\s*(\S+)
 CHECKOUT = re.compile(r"uses:\s*actions/checkout@")
 PINNED = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v\d+\.\d+\.\d+")
-PRIVATE_KEY = re.compile(r"secrets\.[A-Za-z0-9_]*PRIVATE_KEY")
-PUSH = re.compile(r"\bgit\s+push\b")
-PULL_REQUEST = re.compile(r"\bgh\s+pr\b")
-REPOSITORY_CODE = re.compile(r"\b(?:pnpm|npm|npx|yarn|node|python3?|make|bash|sh)\b|(?:^|\s)\./")
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}")
+IF_VALUE = re.compile(r"\s*(?:- )?if:\s*(.*)$")
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+PUNCTUATION = frozenset("();<>|&")
+SEPARATORS = frozenset({";", "&&", "||", "|", "&", "("})
+# What a step that holds the release token may run: git, gh pr and shell
+# plumbing, nothing else. Anything not on this list is refused, not looked up.
+SHELL_WORDS = frozenset({"echo", "printf", "exit", "true", "set", "test", "[", "[["})
+SHELL_KEYWORDS = frozenset({"if", "then", "else", "elif", "fi"})
+GIT_SUBCOMMANDS = frozenset({"status", "checkout", "switch", "add", "commit", "push", "diff", "rev-parse"})
+GIT_CONFIG_KEYS = ("user.name=", "user.email=")
 PERSIST_FALSE = re.compile(r"\s+persist-credentials:\s*false\s*$")
 
 
@@ -110,64 +119,217 @@ def split_workflow(lines: list[str]) -> tuple[list[str], list[Job]]:
     return lines[:start], jobs
 
 
-def check_text(text: str) -> list[str]:
-    """Every way `text` departs from the release wiring, one line each."""
+def expressions(line: str) -> list[str]:
+    """The expression text a line evaluates: every ${{ }} and the value of an `if:`."""
+    found = EXPRESSION.findall(line)
+    match = IF_VALUE.match(line)
+    if match:
+        found.append(match.group(1))
+    return found
+
+
+def reads_token(line: str, ids: set[str]) -> bool:
+    """Whether a line can read the release token, by any spelling, failing closed.
+
+    Reads the mint step by `.id` or `['id']`, takes the whole `steps` context
+    (toJSON(steps), a computed index) or any `needs` context, which could carry it.
+    """
+    for expr in expressions(line):
+        if re.search(r"\bneeds\b", expr, re.I):
+            return True
+        if re.search(r"\bsteps\b(?!\s*\.)(?!\s*\[\s*['\"][^'\"]*['\"]\s*\])", expr, re.I):
+            return True
+        for step_id in ids:
+            if re.search(r"\bsteps\s*(?:\.\s*%s\b|\[\s*['\"]%s['\"]\s*\])" % (re.escape(step_id), re.escape(step_id)), expr, re.I):
+                return True
+    return False
+
+
+def reads_key(line: str) -> bool:
+    """Whether a line can read the App private key: the named secret, a computed index, or all secrets."""
+    for expr in expressions(line):
+        if re.search(r"\bsecrets\s*\.\s*[A-Za-z0-9_]*PRIVATE_KEY", expr, re.I):
+            return True
+        if re.search(r"\bsecrets\b(?!\s*\.)(?!\s*\[\s*['\"][^'\"]*['\"]\s*\])", expr, re.I):
+            return True
+        if re.search(r"\bsecrets\s*\[\s*['\"][^'\"]*PRIVATE_KEY[^'\"]*['\"]\s*\]", expr, re.I):
+            return True
+    return False
+
+
+def shell_commands(script: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """The commands a run script starts, as (word, subcommand), and each thing it may not run.
+
+    A line parser, not a shell: it joins continued lines, splits each line with
+    shlex, reads the first word of every statement against an allow-list, and
+    looks inside $( ) for more. A line it cannot read is refused.
+    """
+    seen: list[tuple[str, str]] = []
+    refused: list[str] = []
+    for line in script.replace("\\\n", " ").splitlines():
+        if line.strip():
+            _shell_line(line, seen, refused)
+    return seen, refused
+
+
+def _shell_line(line: str, seen: list[tuple[str, str]], refused: list[str]) -> None:
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        refused.append(f"a line it cannot read: {line.strip()!r}")
+        return
+    start, target = True, False
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token and all(char in PUNCTUATION for char in token):
+            if "<<" in token:
+                refused.append("a here-document")
+            if "<" in token or ">" in token:
+                target = True
+            start = token in SEPARATORS
+            continue
+        if "`" in token:
+            refused.append("a backtick substitution")
+        rest = token
+        while True:
+            inner = SUBSTITUTION.search(rest)
+            if inner is None:
+                break
+            _shell_line(inner.group(1), seen, refused)
+            rest = rest[: inner.start()] + "x" + rest[inner.end() :]
+        if "$(" in rest:
+            refused.append(f"a substitution it cannot read: {token!r}")
+        if target:
+            target = False
+            continue
+        if not start:
+            continue
+        if ASSIGNMENT.match(token):
+            continue
+        if token in SHELL_KEYWORDS:
+            continue
+        start = False
+        if token in SHELL_WORDS:
+            seen.append((token, ""))
+        elif token == "git":
+            index = _git(tokens, index, seen, refused)
+        elif token == "gh":
+            sub = tokens[index] if index < len(tokens) else ""
+            seen.append(("gh", sub))
+            if sub != "pr":
+                refused.append(f"gh {sub}".strip())
+        else:
+            refused.append(token)
+
+
+def _git(tokens: list[str], index: int, seen: list[tuple[str, str]], refused: list[str]) -> int:
+    """Read git's options and subcommand from `index`; return where its arguments start."""
+    while index < len(tokens):
+        word = tokens[index]
+        if word == "-c" and index + 1 < len(tokens):
+            if not tokens[index + 1].startswith(GIT_CONFIG_KEYS):
+                refused.append(f"git -c {tokens[index + 1]}")
+            index += 2
+        elif word.startswith("-"):
+            refused.append(f"git {word}")
+            index += 1
+        else:
+            seen.append(("git", word))
+            if word not in GIT_SUBCOMMANDS:
+                refused.append(f"git {word}")
+            return index + 1
+    refused.append("git with no subcommand")
+    return index
+
+
+RULES = (
+    "minted",
+    "token-workflow",
+    "key-workflow",
+    "environment",
+    "token-job",
+    "key-job",
+    "persist-credentials",
+    "pin-sha",
+    "pin-version",
+    "key-step",
+    "before-minted",
+    "push-or-pr",
+    "allow-list",
+    "uses-push",
+    "uses-pr",
+)
+
+
+def check_text(text: str, off: frozenset[str] = frozenset()) -> list[str]:
+    """Every way `text` departs from the release wiring, one line each.
+
+    `off` names rules to skip; only the self-test uses it, to prove each rule is
+    held by a sabotage.
+    """
     problems: list[str] = []
+
+    def flag(rule: str, message: str) -> None:
+        if rule not in off:
+            problems.append(message)
+
     above, jobs = split_workflow(live_lines(text))
     mints = [(job, i) for job in jobs for i, step in enumerate(job.steps) if any(MINT.search(line) for line in step.lines)]
     if not mints:
-        problems.append("no create-github-app-token step: the release token is minted nowhere")
-    ids = {job.steps[i].step_id for job, i in mints}
-    ids.discard(None)
-    token_ref = re.compile(r"\$\{\{\s*steps\.(?:%s)\.outputs\.token\s*\}\}" % "|".join(re.escape(str(x)) for x in sorted(ids, key=str)) if ids else r"(?!)")
+        flag("minted", "no create-github-app-token step: the release token is minted nowhere")
+    ids = {step_id for job, i in mints if (step_id := job.steps[i].step_id) is not None}
 
-    if any(token_ref.search(line) for line in above):
-        problems.append("the release token is set outside a step, at the workflow level")
-    if any(PRIVATE_KEY.search(line) for line in above):
-        problems.append("the App private key is read outside the token step, at the workflow level")
+    if any(reads_token(line, ids) for line in above):
+        flag("token-workflow", "the release token is set outside a step, at the workflow level")
+    if any(reads_key(line) for line in above):
+        flag("key-workflow", "the App private key is read outside the token step, at the workflow level")
 
     for job in jobs:
         where = f"job {job.name}"
         minting = [i for i, step in enumerate(job.steps) if any(MINT.search(line) for line in step.lines)]
         if minting and not any(re.fullmatch(r"    environment:\s*%s\s*" % ENVIRONMENT, line) for line in job.head):
-            problems.append(f"{where}: the job that mints the release token does not run in the {ENVIRONMENT} environment")
-        if any(token_ref.search(line) for line in job.head):
-            problems.append(f"{where}: the release token is set outside a step, at the job level")
-        if any(PRIVATE_KEY.search(line) for line in job.head):
-            problems.append(f"{where}: the App private key is read outside the token step, at the job level")
+            flag("environment", f"{where}: the job that mints the release token does not run in the {ENVIRONMENT} environment")
+        if any(reads_token(line, ids) for line in job.head):
+            flag("token-job", f"{where}: the release token is set outside a step, at the job level")
+        if any(reads_key(line) for line in job.head):
+            flag("key-job", f"{where}: the App private key is read outside the token step, at the job level")
 
         pushes = pulls = 0
         for i, step in enumerate(job.steps):
             label = f"{where} step {step.name!r}"
             if any(CHECKOUT.search(line) for line in step.lines) and not any(PERSIST_FALSE.fullmatch(line) for line in step.lines):
-                problems.append(f"{label}: a checkout does not set persist-credentials: false")
+                flag("persist-credentials", f"{label}: a checkout does not set persist-credentials: false")
             for line in step.lines:
                 use = MINT.search(line)
                 if use is None:
                     continue
                 pin, tag = use.group(1), use.group(2)
                 if not PINNED.fullmatch(pin):
-                    problems.append(f"{label}: create-github-app-token is pinned to {pin!r}, not a 40-character commit SHA")
+                    flag("pin-sha", f"{label}: create-github-app-token is pinned to {pin!r}, not a 40-character commit SHA")
                 if tag is None or not TAG.fullmatch(tag):
-                    problems.append(f"{label}: create-github-app-token pin carries no vX.Y.Z comment")
-            if i not in minting and any(PRIVATE_KEY.search(line) for line in step.lines):
-                problems.append(f"{label}: the App private key is read outside the token step")
-            if i in minting or not any(token_ref.search(line) for line in step.lines):
+                    flag("pin-version", f"{label}: create-github-app-token pin carries no vX.Y.Z comment")
+            if i not in minting and any(reads_key(line) for line in step.lines):
+                flag("key-step", f"{label}: the App private key is read outside the token step")
+            if i in minting or not any(reads_token(line, ids) for line in step.lines):
                 continue
-            run = step.run_body
-            is_push, is_pull = bool(PUSH.search(run)), bool(PULL_REQUEST.search(run))
+            commands, refused = shell_commands(step.run_body)
+            is_push, is_pull = ("git", "push") in commands, ("gh", "pr") in commands
             if minting and i < minting[0]:
-                problems.append(f"{label}: the release token is read before it is minted")
+                flag("before-minted", f"{label}: the release token is read before it is minted")
             if not (is_push or is_pull):
-                problems.append(f"{label}: the release token reaches a step that is neither a git push nor a gh pr step")
-            elif REPOSITORY_CODE.search(run):
-                problems.append(f"{label}: the release token reaches a step that runs repository code")
+                flag("push-or-pr", f"{label}: the release token reaches a step that is neither a git push nor a gh pr step")
+            elif refused:
+                flag("allow-list", f"{label}: the release token reaches a step that runs {refused[0]}, which is not on the git and gh allow-list")
             pushes += is_push
             pulls += is_pull
         if minting and pushes == 0:
-            problems.append(f"{where}: no git push step uses the release token")
+            flag("uses-push", f"{where}: no git push step uses the release token")
         if minting and pulls == 0:
-            problems.append(f"{where}: no gh pr step uses the release token")
+            flag("uses-pr", f"{where}: no gh pr step uses the release token")
     return problems
 
 
@@ -180,9 +342,24 @@ class Sabotage:
 
 def sabotages() -> list[Sabotage]:
     token = "${{ steps.token.outputs.token }}"
+    key = "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
     mint_line = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0"
-    new_step = "      - name: Test\n        run: echo hi\n        env:\n          T: " + token + "\n\n"
     rebuild = "      # Rebuilds the release branch from main every run"
+    later = "outside a step, at the job level"
+
+    def later_step(value: str) -> Callable[[str], str]:
+        new = "      - name: Test\n        run: echo hi\n        env:\n          T: " + value + "\n\n"
+        return lambda t: t.replace(rebuild, new + rebuild, 1)
+
+    def in_push_step(command: str) -> Callable[[str], str]:
+        return lambda t: t.replace("          git checkout -B changeset-release/main\n", "          " + command + "\n          git checkout -B changeset-release/main\n", 1)
+
+    def job_env(value: str) -> Callable[[str], str]:
+        return lambda t: t.replace("      RELEASE_BRANCH: changeset-release/main\n", "      RELEASE_BRANCH: changeset-release/main\n      T: " + value + "\n", 1)
+
+    def top_env(value: str) -> Callable[[str], str]:
+        return lambda t: t.replace("concurrency:\n", "env:\n  T: " + value + "\n\nconcurrency:\n", 1)
+
     return [
         Sabotage("no environment", lambda t: t.replace("    environment: release-pr\n", "", 1), "does not run in the release-pr environment"),
         Sabotage("another environment", lambda t: t.replace("environment: release-pr", "environment: release", 1), "does not run in the release-pr environment"),
@@ -205,28 +382,51 @@ def sabotages() -> list[Sabotage]:
             lambda t: t.replace("        with:\n          persist-credentials: false", "        with:\n          token: " + token + "\n          persist-credentials: false", 1),
             "read before it is minted",
         ),
-        Sabotage("token in a later step that is neither push nor pr", lambda t: t.replace(rebuild, new_step + rebuild, 1), "neither a git push nor a gh pr step"),
+        Sabotage("token in a later step that is neither push nor pr", later_step(token), "neither a git push nor a gh pr step"),
+        Sabotage("token read by a later step as steps['token']", later_step("${{ steps['token'].outputs.token }}"), "neither a git push nor a gh pr step"),
+        Sabotage("token read by a later step as steps.token.outputs['token']", later_step("${{ steps.token.outputs['token'] }}"), "neither a git push nor a gh pr step"),
+        Sabotage("token read by a later step as Steps.Token", later_step("${{ Steps.Token.Outputs.Token }}"), "neither a git push nor a gh pr step"),
+        Sabotage("token read by a later step through toJSON(steps)", later_step("${{ toJSON(steps) }}"), "neither a git push nor a gh pr step"),
+        Sabotage("token read by a later step through a computed index", later_step("${{ steps[format('{0}', 'token')].outputs.token }}"), "neither a git push nor a gh pr step"),
+        Sabotage("token read by a later step through needs", later_step("${{ needs.mint.outputs.token }}"), "neither a git push nor a gh pr step"),
         Sabotage(
             "token in a later third-party action",
             lambda t: t.replace(rebuild, "      - uses: example/some-action@v1\n        with:\n          token: " + token + "\n\n" + rebuild, 1),
             "neither a git push nor a gh pr step",
         ),
-        Sabotage(
-            "token at job level",
-            lambda t: t.replace("      RELEASE_BRANCH: changeset-release/main\n", "      RELEASE_BRANCH: changeset-release/main\n      T: " + token + "\n", 1),
-            "outside a step, at the job level",
-        ),
-        Sabotage("token at workflow level", lambda t: t.replace("concurrency:\n", "env:\n  T: " + token + "\n\nconcurrency:\n", 1), "outside a step, at the workflow level"),
-        Sabotage(
-            "push step runs repository code",
-            lambda t: t.replace("          git checkout -B changeset-release/main\n", "          pnpm run build\n          git checkout -B changeset-release/main\n", 1),
-            "runs repository code",
-        ),
+        Sabotage("token at job level", job_env(token), later),
+        Sabotage("token at job level as steps['token']", job_env("${{ steps['token'].outputs.token }}"), later),
+        Sabotage("token at job level through toJSON(steps)", job_env("${{ toJSON(steps) }}"), later),
+        Sabotage("token at workflow level", top_env(token), "outside a step, at the workflow level"),
+        Sabotage("token at workflow level through needs", top_env("${{ toJSON(needs) }}"), "outside a step, at the workflow level"),
+        Sabotage("private key at workflow level", top_env(key), "private key is read outside the token step, at the workflow level"),
+        Sabotage("private key at workflow level through toJSON(secrets)", top_env("${{ toJSON(secrets) }}"), "private key is read outside the token step, at the workflow level"),
+        Sabotage("private key at job level", job_env(key), "private key is read outside the token step, at the job level"),
+        Sabotage("private key at job level as secrets['...']", job_env("${{ secrets['RELEASE_APP_PRIVATE_KEY'] }}"), "private key is read outside the token step, at the job level"),
         Sabotage(
             "private key read by the push step",
-            lambda t: t.replace("          APP_TOKEN: " + token, "          APP_TOKEN: " + token + "\n          K: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}", 1),
+            lambda t: t.replace("          APP_TOKEN: " + token, "          APP_TOKEN: " + token + "\n          K: " + key, 1),
             "private key is read outside the token step",
         ),
+        Sabotage("push step runs pnpm", in_push_step("pnpm run build"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs node", in_push_step("node x.js"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs a script", in_push_step("./build.sh"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs perl", in_push_step("perl -e 1"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs ruby", in_push_step("ruby x.rb"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs bun", in_push_step("bun run x"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs deno", in_push_step("deno run x.ts"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs corepack", in_push_step("corepack pnpm install"), "which is not on the git and gh allow-list"),
+        Sabotage("push step sources a file", in_push_step("source ./x.sh"), "which is not on the git and gh allow-list"),
+        Sabotage("push step evals", in_push_step('eval "$X"'), "which is not on the git and gh allow-list"),
+        Sabotage("push step pipes to a shell", in_push_step("echo x | sh"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs a command after &&", in_push_step("true && make"), "which is not on the git and gh allow-list"),
+        Sabotage("push step substitutes a command", in_push_step('echo "$(pnpm x)"'), "which is not on the git and gh allow-list"),
+        Sabotage("push step substitutes a command by backtick", in_push_step("echo `pnpm x`"), "a backtick substitution"),
+        Sabotage("push step starts a here-document", in_push_step("cat <<EOF"), "which is not on the git and gh allow-list"),
+        Sabotage("push step runs another git subcommand", in_push_step("git submodule update"), "git submodule"),
+        Sabotage("push step sets a git alias", in_push_step("git -c alias.x=!pnpm status"), "git -c alias.x=!pnpm"),
+        Sabotage("pr step runs another gh command", lambda t: t.replace("          existing=$(gh pr list", "          gh api /user\n          existing=$(gh pr list", 1), "gh api"),
+        Sabotage("push step has a line it cannot read", in_push_step('echo "unterminated'), "a line it cannot read"),
         Sabotage("push step no longer uses the token", lambda t: t.replace("APP_TOKEN: " + token, "APP_TOKEN: ${{ github.token }}", 1), "no git push step uses the release token"),
         Sabotage("pr step no longer uses the token", lambda t: t.replace("GH_TOKEN: " + token, "GH_TOKEN: ${{ github.token }}", 1), "no gh pr step uses the release token"),
         Sabotage("token action pinned to a tag", lambda t: t.replace(mint_line, "actions/create-github-app-token@v3.4.0", 1), "not a 40-character commit SHA"),
@@ -237,24 +437,33 @@ def sabotages() -> list[Sabotage]:
     ]
 
 
-def self_test() -> int:
+def evaluate(text: str, cases: list[Sabotage], off: frozenset[str]) -> list[str]:
+    """What is wrong with the check itself when the rules in `off` are skipped."""
     failures: list[str] = []
-    text = REAL.read_text()
-    for problem in check_text(text):
+    for problem in check_text(text, off):
         failures.append(f"the real workflow is red: {problem}")
-    cases = sabotages()
     for case in cases:
         mutated = case.mutate(text)
         if mutated == text:
             failures.append(f"{case.name}: the mutation changed nothing, so it proves nothing")
             continue
-        found = check_text(mutated)
+        found = check_text(mutated, off)
         if not any(case.expect in line for line in found):
             failures.append(f"{case.name}: not reported ({case.expect!r}); got {found}")
+    return failures
+
+
+def self_test() -> int:
+    text = REAL.read_text()
+    cases = sabotages()
+    failures = evaluate(text, cases, frozenset())
+    for rule in RULES:
+        if not evaluate(text, cases, frozenset({rule})):
+            failures.append(f"rule {rule!r} can be turned off and the self-test stays green")
     for failure in failures:
         print(f"FAIL: {failure}", file=sys.stderr)
     if not failures:
-        print(f"check_release_wiring.py: self-test passed ({len(cases)} sabotages red, real workflow green)")
+        print(f"check_release_wiring.py: self-test passed ({len(cases)} sabotages red, real workflow green, each of {len(RULES)} rules held by a sabotage)")
     return 1 if failures else 0
 
 

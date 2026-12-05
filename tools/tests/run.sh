@@ -202,7 +202,7 @@ run "check_publish_attests.py self-test (sabotage red, real green)" python3 -I "
 
 # The release workflow opens its pull request with the release App token and
 # nothing else holds it. The self-test is the sabotage: it must see the real
-# workflow green and each of twenty-two broken copies red.
+# workflow green and each of its broken copies red, and each of fifteen rules held by one.
 echo "release wiring:"
 run "release.yml holds the release App token to its wiring" python3 -I "$TOOLS/tests/check_release_wiring.py"
 run "check_release_wiring.py self-test (sabotage red, real green)" python3 -I "$TOOLS/tests/check_release_wiring.py" --self-test
