@@ -1,0 +1,86 @@
+name: Release
+
+# Keeps one "Version Packages" pull request open and up to date from the
+# pending changesets on main. Merging that pull request consumes the
+# changesets and bumps the one shared version of the lockstep packages. It
+# does not tag or publish: the signed tag that publish.yml needs is still cut
+# by hand (RELEASING.md).
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Open or update the release pull request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    timeout-minutes: 10
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_BRANCH: changeset-release/main
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Stops here, with no release branch touched, when no changeset is pending.
+      - name: Check for pending changesets
+        id: pending
+        run: |
+          count=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Consume pending changesets into the package version
+        if: steps.pending.outputs.count != '0'
+        run: pnpm version-packages
+
+      # Rebuilds the release branch from main every run, so it carries exactly
+      # one commit on top of main.
+      - name: Commit the version bump to the release branch
+        if: steps.pending.outputs.count != '0'
+        id: commit
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git checkout -B changeset-release/main
+          git add -A
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "chore: version packages"
+          git push --force origin changeset-release/main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the release pull request
+        if: steps.pending.outputs.count != '0' && steps.commit.outputs.changed == 'true'
+        run: |
+          body='Opened by the release workflow from the pending changesets on main. Merging it consumes them and bumps the shared version. It does not tag or publish: see RELEASING.md.'
+          existing=$(gh pr list --head changeset-release/main --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title 'chore: version packages' --body "$body"
+          else
+            gh pr create --base main --head changeset-release/main --title 'chore: version packages' --body "$body"
+          fi

@@ -25,6 +25,8 @@
 # stays owned. The Dependabot settings are released: nothing requires them.
 /.github/workflows/ci.yml            @branchLeft/branchleft-admin
 /.github/workflows/publish.yml       @branchLeft/branchleft-admin
+# release.yml opens the release pull request with a write permission, so it stays owned.
+/.github/workflows/release.yml       @branchLeft/branchleft-admin
 /.github/workflows/repo-settings-audit.yml  @branchLeft/branchleft-admin
 # These two hold the App that can change every repository's ruleset.
 /.github/workflows/ruleset-apply.yml  @branchLeft/branchleft-admin
