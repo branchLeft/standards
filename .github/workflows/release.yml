@@ -15,13 +15,14 @@ name: Release
 #
 # The pull request is opened with a GitHub App installation token, not
 # GITHUB_TOKEN, because a pull request opened with GITHUB_TOKEN triggers no
-# pull_request run and so could never go green. The App is branchleft-agent;
-# the author login the changeset gate exempts is `branchleft-agent[bot]`
-# (scripts/changeset_gate.py RELEASE_AUTHOR). The token comes from the
-# `release` environment's variable RELEASE_APP_ID and secret
-# RELEASE_APP_PRIVATE_KEY. The environment is limited to `main`, so a pull
-# request's code never holds the key. The owner creates the environment and
-# places the values; see RELEASING.md.
+# pull_request run and so could never go green. The App is branchleft-release,
+# a dedicated App; the author login the changeset gate exempts is
+# `branchleft-release[bot]` (scripts/changeset_gate.py RELEASE_AUTHOR). The
+# token comes from the `release-pr` environment's variable RELEASE_APP_ID and
+# secret RELEASE_APP_PRIVATE_KEY. The environment is limited to `main` and has
+# no reviewer, so a pull request's code never holds the key and the run needs
+# no approval. The owner creates the App and the environment and places the
+# values; see RELEASING.md.
 
 on:
   push:
@@ -42,7 +43,7 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 10
-    environment: release
+    environment: release-pr
 
     env:
       RELEASE_BRANCH: changeset-release/main
@@ -78,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$APP_ID" ]; then
-            echo "::error::the release environment has no RELEASE_APP_ID; no release pull request can be opened"
+            echo "::error::the release-pr environment has no RELEASE_APP_ID; no release pull request can be opened"
             exit 1
           fi
 

@@ -273,13 +273,15 @@ class MainEndToEndTest(unittest.TestCase):
         self.assertEqual(self.run_gate("feature", gate.RELEASE_AUTHOR), 1)
         self.assertEqual(self.run_gate(gate.RELEASE_BRANCH, "octocat"), 1)
 
-    def test_release_author_is_the_agent_app_not_github_token(self) -> None:
-        # The release workflow opens its pull request with the branchleft-agent App
-        # token, so CI runs on it; the GITHUB_TOKEN identity is not exempt.
-        self.assertEqual(gate.RELEASE_AUTHOR, "branchleft-agent[bot]")
+    def test_release_author_is_the_release_app_not_github_token_or_agent_app(self) -> None:
+        # The release workflow opens its pull request with the branchleft-release App
+        # token, so CI runs on it; neither the GITHUB_TOKEN identity nor the agents'
+        # App identity is exempt.
+        self.assertEqual(gate.RELEASE_AUTHOR, "branchleft-release[bot]")
         self.release_diff()
-        self.assertEqual(self.run_gate(gate.RELEASE_BRANCH, "branchleft-agent[bot]"), 0)
+        self.assertEqual(self.run_gate(gate.RELEASE_BRANCH, "branchleft-release[bot]"), 0)
         self.assertEqual(self.run_gate(gate.RELEASE_BRANCH, "github-actions[bot]"), 1)
+        self.assertEqual(self.run_gate(gate.RELEASE_BRANCH, "branchleft-agent[bot]"), 1)
 
     def test_release_identity_with_a_tampered_manifest_fails(self) -> None:
         self.release_diff({"name": "@b/t", "version": "0.10.0", "scripts": {"x": "y"}})
