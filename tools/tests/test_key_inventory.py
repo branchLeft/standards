@@ -9,16 +9,17 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import hashlib
+import inspect
 import io
 import os
+import re
 import shutil
-import unittest.mock
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -156,7 +157,7 @@ class PrivateKeyRefusalTests(unittest.TestCase):
 
     def test_pem_private_key_is_refused(self) -> None:
         with self.assertRaises(ki.PrivateKeyFoundError):
-            ki.scan_text("x", "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n")
+            ki.scan_text("x", "-----BEGIN " + "RSA PRIVATE KEY-----\nAAAA\n")
 
     def test_private_key_in_a_repo_stops_the_run_and_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -176,24 +177,48 @@ class PrivateKeyRefusalTests(unittest.TestCase):
             self.assertNotIn("xx", err.getvalue())
 
 
-class AllowlistTests(unittest.TestCase):
-    def test_reviewed_fake_marker_line_passes_only_at_its_path(self) -> None:
-        line = 'KEY = b"' + PRIVATE_HEADER + 'AAAABBBBCCCC"'
-        digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
-        allowed = frozenset({("x/fake.py", digest)})
-        with unittest.mock.patch.object(ki, "ALLOWED_MARKER_LINES", allowed):
-            self.assertFalse(ki.find_private_key("x/fake.py", line + "\n"))
-            with self.assertRaises(ki.PrivateKeyFoundError):
-                ki.scan_text("elsewhere/fake.py", line + "\n")
+class NoExemptionTests(unittest.TestCase):
+    """A line that only names a private key marker is rewritten, never allowed."""
 
-    def test_edited_allowlisted_line_is_refused(self) -> None:
-        line = 'KEY = b"' + PRIVATE_HEADER + 'AAAABBBBCCCC"'
-        digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
-        allowed = frozenset({("x/fake.py", digest)})
-        edited = line + "REALBODY"
-        with unittest.mock.patch.object(ki, "ALLOWED_MARKER_LINES", allowed):
-            with self.assertRaises(ki.PrivateKeyFoundError):
-                ki.scan_text("x/fake.py", edited + "\n")
+    MARKER_FORMS = (
+        "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+        "-----BEGIN " + "RSA PRIVATE KEY-----",
+        "-----BEGIN " + "EC PRIVATE KEY-----",
+        "-----BEGIN " + "ENCRYPTED PRIVATE KEY-----",
+        "-----BEGIN " + "PRIVATE KEY-----",
+        "PuTTY-User-Key-File-" + "3: ssh-ed25519",
+    )
+
+    def test_find_private_key_takes_the_text_and_nothing_else(self) -> None:
+        # A path or a line digest as a parameter is what an exemption would key on.
+        names = list(inspect.signature(ki.find_private_key).parameters)
+        self.assertEqual(names, ["text"])
+
+    def test_the_module_holds_no_exemption_table(self) -> None:
+        pattern = re.compile(r"allow|exempt|exclu|ignor|skip|waive|reviewed", re.I)
+        tables = [
+            name
+            for name, value in vars(ki).items()
+            if pattern.search(name)
+            and isinstance(value, (frozenset, set, dict, list, tuple))
+        ]
+        self.assertEqual(tables, [])
+
+    def test_every_marker_form_is_refused_at_every_path(self) -> None:
+        for form in self.MARKER_FORMS:
+            for path in ("x/fake.py", "repo/tests/test_keys.py", "docs/runbook.md"):
+                with self.subTest(form=form[:16], path=path):
+                    with self.assertRaises(ki.PrivateKeyFoundError):
+                        ki.scan_text(path, "notes\n" + form + "\nmore notes\n")
+
+    def test_a_marker_inside_a_string_literal_line_is_refused(self) -> None:
+        line = 'KEY = b"' + PRIVATE_HEADER + 'AAAABBBBCCCC"\n'
+        with self.assertRaises(ki.PrivateKeyFoundError):
+            ki.scan_text("x/fake.py", line)
+
+    def test_a_split_header_is_not_a_marker(self) -> None:
+        text = 'HEADER = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"\n'
+        self.assertEqual(ki.scan_text("x/fake.py", text), [])
 
 
 class RepoScanTests(unittest.TestCase):

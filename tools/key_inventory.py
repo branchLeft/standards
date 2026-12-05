@@ -6,9 +6,10 @@ and, where a nearby comment or assignment names it, what the key is for. Only
 tracked files are read (`git ls-files`), so untracked caches and build output
 are never scanned.
 
-Public keys only. A private key anywhere in a tracked file stops the whole run:
-the tool prints the repo-relative path of that file and nothing else from it,
-writes no inventory, and exits with status 3.
+Public keys only. A private key marker anywhere in a tracked file stops the
+whole run, and so does a line that only names one: nothing is exempt. The tool
+prints the repo-relative path of that file and nothing else from it, writes no
+inventory, and exits with status 3.
 
 Usage:
   key_inventory.py --root DIR --out FILE   write the inventory (Markdown)
@@ -75,11 +76,6 @@ OID_EC = bytes.fromhex("06072a8648ce3d0201")
 OID_P256 = bytes.fromhex("06082a8648ce3d030107")
 OID_P384 = bytes.fromhex("06052b81040022")
 OID_P521 = bytes.fromhex("06052b81040023")
-
-# Reviewed exceptions to the private-key refusal, keyed by repo-relative path and
-# the SHA-256 of the exact line. Empty: the owner's rule for fake marker lines is
-# still open, so every marker line is refused until that rule is recorded.
-ALLOWED_MARKER_LINES: frozenset[tuple[str, str]] = frozenset()
 
 COMMENT_RE = re.compile(r"^\s*(?:#|//|;|--|/\*|\*)\s?(.*?)\s*(?:\*/)?$")
 ASSIGN_BEFORE_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*)\s*[:=]\s*[\"']?\s*$")
@@ -189,15 +185,13 @@ def column_of(text: str, position: int) -> int:
     return position - (text.rfind("\n", 0, position) + 1)
 
 
-def find_private_key(path: str, text: str) -> bool:
-    """Report whether text carries a private key marker outside the reviewed exceptions."""
-    lines = text.split("\n")
-    for match in PRIVATE_MARKER_RE.finditer(text):
-        line = lines[line_of(text, match.start()) - 1]
-        digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
-        if (path, digest) not in ALLOWED_MARKER_LINES:
-            return True
-    return False
+def find_private_key(text: str) -> bool:
+    """Report whether text carries a private key marker.
+
+    There is no exemption: a line that only names a marker is rewritten at its
+    source, never allowed here, so the answer depends on the text alone.
+    """
+    return PRIVATE_MARKER_RE.search(text) is not None
 
 
 def find_openssh_keys(text: str) -> list[KeyMatch]:
@@ -284,7 +278,7 @@ def scan_text(path: str, text: str) -> list[KeyMatch]:
     Raises PrivateKeyFoundError, naming only the path, when any private key
     marker is present.
     """
-    if find_private_key(path, text):
+    if find_private_key(text):
         raise PrivateKeyFoundError(path)
     found = find_openssh_keys(text) + find_pem_keys(text) + find_raw_ed25519_hex(text)
     return sorted(found, key=lambda k: (k.line, k.key_type, k.fingerprint))
