@@ -6,9 +6,12 @@ packages when one changes is trivial next to debugging a repo running
 
 ## Cutting a release
 
-1. Bump `version` in all four `packages/*/package.json` to the same value.
+Versions are bumped by [Changesets](https://github.com/changesets/changesets), with the four packages in one `fixed` group so they always move together.
+
+1. In the change PR, run `pnpm changeset` and pick the bump, or `pnpm changeset --empty` if nothing is released. Commit the `.changeset/*.md` file. The CI changeset gate fails a PR that changes a package without one.
 2. PR, review, merge.
-3. Tag the merge commit — **annotated and signed**:
+3. `pnpm version-packages` consumes the pending changesets and bumps all four `package.json` files to one version. This runs in the release pull request that the release workflow opens and keeps up to date on `main`. Merging that pull request does not tag or publish.
+4. Tag the merge commit of the release pull request, **annotated and signed**:
 
    ```bash
    git tag -s v0.4.0 -m "standards v0.4.0"
@@ -24,7 +27,7 @@ packages when one changes is trivial next to debugging a repo running
    before it builds anything. A lightweight or unverified tag fails the release
    rather than publishing under it.
 
-4. `publish.yml` fires on `v*.*.*` and publishes all four to GitHub Packages.
+5. `publish.yml` fires on `v*.*.*` and publishes all four to GitHub Packages.
    Never `npm publish` locally.
 
    The workflow packs each package once, signs that tarball with a GitHub
