@@ -21,8 +21,10 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 RELEASE_BRANCH = "changeset-release/main"
-# The login the release workflow's GITHUB_TOKEN opens its pull request as.
-RELEASE_AUTHOR = "github-actions[bot]"
+# The login the release workflow opens its pull request as: the branchleft-agent
+# GitHub App. Not github-actions[bot]: a pull request opened with GITHUB_TOKEN
+# triggers no CI, so the release workflow uses the App token instead.
+RELEASE_AUTHOR = "branchleft-agent[bot]"
 VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?")
 
 
@@ -183,6 +185,10 @@ def self_test() -> int:
         RELEASE_BRANCH, "someone", [("D", ".changeset/c.md")], lambda _: True
     ):
         failures.append("non-release author was exempted")
+    if is_release_pull_request(
+        RELEASE_BRANCH, "github-actions[bot]", [("D", ".changeset/c.md")], lambda _: True
+    ):
+        failures.append("the GITHUB_TOKEN identity was exempted")
     if not is_release_pull_request(
         RELEASE_BRANCH, RELEASE_AUTHOR, [("D", ".changeset/c.md")], lambda _: True
     ):

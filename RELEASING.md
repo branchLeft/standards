@@ -10,7 +10,7 @@ Versions are bumped by [Changesets](https://github.com/changesets/changesets), w
 
 1. In the change PR, run `pnpm changeset` and pick the bump, or `pnpm changeset --empty` if nothing is released. Commit the `.changeset/*.md` file. The CI changeset gate fails a PR that changes a package without one.
 2. PR, review, merge.
-3. `pnpm version-packages` consumes the pending changesets and bumps all four `package.json` files to one version. This runs in the release pull request that the release workflow opens and keeps up to date on `main`. Merging that pull request does not tag or publish.
+3. `pnpm version-packages` consumes the pending changesets and bumps all four `package.json` files to one version. This runs in the release pull request that the release workflow opens and keeps up to date on `main`. Merging that pull request does not tag or publish. The release workflow opens it as the `branchleft-agent` GitHub App, so CI runs on it, and it is an **owner merge** until `AUTHORISATIONS.md` grants agents a release tag: `.github/CODEOWNERS` owns `packages/*/CHANGELOG.md`, which only a release pull request writes. The App's id and key come from the `release` environment (limited to `main`) as the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`; the owner places them.
 4. Tag the merge commit of the release pull request, **annotated and signed**:
 
    ```bash

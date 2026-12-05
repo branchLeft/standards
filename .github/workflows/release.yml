@@ -5,6 +5,23 @@ name: Release
 # changesets and bumps the one shared version of the lockstep packages. It
 # does not tag or publish: the signed tag that publish.yml needs is still cut
 # by hand (RELEASING.md).
+#
+# THE RELEASE PULL REQUEST IS AN OWNER MERGE until AUTHORISATIONS says
+# otherwise: no agent holds a release tag, and the release is cut from the
+# commit this pull request lands. .github/CODEOWNERS owns
+# packages/*/CHANGELOG.md, which every release pull request writes and an
+# ordinary one never does, so the code-owner review requirement (REPO-1)
+# holds the merge for the owner.
+#
+# The pull request is opened with a GitHub App installation token, not
+# GITHUB_TOKEN, because a pull request opened with GITHUB_TOKEN triggers no
+# pull_request run and so could never go green. The App is branchleft-agent;
+# the author login the changeset gate exempts is `branchleft-agent[bot]`
+# (scripts/changeset_gate.py RELEASE_AUTHOR). The token comes from the
+# `release` environment's variable RELEASE_APP_ID and secret
+# RELEASE_APP_PRIVATE_KEY. The environment is limited to `main`, so a pull
+# request's code never holds the key. The owner creates the environment and
+# places the values; see RELEASING.md.
 
 on:
   push:
@@ -21,20 +38,22 @@ jobs:
   release-pr:
     name: Open or update the release pull request
     runs-on: ubuntu-latest
+    # Nothing here writes with GITHUB_TOKEN; every write uses the App token.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     timeout-minutes: 10
+    environment: release
 
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_BRANCH: changeset-release/main
 
     steps:
+      # No credential is stored in the checkout. The one push below passes the
+      # App token to that step only.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: true
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -52,15 +71,40 @@ jobs:
           count=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
+      - name: Fail visibly when the App is not set up
+        if: steps.pending.outputs.count != '0'
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_ID" ]; then
+            echo "::error::the release environment has no RELEASE_APP_ID; no release pull request can be opened"
+            exit 1
+          fi
+
       - name: Consume pending changesets into the package version
         if: steps.pending.outputs.count != '0'
         run: pnpm version-packages
+
+      - name: Mint the release token
+        if: steps.pending.outputs.count != '0'
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
 
       # Rebuilds the release branch from main every run, so it carries exactly
       # one commit on top of main.
       - name: Commit the version bump to the release branch
         if: steps.pending.outputs.count != '0'
         id: commit
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           if [ -z "$(git status --porcelain)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -71,13 +115,17 @@ jobs:
           git -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "chore: version packages"
-          git push --force origin changeset-release/main
+          git push --force \
+            "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            changeset-release/main
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Open or update the release pull request
         if: steps.pending.outputs.count != '0' && steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          body='Opened by the release workflow from the pending changesets on main. Merging it consumes them and bumps the shared version. It does not tag or publish: see RELEASING.md.'
+          body='Opened by the release workflow from the pending changesets on main. Merging it consumes them and bumps the shared version. It is an owner merge. It does not tag or publish: see RELEASING.md.'
           existing=$(gh pr list --head changeset-release/main --base main --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --title 'chore: version packages' --body "$body"

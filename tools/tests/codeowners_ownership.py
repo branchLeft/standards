@@ -152,6 +152,10 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("templates/org-rulesets/ghost-tenant-default-branch.json", True, "2 ruleset payload"),
     Sample("templates/rulesets/website/README.md", False, "released: document in a kept directory"),
     Sample("templates/org-rulesets/README.md", False, "released: document in a kept directory"),
+    # kept: the release pull request, which an ordinary pull request never touches
+    Sample("packages/tsconfig/CHANGELOG.md", True, "7 release pull request"),
+    Sample("packages/eslint-config/CHANGELOG.md", True, "7 release pull request"),
+    Sample(".github/workflows/release.yml", True, "1 opens the release pull request"),
     # kept: trust roots
     Sample("LICENSE", True, "3 licence file"),
     Sample("LICENSE-DOCS", True, "3 licence file"),
@@ -188,6 +192,8 @@ SAMPLES: tuple[Sample, ...] = (
     Sample(".gitignore", False, "dropped: ignore file"),
     Sample("package.json", False, "dropped: package file"),
     Sample("packages/eslint-config/package.json", False, "dropped: package file"),
+    Sample("packages/eslint-config/README.md", False, "dropped: package document"),
+    Sample("packages/eslint-config/src/CHANGELOG.md", False, "dropped: only the package root's"),
     Sample("packages/eslint-config/src/base.ts", False, "dropped: shared style config"),
     Sample("pnpm-workspace.yaml", False, "dropped: install settings"),
     Sample("pnpm-lock.yaml", False, "dropped: lockfile"),
@@ -211,8 +217,11 @@ SAMPLES: tuple[Sample, ...] = (
 # cannot pass the self-test.
 RED_ON_OLD: frozenset[str] = frozenset(
     {
+        ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "package.json",
+        "packages/eslint-config/CHANGELOG.md",
+        "packages/tsconfig/CHANGELOG.md",
         "packages/tsconfig/strict-1.json",
         "templates/manifest.tsv",
         "templates/workflows/standards.yml",
