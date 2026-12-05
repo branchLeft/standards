@@ -21,13 +21,16 @@
     "lint:check": "eslint .",
     "test:unit": "vitest --run",
     "test:coverage": "vitest --run --coverage",
-    "audit:ts": "node tools/ts/bin/audit.ts"
+    "audit:ts": "node tools/ts/bin/audit.ts",
+    "changeset": "changeset",
+    "version-packages": "changeset version"
   },
   "devDependencies": {
     "@branchleft/eslint-config": "workspace:*",
     "@branchleft/prettier-config": "workspace:*",
     "@branchleft/tsconfig": "workspace:*",
     "@branchleft/vitest-config": "workspace:*",
+    "@changesets/cli": "^3.0.3",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
