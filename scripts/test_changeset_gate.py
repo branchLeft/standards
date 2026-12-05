@@ -152,6 +152,17 @@ class ReleasePullRequestTest(unittest.TestCase):
     def test_empty_diff_is_not_exempt(self) -> None:
         self.assertFalse(self.release(changes=[]))
 
+    def test_symlinked_changelog_is_not_exempt(self) -> None:
+        self.assertFalse(
+            gate.is_release_pull_request(
+                gate.RELEASE_BRANCH,
+                gate.RELEASE_AUTHOR,
+                RELEASE_DIFF,
+                _always,
+                frozenset({"packages/tsconfig/CHANGELOG.md"}),
+            )
+        )
+
 
 class OnlyVersionDiffersTest(unittest.TestCase):
     def test_version_bump_only(self) -> None:
@@ -177,6 +188,11 @@ class OnlyVersionDiffersTest(unittest.TestCase):
         before = json.dumps({"version": "0.9.1"})
         for bad in ("latest", "file:../x", "1.2", 3):
             self.assertFalse(gate.only_version_differs(before, json.dumps({"version": bad})))
+
+    def test_version_with_trailing_newline_is_refused(self) -> None:
+        before = json.dumps({"version": "0.9.1"})
+        self.assertFalse(gate.only_version_differs(before, json.dumps({"version": "1.0.0\n"})))
+        self.assertFalse(gate.only_version_differs(before, json.dumps({"version": "1.0.0\n1"})))
 
     def test_unparseable_is_refused(self) -> None:
         self.assertFalse(gate.only_version_differs("{", "{}"))
@@ -264,6 +280,19 @@ class MainEndToEndTest(unittest.TestCase):
     def test_modified_existing_changeset_does_not_count_as_added(self) -> None:
         self.write_text("packages/tsconfig/src.ts", "x\n")
         self.write_text(".changeset/old.md", "---\n---\nedited\n")
+        self.commit("change")
+        self.assertEqual(self.run_gate("feature", "octocat"), 1)
+
+    def test_symlinked_release_changelog_fails(self) -> None:
+        self.write("packages/tsconfig/package.json", {"name": "@b/t", "version": "0.10.0"})
+        os.symlink("package.json", self.root / "packages" / "tsconfig" / "CHANGELOG.md")
+        (self.root / ".changeset" / "old.md").unlink()
+        self.commit("chore: version packages")
+        self.assertEqual(self.run_gate(gate.RELEASE_BRANCH, gate.RELEASE_AUTHOR), 1)
+
+    def test_non_ascii_package_path_needs_a_changeset(self) -> None:
+        # Git quotes this path in plain diff output, which would hide it from the gate.
+        self.write_text("packages/tsconfig/é.ts", "x\n")
         self.commit("change")
         self.assertEqual(self.run_gate("feature", "octocat"), 1)
 

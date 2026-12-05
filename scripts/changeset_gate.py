@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 RELEASE_BRANCH = "changeset-release/main"
 # The login the release workflow's GITHUB_TOKEN opens its pull request as.
 RELEASE_AUTHOR = "github-actions[bot]"
-VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
+VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?")
 
 
 def released_package_dirs(root: Path) -> dict[str, str]:
@@ -76,7 +76,7 @@ def only_version_differs(before: str, after: str) -> bool:
     if not isinstance(old, dict) or not isinstance(new, dict):
         return False
     version = new.get("version")
-    if not isinstance(version, str) or not VERSION_PATTERN.match(version):
+    if not isinstance(version, str) or not VERSION_PATTERN.fullmatch(version):
         return False
     old.pop("version", None)
     new.pop("version", None)
@@ -88,15 +88,20 @@ def is_release_pull_request(
     author: str | None,
     changes: list[tuple[str, str]],
     version_only: Callable[[str], bool],
+    symlinks: frozenset[str] = frozenset(),
 ) -> bool:
     """True only for changesets' release PR, judged by branch, author and diff.
 
     `changes` holds (status, path) with status A, M or D, renames not detected.
     `version_only(path)` says whether that package.json differs only in version.
+    `symlinks` holds the changed paths whose new content is a symlink; any of
+    them refuses the exemption, whatever the path is.
     """
     if head_ref != RELEASE_BRANCH or author != RELEASE_AUTHOR or not changes:
         return False
     for status, path in changes:
+        if path in symlinks:
+            return False
         if _is_package_file(path, "package.json"):
             allowed = status == "M" and version_only(path)
         elif _is_package_file(path, "CHANGELOG.md"):
@@ -127,20 +132,33 @@ def missing_changeset_message(
     )
 
 
-def _git_lines(args: list[str], root: Path) -> list[str]:
-    return [line for line in _git_text(args, root).splitlines() if line]
-
-
 def _git_text(args: list[str], root: Path) -> str:
     return subprocess.run(
         ["git", *args], cwd=root, check=True, capture_output=True, text=True
     ).stdout
 
 
-def _name_status(diff: str, root: Path) -> list[tuple[str, str]]:
-    """(status letter, path) per changed file; renames are shown as a delete and an add."""
-    lines = _git_lines(["diff", "--name-status", "--no-renames", diff], root)
-    return [(line[0], line.split("\t", 1)[1]) for line in lines]
+def _raw_changes(
+    diff: str, root: Path
+) -> tuple[list[tuple[str, str]], frozenset[str]]:
+    """(status letter, path) per changed file, and the paths now holding a symlink.
+
+    `--raw -z` gives the new file mode (120000 for a symlink) and NUL-terminated
+    paths, so git never quotes a non-ASCII path. Renames are a delete and an add.
+    """
+    tokens = _git_text(["diff", "--raw", "-z", "--no-renames", diff], root).split("\0")
+    changes: list[tuple[str, str]] = []
+    symlinks: set[str] = set()
+    index = 0
+    while index + 1 < len(tokens) and tokens[index]:
+        # Metadata is ":oldmode newmode oldsha newsha STATUS", then the path.
+        fields = tokens[index].split()
+        path = tokens[index + 1]
+        changes.append((fields[-1], path))
+        if fields[1] == "120000":
+            symlinks.add(path)
+        index += 2
+    return changes, frozenset(symlinks)
 
 
 def self_test() -> int:
@@ -188,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         return self_test()
     root = Path(__file__).resolve().parent.parent
     diff = f"{args.base}...HEAD"
-    changes = _name_status(diff, root)
+    changes, symlinks = _raw_changes(diff, root)
     changed = [path for _, path in changes]
     # Added only: editing a changeset that already exists opts nothing out.
     added = [path for status, path in changes if status == "A"]
@@ -198,7 +216,9 @@ def main(argv: list[str] | None = None) -> int:
         before = _git_text(["show", f"{merge_base}:{path}"], root)
         return only_version_differs(before, _git_text(["show", f"HEAD:{path}"], root))
 
-    if is_release_pull_request(args.head_ref, args.author, changes, version_only):
+    if is_release_pull_request(
+        args.head_ref, args.author, changes, version_only, symlinks
+    ):
         print("changeset gate: ok (release pull request)")
         return 0
     message = missing_changeset_message(changed, added, released_package_dirs(root))
