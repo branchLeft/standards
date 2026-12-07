@@ -76,3 +76,5 @@ Prose in `docs/` is CC BY 4.0 — see [`LICENSE-DOCS`](LICENSE-DOCS).
 The split is deliberate. The point of publishing this is that people lift the
 prose; CC BY says how to attribute it, which MIT does not really answer for
 documentation.
+
+Questions about the licences are welcome as issues.
