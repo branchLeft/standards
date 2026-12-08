@@ -3,27 +3,18 @@
 
 Usage: release_tag_patterns.py [--profile NAME] [--payload PATH] [--self-test]
 
-A tag ruleset protects only the refs its patterns match. A workflow that
-publishes, signs or delivers on a tag family the ruleset omits can be started,
-or its tag moved, by anyone with push access. A profile names one repo's
-payload, the tag patterns that payload must carry and the REPO-3 rules each
-must sit under, with no bypass actor.
+A tag ruleset protects only the refs its patterns match, so a profile names one
+repo's payload, the tag patterns it must carry and the REPO-3 rules each sits
+under, with no bypass actor (docs/repo-settings.md, REPO-3).
 
-Profiles:
-  ghost-platform  the version tag and the package tag families it signs on.
-  shared-infra    host release tags, `<host>/<version>`: one slash, so one
-                  pattern, and creation is blocked as well as update and
-                  deletion, because a tag minted here decides what a host is
-                  delivered.
+Profiles: ghost-platform (the version tag and the package families it signs
+on) and shared-infra (host release tags, one slash, creation blocked too).
 
-`bypass_actors` counts as empty only when the key is present and is an empty
-list. An absent key, null, or anything that is not a list is unreadable, not
-none, and is a problem in its own right: nothing here reads a hidden list as an
-empty one.
+`bypass_actors` is empty only when the key is present and an empty list; absent,
+null or not a list is unreadable, and a problem of its own.
 
-Exit 0 when it holds, 1 listing each gap. `--self-test` shows the check is red
-when any one pattern, any one rule, or the bypass list is sabotaged, and green
-on each real payload.
+Exit 0 when it holds, 1 listing each gap. `--self-test` is red when a pattern,
+a rule or the bypass list is sabotaged, and green on each real payload.
 """
 
 from __future__ import annotations
