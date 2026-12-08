@@ -6,7 +6,10 @@ All commands here are synthetic. Run: python3 -I -m unittest discover -s guardra
 from __future__ import annotations
 
 import ast
+import contextlib
 import dataclasses
+import hashlib
+import io
 import json
 import os
 import re
@@ -17,6 +20,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+from unittest import mock
 
 GUARDRAILS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(GUARDRAILS))
@@ -580,6 +584,158 @@ class FireLog(unittest.TestCase):
                     self.assertIn("deny", done.stdout)
 
 
+def payload_for(tool: str, text: str, **extra: str) -> str:
+    field = "command" if tool == "Bash" else "file_path"
+    return json.dumps(dict({"tool_name": tool, "tool_input": {field: text}}, **extra))
+
+
+def run_main(payload: str, env: Dict[str, str]) -> Tuple[int, str, str]:
+    """tripwire.main() in this process (a subprocess per corpus line would take minutes)."""
+    out, err = io.StringIO(), io.StringIO()
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("BRANCHLEFT_")}
+    clean.update(env)
+    with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(sys, "stdin", io.StringIO(payload)), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = tripwire.main()
+    return code, out.getvalue(), err.getvalue()
+
+
+def read_rows(log: Path) -> List[Dict[str, object]]:
+    rows: List[Dict[str, object]] = []
+    for line in log.read_text(encoding="utf-8").splitlines():
+        row: object = json.loads(line)
+        assert isinstance(row, dict)
+        rows.append(row)
+    return rows
+
+
+class ObserveMode(unittest.TestCase):
+    MODE = tripwire.MODE_ENV
+
+    def test_observe_allows_and_logs_every_line_of_the_must_refuse_corpus(self) -> None:
+        refusing = load_corpus("must-refuse.txt", 3)
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            log = Path(tmp) / "fires.jsonl"
+            env = {self.MODE: "observe", tripwire.FIRES_ENV: str(log)}
+            for rule, tool, text in refusing:
+                with self.subTest(rule=rule, text=text):
+                    self.assertEqual(run_main(payload_for(tool, text), env), (0, "", ""))
+            rows = read_rows(log)
+        self.assertEqual([row["rule"] for row in rows], [rule for rule, _, _ in refusing])
+        self.assertEqual([row["tool"] for row in rows], [tool for _, tool, _ in refusing])
+        for row in rows:
+            self.assertEqual((row["mode"], row["verdict"], row["key"], row["how"]), ("observe", "deny", "tripwire", "run"))
+            self.assertRegex(str(row["cmd_sha256"]), r"^[0-9a-f]{12}$")
+        sys.stderr.write(f"corpus: {len(refusing)} must-refuse lines allowed and logged in observe mode\n")
+
+    def test_the_same_lines_are_denied_when_the_mode_is_unset_or_enforce(self) -> None:
+        refusing = load_corpus("must-refuse.txt", 3)
+        for env in ({}, {self.MODE: "enforce"}):
+            for rule, tool, text in refusing[::7]:
+                with self.subTest(env=env, rule=rule):
+                    code, out, err = run_main(payload_for(tool, text), env)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertIn(f"(tripwire rule {rule})", out)
+
+    def test_a_row_logged_in_enforce_mode_is_todays_shape_with_no_mode_field(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            log = Path(tmp) / "fires.jsonl"
+            run_main(bash("git push origin main"), {tripwire.FIRES_ENV: str(log), self.MODE: "enforce"})
+            row = read_rows(log)[0]
+        self.assertEqual(sorted(row), sorted(["ts", "key", "module", "verdict", "rule", "class", "how",
+                                              "tool", "cmd_sha256", "cmd_len"]))
+
+    def test_observe_without_a_log_file_allows_quietly(self) -> None:
+        self.assertEqual(run_main(bash("pulumi up --yes"), {self.MODE: "observe"}), (0, "", ""))
+
+    def test_any_other_value_fails_open_loudly_and_never_denies(self) -> None:
+        for value in ("observed", "OBSERVE", "Enforce", "off", "0", "", " observe"):
+            with self.subTest(value=value):
+                code, out, err = run_main(bash("pulumi up --yes"), {self.MODE: value})
+                self.assertEqual((code, out), (1, ""))
+                self.assertEqual(len(err.strip().splitlines()), 1)
+                self.assertIn("NOT CHECKING", err)
+
+    def test_observe_changes_only_the_denial_a_broken_table_still_fails_open(self) -> None:
+        source = TRIPWIRE.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            (Path(tmp) / "tripwire.py").write_text(source, encoding="utf-8")
+            done = run_hook(bash("pulumi up"), {self.MODE: "observe"}, directory=Path(tmp))
+            self.assertEqual((done.returncode, done.stdout), (1, ""))
+
+    def test_the_subprocess_form_the_hook_uses_allows_in_observe_and_denies_after(self) -> None:
+        observed = run_hook(bash("pulumi up --yes"), {self.MODE: "observe"})
+        self.assertEqual((observed.returncode, observed.stdout, observed.stderr), (0, "", ""))
+        enforced = run_hook(bash("pulumi up --yes"), {self.MODE: "enforce"})
+        self.assertIn('"permissionDecision": "deny"', enforced.stdout)
+
+    def test_sabotage_a_denial_in_observe_mode_would_be_caught(self) -> None:
+        # Red: the enforce path does print a denial for the very line observe stayed silent on, so
+        # the empty-output assertions above are able to fail.
+        line = ("pulumi-live-change", "Bash", "pulumi up --yes")
+        self.assertNotEqual(run_main(payload_for(line[1], line[2]), {})[1], "")
+        self.assertEqual(run_main(payload_for(line[1], line[2]), {self.MODE: "observe"})[1], "")
+
+
+class AllowLog(unittest.TestCase):
+    ENV = tripwire.ALLOWS_ENV
+
+    def logged(self, payload: str, env: Dict[str, str]) -> List[Dict[str, object]]:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            log = Path(tmp) / "fires.jsonl"
+            self.assertEqual(run_main(payload, dict(env, **{tripwire.FIRES_ENV: str(log)}))[0], 0)
+            return read_rows(log) if log.exists() else []
+
+    def test_it_is_off_by_default_and_for_any_value_but_one(self) -> None:
+        for value in (None, "", "0", "true", "yes", "2"):
+            with self.subTest(value=value):
+                env: Dict[str, str] = {} if value is None else {self.ENV: value}
+                self.assertEqual(self.logged(bash("git status"), env), [])
+
+    def test_an_allowed_call_is_one_row_of_tool_and_digest_and_never_the_text(self) -> None:
+        command = "git status  # a distinctive tail 4e7a"
+        payload = json.loads(bash(command))
+        payload.update(session_id="s1", agent_id="a1")
+        (row,) = self.logged(json.dumps(payload), {self.ENV: "1"})
+        self.assertEqual((row["tool"], row["allowed"], row["key"], row["session_id"]), ("Bash", True, "tripwire", "s1"))
+        self.assertEqual(row["cmd_sha256"], hashlib.sha256(command.encode()).hexdigest()[:12])
+        self.assertEqual(row["cmd_len"], len(command))
+        self.assertNotIn("verdict", row)
+        self.assertNotIn("rule", row)
+        self.assertNotIn("mode", row)
+        self.assertNotIn("distinctive", json.dumps(row))
+
+    def test_the_digest_joins_with_the_refusal_rows_for_the_same_text(self) -> None:
+        command = "pulumi up --yes"
+        (refused,) = self.logged(bash(command), {})
+        (observed,) = self.logged(bash(command), {self.ENV: "1", tripwire.MODE_ENV: "observe"})
+        self.assertEqual(refused["cmd_sha256"], observed["cmd_sha256"])
+        self.assertEqual((observed["rule"], observed["mode"]), ("pulumi-live-change", "observe"))
+        self.assertNotIn("allowed", observed)  # a match is a match row, not also an allow row
+
+    def test_a_refusal_in_enforce_mode_is_not_also_logged_as_an_allow(self) -> None:
+        rows = self.logged(bash("pulumi up --yes"), {self.ENV: "1"})
+        self.assertEqual([row.get("allowed") for row in rows], [None])
+
+    def test_observe_mode_marks_its_allow_rows(self) -> None:
+        (row,) = self.logged(bash("git status"), {self.ENV: "1", tripwire.MODE_ENV: "observe"})
+        self.assertEqual((row["allowed"], row["mode"]), (True, "observe"))
+
+    def test_a_call_with_nothing_to_read_logs_no_allow_row(self) -> None:
+        for payload in (json.dumps({"tool_name": "Glob", "tool_input": {"pattern": "*"}}),
+                        json.dumps({"tool_name": "Read", "tool_input": {"file_path": ""}})):
+            self.assertEqual(self.logged(payload, {self.ENV: "1"}), [])
+
+    def test_a_file_tool_allow_is_logged_by_the_digest_of_its_path(self) -> None:
+        (row,) = self.logged(payload_for("Read", "/repo/README.md"), {self.ENV: "1"})
+        self.assertEqual((row["tool"], row["allowed"]), ("Read", True))
+        self.assertNotIn("README", json.dumps(row))
+
+    def test_a_log_that_cannot_be_written_never_changes_an_allow(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            self.assertEqual(run_main(bash("git status"), {self.ENV: "1", tripwire.FIRES_ENV: tmp}), (0, "", ""))
+
+
 class Budget(unittest.TestCase):
     ALLOWED_IMPORTS = {"__future__", "bisect", "hashlib", "json", "os", "re", "stat", "sys",
                        "time", "dataclasses", "typing"}
@@ -801,8 +957,9 @@ class TypeCheck(unittest.TestCase):
         done = subprocess.run(
             [python, "-m", "mypy", "--strict", "--disallow-any-explicit", "--python-version", "3.10",
              "--explicit-package-bases", str(TRIPWIRE), str(PROSE),
-             str(GUARDRAILS / "install" / "build_manifest.py"),
-             str(Path(__file__)), str(Path(__file__).with_name("test_build_manifest.py"))],
+             str(GUARDRAILS / "install" / "build_manifest.py"), str(GUARDRAILS / "install" / "install.py"),
+             str(Path(__file__)), str(Path(__file__).with_name("test_build_manifest.py")),
+             str(Path(__file__).with_name("test_install.py"))],
             capture_output=True, text=True, env=env, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
