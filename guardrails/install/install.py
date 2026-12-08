@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import errno
+import grp
 import hashlib
 import json
 import os
@@ -55,8 +56,9 @@ PROBES: Tuple[Tuple[str, str, Dict[str, str], str], ...] = (
 
 
 def invoking_groups() -> List[int]:
-    """The groups of the user who ran sudo (or of this process): group-write for them is a hole."""
-    groups = set(os.getgroups())
+    """The groups of the person who ran this: group-write for them is a hole. Under sudo that is
+    SUDO_USER; root's own groups (wheel among them) are not the person's, so they do not count."""
+    groups = set(os.getgroups()) if os.getuid() != 0 else set()
     name = os.environ.get("SUDO_USER", "")
     if name:
         try:
@@ -64,6 +66,25 @@ def invoking_groups() -> List[int]:
         except KeyError:
             pass
     return sorted(groups)
+
+
+def other_members(gid: int) -> List[str]:
+    """Accounts in group `gid` that are not root: its listed members and any account whose primary
+    group it is, as the system's own directory answers (no program is run). A group that cannot be
+    read is reported as not trusted."""
+    try:
+        found = [name for name in grp.getgrgid(gid).gr_mem if _uid_of(name) != 0]
+        found += [account.pw_name for account in pwd.getpwall() if account.pw_gid == gid and account.pw_uid != 0]
+    except (KeyError, OSError):
+        return [f"(group {gid} could not be read)"]
+    return sorted(set(found))
+
+
+def _uid_of(name: str) -> int:
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return -1  # a listed member that is no account is not root
 
 
 def swap_directories(first: str, second: str) -> bool:
@@ -95,6 +116,7 @@ class Host:
     is_root: Callable[[], bool] = lambda: os.geteuid() == 0
     chown: Callable[[str, int, int], None] = os.chown
     groups: Callable[[], List[int]] = invoking_groups
+    members: Callable[[int], List[str]] = other_members  # accounts other than root in a group
     exchange: Callable[[str, str], bool] = swap_directories
 
 
@@ -164,8 +186,16 @@ def hole(st: os.stat_result, host: Host) -> Optional[str]:
         return f"owned by uid {st.st_uid}, not root"
     if mode & stat.S_IWOTH:
         return "writable by everyone"
-    if mode & stat.S_IWGRP and (st.st_gid != host.root_gid or host.root_gid in host.groups()):
-        return f"writable by group {st.st_gid}"
+    if mode & stat.S_IWGRP:
+        # Root's own group (wheel) may have write: its members are root's equals, and macOS ships
+        # /Library/Developer that way. Any other group may not, and wheel may not once someone else is in it.
+        if st.st_gid != host.root_gid:
+            return f"writable by group {st.st_gid}"
+        if host.root_gid in host.groups():
+            return f"writable by group {st.st_gid}, which the person who ran this is in"
+        others = host.members(host.root_gid)
+        if others:
+            return f"writable by group {st.st_gid}, which also has {', '.join(others)}"
     return None
 
 
@@ -574,7 +604,8 @@ def wrapper_interpreter(directory: Path) -> str:
 def fake_root(top: str) -> Host:
     """The current user stands in for root, below `top`; nothing is chowned and sudo is never called."""
     return Host(root_uid=os.getuid(), root_gid=os.stat(top).st_gid, trusted_from=top,
-                is_root=lambda: True, chown=lambda path, uid, gid: None, groups=lambda: [])
+                is_root=lambda: True, chown=lambda path, uid, gid: None, groups=lambda: [],
+                members=lambda gid: [])
 
 
 def self_test() -> int:
