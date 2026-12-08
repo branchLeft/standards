@@ -59,6 +59,10 @@ run "check-coverage.sh"    bash "$TOOLS/check-coverage.sh" --self-test
 # green on the real one, so a release line cannot silently un-own a rule.
 run "codeowners_ownership.py" python3 "$TOOLS/tests/codeowners_ownership.py" --self-test
 run "CODEOWNERS owns what it should" python3 "$TOOLS/tests/codeowners_ownership.py"
+# guardrails/: the tripwire's rule examples, runner protocol, line and rule budget
+# and package manifest. Its mypy test runs where mypy is installed and says so
+# where it is not.
+run "guardrails tripwire tests" python3 -I -m unittest discover -s "$TOOLS/../guardrails/tests"
 # The ghost-platform release-tags payload covers every tag family that triggers
 # a signing workflow: red when any pattern or REPO-3 rule is removed.
 run "release_tag_patterns.py" python3 "$TOOLS/tests/release_tag_patterns.py" --self-test

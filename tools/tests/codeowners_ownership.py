@@ -170,6 +170,11 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("tools/CLAUDE.md", True, "5 agent instructions at any depth"),
     # kept: the owner's prose
     Sample("README.md", True, "6 the owner's prose"),
+    # kept: the guardrails the owner installs, at any depth
+    Sample("guardrails/tripwire.py", True, "8 guardrails program"),
+    Sample("guardrails/rules.json", True, "8 guardrails rule table"),
+    Sample("guardrails/README.md", True, "8 guardrails document, not released by a markdown line"),
+    Sample("guardrails/tests/test_tripwire.py", True, "8 guardrails test"),
     # dropped: gate code, floors and their tests, which CI runs
     Sample("tools/thresholds.tsv", False, "dropped: floor"),
     Sample("tools/ts-promoted.tsv", False, "dropped: which gates fail a build"),
@@ -219,6 +224,10 @@ RED_ON_OLD: frozenset[str] = frozenset(
     {
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
+        "guardrails/README.md",
+        "guardrails/rules.json",
+        "guardrails/tests/test_tripwire.py",
+        "guardrails/tripwire.py",
         "package.json",
         "packages/eslint-config/CHANGELOG.md",
         "packages/tsconfig/CHANGELOG.md",

@@ -52,6 +52,10 @@
 /LICENSE-DOCS                        @branchLeft/branchleft-admin
 /NOTICE                              @branchLeft/branchleft-admin
 /README.md                           @branchLeft/branchleft-admin
+# The guardrails (the tripwire, its rule table and its packaging) are the checks
+# that watch every session, and what the owner installs is built from this
+# directory. No owner-less line below releases a path under it.
+/guardrails/                         @branchLeft/branchleft-admin
 
 # Released: engineering documents inside the owned template directories. This
 # names no owner and comes after the owned directories so it wins.
