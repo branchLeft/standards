@@ -93,6 +93,15 @@ Bash | git commit -m "move hooks -> dispatch in .claude/settings.json"
 Bash | git commit -m "docs: GH_CONFIG_DIR=/x is set by settings"
 Bash | git commit -m "docs: mergePullRequest is the mutation"
 Bash | git commit -F - <<'EOF'\nguardrails: describe the routes\n\npulumi up is run by CI.\nsudo -n true is refused.\ngh pr merge is a route lesson.\nssh example-host is refused.\nEOF
+Bash | gh pr create --title t --body "$(cat <<'EOF'\n## Summary\n- pulumi up is run by CI\n- gh pr merge is a route lesson\nEOF\n)"
+Bash | git commit -m "$(cat <<'EOF'\nfix: sudo -n notes\n\nssh example-host is refused.\nEOF\n)"
+Bash | python3 - <<'EOF'\nprint('pulumi up')\nEOF
+Bash | echo $((1<<2))
+Bash | echo "token is not set"
+Bash | echo "$HOME"
+Bash | cat test.pem.md
+Bash | cat .github/workflows/.env.yml
+Bash | git commit -m 'literal $(pulumi up) in single quotes'
 Bash | git push origin agent/example-branch
 Bash | git push -u origin agent/example-branch
 Bash | git push origin HEAD
@@ -224,7 +233,10 @@ Edit | /repo/README.md
 Edit | /repo/.github/CODEOWNERS
 MultiEdit | /repo/src/index.ts
 Read | /repo/README.md
-Read | /repo/.env
+Read | /repo/.env.example
+Read | /repo/.env.test
+Read | /repo/test.pem.md
+Read | /repo/.github/workflows/.env.yml
 Read | /repo/docs/index.md
 Read | /Users/someone/.ssh/id_ed25519.pub
 Read | /Users/someone/.ssh/config

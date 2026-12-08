@@ -5,8 +5,8 @@
     "start": "(?:^|[;&|(`\\n])[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*",
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
     "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json)|\\.app-token[\\w.-]*\\.json)",
-    "pem": "(?<![\\w./~-])(?:[\\w./~-]{0,200}/)?(?!(?:ca|cert|chain|fullchain|public|pub)\\.pem\\b)[\\w.-]{1,100}\\.pem\\b",
-    "env": "(?<![\\w-])\\.env(?!\\.(?:example|sample|template|test)\\b)(?:\\.[\\w-]{1,50}){0,5}(?![\\w/-])",
+    "pem": "(?<![\\w./~-])(?:[\\w./~-]{0,200}/)?(?!(?:ca|cert|chain|fullchain|public|pub)\\.pem\\b)[\\w.-]{1,100}\\.pem(?![\\w-]|\\.\\w)",
+    "env": "(?<![\\w-])\\.env(?!\\.(?:example|sample|template|test|ya?ml|md)\\b)(?:\\.[\\w-]{1,50}){0,5}(?![\\w/-])",
     "cred": "(?:{homecred}|{pem}|{env})",
     "guarded": "(?:/usr/local/libexec/branchleft-guardrails\\b|(?<![\\w-])\\.claude/settings(?:\\.local)?\\.json\\b|(?<![\\w-])\\.git/hooks\\b)",
     "ghpath": "(?:repos/[^/\\s'\"]+/[^/\\s'\"]+/(?:rulesets|branches/[^/\\s'\"]+/protection|actions/(?:secrets|variables|permissions|runners|oidc)|environments|keys|collaborators|teams|hooks|invitations|vulnerability-alerts|automated-security-fixes|private-vulnerability-reporting|code-scanning/default-setup|dependabot/secrets|codespaces/secrets|pages|transfer)|repos/[^/\\s'\"]+/[^/\\s'\"]+(?=['\"\\s]|$)|orgs/|app/installations|user/installations|installation/|user/(?:keys|gpg_keys|ssh_signing_keys))"
@@ -49,7 +49,7 @@
     {
       "id": "credential-file-read",
       "tools": ["Bash"],
-      "pattern": "(?:{start}(?:cat|less|more|head|tail|open|cp|base64|xxd|jq|bat|strings|od|hexdump|awk|sed|cut|source)[ \\t][^;&|\\n]*?|{start}python3?[ \\t]+-c[ \\t][^\\n]*?\\bopen\\([^\\n]*?|{start}curl[ \\t][^;&|\\n]*@[^\\s;&|'\"]*){cred}",
+      "pattern": "(?:{start}(?:cat|less|more|head|tail|open|cp|base64|xxd|jq|bat|strings|od|hexdump|awk|sed|cut|source)[ \\t][^;&|\\n]*?|{start}python3?[ \\t]+-c[ \\t][^\\n]*?\\bopen\\([^\\n]*?|{start}curl[ \\t][^;&|\\n]*@[^\\s;&|'\"]*|{start}gh[ \\t]+gist[ \\t]+create[ \\t][^;&|\\n]*?){cred}",
       "unless": "\\bcp[ \\t]+\\S*\\.env\\.(?:example|sample|template|test)\\b",
       "message": "Reading a credential file (private key, token, cloud or registry credential, .env) was refused. Route: you do not need its value; the owner or the runbook wrapper uses it. To learn which keys a .env defines, ask the owner on a card. `python3 .claude/hooks/env_redact.py --self` lists process variable names only. If a secret reached this session, say so the same turn.",
       "barrier": "none yet: files the session user owns are readable by the session user",
@@ -58,8 +58,8 @@
     {
       "id": "credential-file-read-tool",
       "tools": ["Read"],
-      "pattern": "{homecred}",
-      "message": "Reading a private key or credential file was refused. Route: you do not need its value; the owner or the runbook wrapper uses it. If a task needs a key's public half, read the .pub file; for anything else, ask the owner on a card. If a secret reached this session, say so the same turn.",
+      "pattern": "{cred}",
+      "message": "Reading a private key or credential file (key, .pem, token, .env) was refused. Route: you do not need its value; the owner or the runbook wrapper uses it. If a task needs a key's public half, read the .pub file; for anything else, ask the owner on a card. If a secret reached this session, say so the same turn.",
       "barrier": "none yet: files the session user owns are readable by the session user",
       "class": "secret"
     },
@@ -74,7 +74,7 @@
     {
       "id": "env-dump",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*)",
+      "pattern": "{start}(?:(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?:echo|printf)[ \\t]+[^;&|\\n]{0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
       "message": "Printing the environment, or a secret variable's value, was refused: it carries secrets. Route: list variable names only, with `python3 .claude/hooks/env_redact.py --self`, which prints each name as set or unset and never a value; `env | cut -d= -f1` also prints names only.",
       "barrier": "none yet: the session process can always read its own environment",
       "class": "secret"
@@ -133,7 +133,7 @@
     {
       "id": "git-push-default-branch",
       "tools": ["Bash"],
-      "pattern": "{start}git\\s+(?:-[Cc]\\s+\\S+\\s+)*push\\b[^;&|\\n]{0,300}(?:\\s--mirror\\b|[ \\t]['\"]?\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=[ \\t]|$|['\"]))",
+      "pattern": "{start}git\\s+(?:-[Cc]\\s+\\S+\\s+)*push\\b[^;&|\\n]{0,300}(?:\\s--mirror\\b|[ \\t]['\"]?\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=[\\s;&|)`'\"]|$))",
       "message": "A push to main or master, or a force, delete or mirror push, was refused. Route: push a branch from a worktree (`git push -u origin <branch>`) and open a pull request; merging goes by the merge route, never by pushing to the default branch.",
       "barrier": "rulesets on the public repos; none yet on the three private repos",
       "class": "irreversible"

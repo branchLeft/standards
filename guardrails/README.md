@@ -10,6 +10,15 @@ It is **not** a barrier, and it is allowed to be passed by rephrasing. It does n
 
 Two small pieces of reading are done, because without them honest text is refused. Before matching a Bash command, heredoc bodies and the quoted text of `-m`, `--message`, `--body`, `-b` and `--title` are dropped, so a commit message or pull request body that mentions `pulumi up` is not a command. And a command rule is anchored with `{start}` (the start of the text, or after `;`, `&`, `|`, `(`, a backtick or a newline), so `echo "sudo"` is not `sudo`.
 
+The stripping has limits, and the principle is that when it is unsure whether text is a message or a command, it treats it as a command, because a false refusal names the route and a miss does not:
+
+- A double-quoted argument holding `$(` or a backtick is not stripped, since the shell runs what is inside. A single-quoted argument is stripped, since the shell does not.
+- A heredoc body is kept when its opener line names `bash`, `sh`, `zsh`, `dash`, `ksh`, `eval` or `source` (including after a pipe on that line), since a shell runs it. A body fed to anything else, such as `python3 -`, is stripped, and a command in it passes.
+- A `<<` inside quotes or in `$((1<<2))` opens no heredoc. A heredoc with no closing line is not stripped.
+- Any other quoting or shell form is not understood: `bash -c "..."` and a command built in an interpreter pass, by design.
+
+Known gaps, left out because no pattern can be both cheap and precise: a bare `git push --force` pushes the current branch, which the command does not name, so the default-branch rule cannot tell it from a push of a feature branch; the pre-push shim and the rulesets stand behind it. A secret read through an interpreter, a symlink with an innocent name, or a variable that expands to a credential path also passes.
+
 ## The four layers
 
 1. **Barriers** are permissions the session does not hold: repository rulesets, App token scopes, a root-owned wrapper. They are the only layer that stops anything.

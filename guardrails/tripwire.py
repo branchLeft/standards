@@ -9,6 +9,7 @@ Limits, held by a test: 250 lines, 30 rules, standard library, Python 3.9.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import os
@@ -26,13 +27,15 @@ FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "Read"})
 TOOLS = FILE_TOOLS | {"Bash"}
 MAX_RULES = 30
 MAX_MESSAGE = 400
-RULE_KEYS = frozenset(
-    {"id", "enabled", "tools", "pattern", "unless", "message", "barrier", "class", "worktree_ok"}
-)
+RULE_KEYS = frozenset("id enabled tools pattern unless message barrier class worktree_ok".split())
 FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
-# Quoted prose is not a command: a heredoc body, and the text of -m/--body/--title.
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2\b", re.S)
-PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\]|\\.)*"|'[^']*')""")
+# Prose is not a command: a heredoc body, and the text of -m/--body/--title. When unsure, it is
+# a command: a double-quoted text holding $( or a backtick, and a body fed to a shell, stay.
+OPENER = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1")
+MASKED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$\(\([^)]*\)\)""")
+SHELLS = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source)\b")
+CLOSER = re.compile(r"[ \t]*(\w+)")
+PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\$`]|\\.)*"|'[^']*')""")
 
 
 class TableError(Exception):
@@ -130,10 +133,36 @@ def subject_of(payload: object) -> Tuple[str, str]:
     return tool, text
 
 
+def strip_heredocs(command: str) -> str:
+    """Drop heredoc bodies, keeping each opener line. Linear in the text."""
+    lines = command.split("\n")
+    closers: Dict[str, List[int]] = {}
+    for number, text in enumerate(lines):
+        closing = CLOSER.match(text)
+        if closing:
+            closers.setdefault(closing.group(1), []).append(number)
+    kept: List[str] = []
+    number = 0
+    while number < len(lines):
+        line = lines[number]
+        kept.append(line)
+        number += 1
+        quoted = [found.span() for found in MASKED.finditer(line)]
+        opener = next((o for o in OPENER.finditer(line)
+                       if not any(a < o.start() < b for a, b in quoted)), None)
+        if opener is None or SHELLS.search(line):
+            continue
+        name, later = opener.group(2), closers.get(opener.group(2), [])
+        at = bisect.bisect_left(later, number)
+        if at < len(later):
+            kept.append(lines[later[at]].lstrip(" \t")[len(name):])
+            number = later[at] + 1
+    return "\n".join(kept)
+
+
 def strip_prose(command: str) -> str:
     """Drop heredoc bodies and quoted message text, keeping the command line."""
-    command = HEREDOC.sub(lambda found: found.group(0).split("\n", 1)[0], command)
-    return PROSE_ARG.sub(r'\1""', command)
+    return PROSE_ARG.sub(r'\1""', strip_heredocs(command))
 
 
 def in_worktree(path: str) -> bool:

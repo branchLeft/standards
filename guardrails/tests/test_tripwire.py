@@ -337,11 +337,14 @@ FILES: Dict[str, Tuple[str, List[str], List[str]]] = {
     ),
     "credential-file-read-tool": (
         "Read",
-        ["/Users/someone/.ssh/id_ed25519", "/Users/someone/.config/gh/hosts.yml"],
+        ["/Users/someone/.ssh/id_ed25519", "/Users/someone/.config/gh/hosts.yml", "/repo/.env"],
         [
             "/Users/someone/.ssh/id_ed25519.pub",
             "/Users/someone/.ssh/config",
-            "/repo/.env",
+            "/repo/.env.example",
+            "/repo/.env.test",
+            "/repo/test.pem.md",
+            "/repo/.github/workflows/.env.yml",
             "/repo/README.md",
         ],
     ),
@@ -556,8 +559,8 @@ class FireLog(unittest.TestCase):
 
 
 class Budget(unittest.TestCase):
-    ALLOWED_IMPORTS = {"__future__", "hashlib", "json", "os", "re", "stat", "sys", "time",
-                       "dataclasses", "typing"}
+    ALLOWED_IMPORTS = {"__future__", "bisect", "hashlib", "json", "os", "re", "stat", "sys",
+                       "time", "dataclasses", "typing"}
 
     def setUp(self) -> None:
         self.source = TRIPWIRE.read_text(encoding="utf-8")
@@ -663,6 +666,15 @@ class Prose(unittest.TestCase):
             ("cat <<'EOF' > notes.txt\nhi\nEOF\npulumi up", "pulumi-live-change"),
             ("git commit -m 'x'; pulumi up", "pulumi-live-change"),
             ("cat <<EOF\npulumi up", "pulumi-live-change"),  # no closing line: nothing is stripped
+            # Text the shell runs is a command, whatever it sits in.
+            ('git commit -m "$(pulumi up --yes)"', "pulumi-live-change"),
+            ('gh pr create --body "`gh pr merge 5`"', "merge-route"),
+            ('git commit -m "$(git push origin main)"', "git-push-default-branch"),
+            ("bash <<'EOF'\npulumi up\nEOF", "pulumi-live-change"),
+            ("cat <<'EOF' | bash\ngh pr merge 5\nEOF", "merge-route"),
+            # << inside quotes or arithmetic opens no heredoc.
+            ("echo '<<X'\npulumi up", "pulumi-live-change"),
+            ("echo $((1<<2))\npulumi up", "pulumi-live-change"),
         ):
             with self.subTest(command=command):
                 self.assertEqual(decide("Bash", command, self.rules), rule)
@@ -719,6 +731,9 @@ class Speed(unittest.TestCase):
             "22k repeats": "git push " * 22_000,
             "40k assignments": "\nA=b " * 40_000,
             "20k separators": "git push ;" * 20_000,
+            "50k unterminated heredocs": "cat <<A\n" * 50_000,
+            "50k heredoc openers on one line": "cat <<A " * 50_000,
+            "20k quoted bodies": "git commit -m \"a\" " * 20_000,
         }
         for name, text in cases.items():
             start = time.perf_counter()
