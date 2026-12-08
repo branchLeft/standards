@@ -115,9 +115,6 @@
     "content-safety": {
       "main.json": {
         "shape": "default-branch",
-        "set": {
-          "rules.pull_request.require_code_owner_review": false
-        },
         "checks": [
           {
             "context": "standards / Standards gates"
@@ -131,9 +128,6 @@
     "control-plane": {
       "main.json": {
         "shape": "default-branch",
-        "set": {
-          "rules.pull_request.require_code_owner_review": false
-        },
         "checks": [
           {
             "context": "standards / Standards gates"
