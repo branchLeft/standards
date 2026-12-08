@@ -63,10 +63,11 @@ run "CODEOWNERS owns what it should" python3 "$TOOLS/tests/codeowners_ownership.
 # and package manifest. Its mypy test runs where mypy is installed and says so
 # where it is not.
 run "guardrails tripwire tests" python3 -I -m unittest discover -s "$TOOLS/../guardrails/tests"
-# The ghost-platform release-tags payload covers every tag family that triggers
-# a signing workflow: red when any pattern or REPO-3 rule is removed.
+# Release-tags payloads (ghost-platform signing tags, shared-infra host tags):
+# red when a pattern or REPO-3 rule is removed or a bypass is added or unreadable.
 run "release_tag_patterns.py" python3 "$TOOLS/tests/release_tag_patterns.py" --self-test
-run "ghost-platform release tags cover every signing tag family" python3 "$TOOLS/tests/release_tag_patterns.py"
+run "ghost-platform release tags cover every signing tag family" python3 "$TOOLS/tests/release_tag_patterns.py" --profile ghost-platform
+run "shared-infra host release tags are creation-, update- and deletion-proof with no bypass" python3 "$TOOLS/tests/release_tag_patterns.py" --profile shared-infra --payload "$TOOLS/../templates/rulesets/shared-infra/release-tags.json"
 
 # ruleset-apply.sh must stop loudly when a live read hides bypass_actors (a
 # token without admin read). A stub gh stands in for the API: the listing finds
