@@ -1,0 +1,28 @@
+name: pr-hygiene
+
+# Advisory: nothing requires these contexts yet. No issues token is passed, so
+# names-issue checks the trailer's form only.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  merge_group:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  pr-hygiene:
+    # No pull request exists on a push, so there is nothing for these checks to read.
+    if: github.event_name != 'push'
+    # A newer push cancels an older run, so a slow old run cannot show a stale pass.
+    concurrency:
+      group: pr-hygiene-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@v1.6.0
