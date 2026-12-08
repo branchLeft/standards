@@ -21,6 +21,8 @@ from typing import Dict, List, Optional, Pattern, Tuple
 
 TABLE_NAME = "rules.json"
 FIRES_ENV = "BRANCHLEFT_HOOK_FIRES_FILE"
+MODE_ENV = "BRANCHLEFT_TRIPWIRE_MODE"  # unset or enforce: deny; observe: log and allow; else fail open
+ALLOWS_ENV = "BRANCHLEFT_TRIPWIRE_LOG_ALLOWS"  # "1": also log each allowed call (digest only)
 CLASSES = frozenset({"route-lesson", "irreversible", "live-system", "secret", "self-modification"})
 FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "Read"})
 TOOLS = FILE_TOOLS | {"Bash"}
@@ -165,19 +167,19 @@ def deny_output(rule: Rule, text: str) -> str:
     }})
 
 
-def log_fire(rule: Rule, tool: str, text: str, payload: object) -> None:
-    """Append one fire-log row. Every failure is swallowed: the log never changes a verdict."""
+def log_row(tool: str, text: str, payload: object, extra: Dict[str, object]) -> None:
+    """Append one fire-log row: a digest and a length, never the text. Failures are swallowed."""
     try:
         path = os.environ.get(FIRES_ENV, "")
         if not path:
             return
         row: Dict[str, object] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "key": "tripwire",
-            "module": "tripwire", "verdict": "deny", "rule": rule.id, "class": rule.kind,
-            "how": "run", "tool": tool,
+            "module": "tripwire", "how": "run", "tool": tool,
             "cmd_sha256": hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:12],
             "cmd_len": len(text),
         }
+        row.update(extra)
         if isinstance(payload, dict):
             for field in ("session_id", "agent_id"):
                 if isinstance(payload.get(field), str) and payload[field]:
@@ -197,6 +199,9 @@ def log_fire(rule: Rule, tool: str, text: str, payload: object) -> None:
 def main() -> int:
     try:
         sys.path.insert(0, HERE)  # -I leaves the script's directory off the path
+        mode = os.environ.get(MODE_ENV, "enforce")
+        if mode not in ("enforce", "observe"):
+            raise ValueError(f"{MODE_ENV} must be 'enforce' or 'observe', not {mode!r}")
         rules = load_table(os.path.join(HERE, TABLE_NAME))
         payload: object = json.loads(sys.stdin.read())
         tool, text = subject_of(payload)
@@ -205,10 +210,14 @@ def main() -> int:
         note = f"{type(err).__name__}: {err}".replace("\n", " ")
         sys.stderr.write(f"tripwire: NOT CHECKING this call, it is allowed ({note})\n")
         return 1
+    seen: Dict[str, object] = {"mode": "observe"} if mode == "observe" else {}
     if rule is not None:
-        sys.stdout.write(deny_output(rule, text))
-        sys.stdout.flush()
-        log_fire(rule, tool, text, payload)
+        if mode == "enforce":  # observe logs the match and prints no denial
+            sys.stdout.write(deny_output(rule, text))
+            sys.stdout.flush()
+        log_row(tool, text, payload, dict(seen, verdict="deny", rule=rule.id, **{"class": rule.kind}))
+    elif text and os.environ.get(ALLOWS_ENV) == "1":
+        log_row(tool, text, payload, dict(seen, allowed=True))
     return 0
 
 
