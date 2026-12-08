@@ -97,7 +97,8 @@ jobs:
           "$PY" -I -B "$CHANGED" plan | tee "$RUNNER_TEMP/changed-plan.txt"
           CH_MANIFEST=$(sed -n 's/^manifest sha256 for apply: //p' "$RUNNER_TEMP/changed-plan.txt")
           CH_SHA=$(/usr/bin/shasum -a 256 "$CHANGED" | cut -d' ' -f1)
-          sudo /bin/sh -c '/usr/bin/printf "%s  %s\n" "$1" "$2" | /usr/bin/shasum -a 256 -c - && exec "$3" -I -B "$2" apply --expect-manifest-sha256 "$4"' sh "$CH_SHA" "$CHANGED" "$PY" "$CH_MANIFEST"
+          sudo /bin/sh -c '/usr/bin/printf "%s  %s\n" "$1" "$2" | /usr/bin/shasum -a 256 -c - && exec "$3" -I -B "$2" apply --expect-manifest-sha256 "$4"' sh "$CH_SHA" "$CHANGED" "$PY" "$CH_MANIFEST" | tee "$RUNNER_TEMP/apply2.txt"
+          grep -q '^swap: exchanged in one atomic step' "$RUNNER_TEMP/apply2.txt"
           stat -f '%Su:%Sg %Sp %N' "$DEST" "$DEST.previous" "$DEST.previous"/*
           ls -la /usr/local/libexec
           if cmp -s "$DEST/rules.json" guardrails/rules.json; then echo "UNEXPECTED: the update did not change the table"; exit 1; fi

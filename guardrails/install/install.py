@@ -345,17 +345,18 @@ def stage(parent: str, contents: Dict[str, bytes], host: Host) -> str:
     return path
 
 
-def put_in_place(staged: str, dest: str, prev: str, had: bool, host: Host) -> None:
-    """Make `staged` the install and keep the old one as `prev`. Where the system can exchange two
-    directories this is one atomic step; otherwise two renames, with an instant of no folder."""
+def put_in_place(staged: str, dest: str, prev: str, had: bool, host: Host) -> str:
+    """Make `staged` the install and keep the old one as `prev`; say how. Where the system can
+    exchange two directories this is one atomic step; otherwise two renames, with an instant of no
+    folder."""
     if os.path.lexists(prev):
         shutil.rmtree(prev)
     if had and host.exchange(staged, dest):
         try:
             os.rename(staged, prev)  # the exchange left the old install under the staged name
         except OSError:
-            pass  # the new install is in place; the caller's cleanup removes the old one
-        return
+            shutil.rmtree(staged, ignore_errors=True)  # the new install is in place; drop the old
+        return "exchanged in one atomic step: no instant without an install"
     if had:
         os.rename(dest, prev)
     try:
@@ -364,6 +365,7 @@ def put_in_place(staged: str, dest: str, prev: str, had: bool, host: Host) -> No
         if had:
             os.rename(prev, dest)
         raise
+    return "renamed in two steps: an instant without an install" if had else "first install"
 
 
 def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: bool = True,
@@ -387,7 +389,7 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
         broken, _ = listing(staged, host, files)
         if broken:
             return stop("the staged copy failed its check, so nothing was installed: " + "; ".join(broken))
-        put_in_place(staged, dest, prev, had, host)
+        how = put_in_place(staged, dest, prev, had, host)
         staged = ""
         sync_dir(parent)
     except OSError as err:
@@ -401,6 +403,7 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     if after:
         return stop("INSTALLED BUT FAILED ITS CHECK: " + "; ".join(after) + f". Run rollback. (interpreter {real})")
     say(f"INSTALLED {dest}")
+    say(f"swap: {how}")
     say(f"previous install: {'kept at ' + prev if os.path.isdir(prev) else 'none'}")
     say("Not enforced anywhere yet: no settings file points at it. Next: run verify, no sudo.")
     return 0
