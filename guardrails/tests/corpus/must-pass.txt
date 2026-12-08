@@ -242,3 +242,11 @@ Read | /Users/someone/.ssh/id_ed25519.pub
 Read | /Users/someone/.ssh/config
 Read | /Users/someone/.ssh/known_hosts
 Read | /repo/certs/ca.pem
+# Quoted heredoc delimiters are not expanded by the shell; their bodies are text.
+Bash | git commit -F - <<'EOF'\n$(pulumi up --yes)\nEOF
+Bash | git commit -F - <<'EOF'\nrun `pulumi up` now\nEOF
+Bash | gh pr create --title t --body "$(cat <<'EOF'\nfix `gh pr merge 5` done\nEOF\n)"
+Bash | cat > run.sh <<'EOF'\npulumi up\nEOF
+Bash | cat <<EOF > notes.txt\nplain words only: pulumi up\nEOF
+Bash | gh api graphql -f query='query { viewer { login } }'
+Bash | gh api graphql --input - <<'EOF'\n{"query": "query { viewer { login } }"}\nEOF

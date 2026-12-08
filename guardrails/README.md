@@ -13,9 +13,10 @@ Two small pieces of reading are done, because without them honest text is refuse
 The stripping has limits, and the principle is that when it is unsure whether text is a message or a command, it treats it as a command, because a false refusal names the route and a miss does not:
 
 - A double-quoted argument holding `$(` or a backtick is not stripped, since the shell runs what is inside. A single-quoted argument is stripped, since the shell does not.
-- A heredoc body is kept when its opener line names `bash`, `sh`, `zsh`, `dash`, `ksh`, `eval` or `source` (including after a pipe on that line), since a shell runs it. A body fed to anything else, such as `python3 -`, is stripped, and a command in it passes.
+- A heredoc body is kept when its opener line names `bash`, `sh`, `zsh`, `dash`, `ksh`, `eval`, `source` or `graphql` (including after a pipe on that line), since a shell runs it, or `gh api graphql` sends it as the request. A file name such as `run.sh` does not count. A body fed to anything else, such as `python3 -`, is stripped, and a command in it passes.
+- A heredoc with an unquoted delimiter (`<<EOF`) is kept when its body holds `$(` or a backtick, since the shell expands those. The cure is to quote the delimiter (`<<'EOF'`), and a refusal that sees an unquoted delimiter says so.
 - A `<<` inside quotes or in `$((1<<2))` opens no heredoc. A heredoc with no closing line is not stripped.
-- Any other quoting or shell form is not understood: `bash -c "..."` and a command built in an interpreter pass, by design.
+- Any other quoting or shell form is not understood, and passes by design: `bash -c "..."`, a command built in an interpreter, an interpreter heredoc (`python3`, `perl`, `node`), a shell the list does not name (`. /dev/stdin`, `rbash`, `fish`), a here-string (`<<<`), and an opener inside a comment or a multi-line quote.
 
 Known gaps, left out because no pattern can be both cheap and precise: a bare `git push --force` pushes the current branch, which the command does not name, so the default-branch rule cannot tell it from a push of a feature branch; the pre-push shim and the rulesets stand behind it. A secret read through an interpreter, a symlink with an innocent name, or a variable that expands to a credential path also passes.
 
@@ -58,11 +59,11 @@ Leave a thing out rather than make a pattern clever. Not covered, on purpose: co
 
 ## The budget, and why
 
-`tripwire.py` is at most 250 lines including its docstring, the table at most 30 rules, standard library only, no shell tokenising, no recursion into other commands, Python 3.9. A test holds each limit. The limits are the design: a guard that tries to be completely sabotage-proof grows without end. A limit that fails the build forces the question "is this a barrier?" before a rule is added. A further test holds speed: a 200,000-character token, 10,000 newlines and other hostile text must each be answered within a second.
+`tripwire.py` is at most 250 lines including its docstring (a test also asks for headroom, 240), and `prose.py`, which reads quoted text and heredocs, at most 80, the table at most 30 rules, standard library only, no shell tokenising, no recursion into other commands, Python 3.9. A test holds each limit. The limits are the design: a guard that tries to be completely sabotage-proof grows without end. A limit that fails the build forces the question "is this a barrier?" before a rule is added. A further test holds speed: a 200,000-character token, 10,000 newlines and other hostile text must each be answered within a second.
 
 ## Fail open, loudly
 
-If the payload is unreadable, or the table is missing, unreadable or invalid, nothing was checked. The program then allows the call, prints one line on stderr, and exits 1, which the harness reports as a non-blocking hook error. It never exits 2, which would block every tool call. The reasoning: a tripwire that crashed must not stop all work, but a corrupt table must not look like a clean run. A log that cannot be written is silent and changes nothing else.
+If the payload is unreadable, or the table is missing, unreadable or invalid, nothing was checked. The program then allows the call, prints one line on stderr, and exits 1, which the harness reports as a non-blocking hook error. It never exits 2, which would block every tool call. The reasoning: a tripwire that crashed must not stop all work, but a corrupt table must not look like a clean run. A missing `prose.py` is the same: a Bash call fails open with the same one line. A log that cannot be written is silent and changes nothing else.
 
 Not verified: whether the agent, and not only the user, sees that stderr line. Until that is measured, treat the line as visible to the user's transcript only.
 
@@ -84,7 +85,7 @@ Set `BRANCHLEFT_HOOK_FIRES_FILE` to a file path to append one JSON row per refus
 
 ## Packaging
 
-`install/build_manifest.py --out DIR` copies the two run-time files into `DIR` and writes `DIR/MANIFEST.sha256` in `sha256sum` shape; `--check DIR` verifies a package. Installing the package into a root-owned directory, and pointing a settings file at it, are separate owner steps.
+`install/build_manifest.py --out DIR` copies the three run-time files (`tripwire.py`, `prose.py`, `rules.json`) into `DIR` and writes `DIR/MANIFEST.sha256` in `sha256sum` shape; `--check DIR` verifies a package. Installing the package into a root-owned directory, and pointing a settings file at it, are separate owner steps.
 
 ## Tests and the type check
 

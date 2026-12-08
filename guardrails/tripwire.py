@@ -9,7 +9,6 @@ Limits, held by a test: 250 lines, 30 rules, standard library, Python 3.9.
 
 from __future__ import annotations
 
-import bisect
 import hashlib
 import json
 import os
@@ -29,13 +28,9 @@ MAX_RULES = 30
 MAX_MESSAGE = 400
 RULE_KEYS = frozenset("id enabled tools pattern unless message barrier class worktree_ok".split())
 FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
-# Prose is not a command: a heredoc body, and the text of -m/--body/--title. When unsure, it is
-# a command: a double-quoted text holding $( or a backtick, and a body fed to a shell, stay.
-OPENER = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1")
-MASKED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$\(\([^)]*\)\)""")
-SHELLS = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source)\b")
-CLOSER = re.compile(r"[ \t]*(\w+)")
-PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\$`]|\\.)*"|'[^']*')""")
+HERE = os.path.dirname(os.path.abspath(__file__))  # the table and prose.py sit here
+UNQUOTED_HEREDOC = re.compile(r"<<-?[ \t]*\w")
+HINT = " If this text is in a heredoc, quote its delimiter (<<'EOF') so the shell does not run it."
 
 
 class TableError(Exception):
@@ -133,38 +128,6 @@ def subject_of(payload: object) -> Tuple[str, str]:
     return tool, text
 
 
-def strip_heredocs(command: str) -> str:
-    """Drop heredoc bodies, keeping each opener line. Linear in the text."""
-    lines = command.split("\n")
-    closers: Dict[str, List[int]] = {}
-    for number, text in enumerate(lines):
-        closing = CLOSER.match(text)
-        if closing:
-            closers.setdefault(closing.group(1), []).append(number)
-    kept: List[str] = []
-    number = 0
-    while number < len(lines):
-        line = lines[number]
-        kept.append(line)
-        number += 1
-        quoted = [found.span() for found in MASKED.finditer(line)]
-        opener = next((o for o in OPENER.finditer(line)
-                       if not any(a < o.start() < b for a, b in quoted)), None)
-        if opener is None or SHELLS.search(line):
-            continue
-        name, later = opener.group(2), closers.get(opener.group(2), [])
-        at = bisect.bisect_left(later, number)
-        if at < len(later):
-            kept.append(lines[later[at]].lstrip(" \t")[len(name):])
-            number = later[at] + 1
-    return "\n".join(kept)
-
-
-def strip_prose(command: str) -> str:
-    """Drop heredoc bodies and quoted message text, keeping the command line."""
-    return PROSE_ARG.sub(r'\1""', strip_heredocs(command))
-
-
 def in_worktree(path: str) -> bool:
     """True when `path` sits in a linked worktree (its checkout's .git is a file)."""
     here = os.path.dirname(os.path.realpath(path))
@@ -179,7 +142,11 @@ def in_worktree(path: str) -> bool:
 
 def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
     """The first enabled rule that reads this tool, matches, and is not cleared."""
-    seen = strip_prose(text) if tool == "Bash" else text
+    seen = text
+    if tool == "Bash":
+        from prose import strip_prose  # beside this file; if it is missing, main fails open
+
+        seen = strip_prose(text)
     for rule in rules:
         if rule.enabled and tool in rule.tools and rule.pattern.search(seen):
             if rule.unless is not None and rule.unless.search(seen):
@@ -189,11 +156,12 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
     return None
 
 
-def deny_output(rule: Rule) -> str:
+def deny_output(rule: Rule, text: str) -> str:
+    hint = HINT if UNQUOTED_HEREDOC.search(text) else ""
     return json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": f"{rule.message} (tripwire rule {rule.id})",
+        "permissionDecisionReason": f"{rule.message} (tripwire rule {rule.id}){hint}",
     }})
 
 
@@ -228,8 +196,8 @@ def log_fire(rule: Rule, tool: str, text: str, payload: object) -> None:
 
 def main() -> int:
     try:
-        table = os.path.join(os.path.dirname(os.path.abspath(__file__)), TABLE_NAME)
-        rules = load_table(table)
+        sys.path.insert(0, HERE)  # -I leaves the script's directory off the path
+        rules = load_table(os.path.join(HERE, TABLE_NAME))
         payload: object = json.loads(sys.stdin.read())
         tool, text = subject_of(payload)
         rule = first_match(rules, tool, text) if text else None
@@ -238,7 +206,7 @@ def main() -> int:
         sys.stderr.write(f"tripwire: NOT CHECKING this call, it is allowed ({note})\n")
         return 1
     if rule is not None:
-        sys.stdout.write(deny_output(rule))
+        sys.stdout.write(deny_output(rule, text))
         sys.stdout.flush()
         log_fire(rule, tool, text, payload)
     return 0

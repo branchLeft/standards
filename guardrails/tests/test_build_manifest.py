@@ -43,7 +43,7 @@ class Manifest(unittest.TestCase):
                 self.assertEqual(digest, hashlib.sha256(source).hexdigest())
 
     def test_the_install_files_are_the_program_and_its_table(self) -> None:
-        self.assertEqual(sorted(build_manifest.INSTALL_FILES), ["rules.json", "tripwire.py"])
+        self.assertEqual(sorted(build_manifest.INSTALL_FILES), ["prose.py", "rules.json", "tripwire.py"])
         for name in build_manifest.INSTALL_FILES:
             self.assertTrue((build_manifest.SOURCE / name).is_file(), name)
 

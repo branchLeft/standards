@@ -23,6 +23,7 @@ sys.path.insert(0, str(GUARDRAILS))
 import tripwire  # noqa: E402
 
 TRIPWIRE = GUARDRAILS / "tripwire.py"
+PROSE = GUARDRAILS / "prose.py"
 TABLE = GUARDRAILS / "rules.json"
 CORPUS = Path(__file__).resolve().parent / "corpus"
 PY39 = (3, 9)
@@ -496,6 +497,27 @@ class Runner(unittest.TestCase):
                     self.assertEqual((done.returncode, done.stdout), (1, ""))
                     self.assertEqual(len(done.stderr.strip().splitlines()), 1)
 
+    def test_the_installed_files_work_alone_and_a_missing_reader_fails_open(self) -> None:
+        for name, files, want in (("all three", ("tripwire.py", "prose.py", "rules.json"), 0),
+                                  ("no prose.py", ("tripwire.py", "rules.json"), 1)):
+            with self.subTest(copy=name), tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+                for file in files:
+                    (Path(tmp) / file).write_text((GUARDRAILS / file).read_text(encoding="utf-8"),
+                                                  encoding="utf-8")
+                done = run_hook(bash("pulumi up"), directory=Path(tmp))
+                self.assertEqual(done.returncode, want)
+                if want:
+                    self.assertEqual((done.stdout, len(done.stderr.strip().splitlines())), ("", 1))
+                else:
+                    self.assertIn("pulumi-live-change", done.stdout)
+
+    def test_a_refusal_of_unquoted_heredoc_text_says_to_quote_the_delimiter(self) -> None:
+        hint = "quote its delimiter"
+        unquoted = run_hook(bash("git commit -F - <<EOF\nrun `pulumi up` now\nEOF"))
+        self.assertIn(hint, json.loads(unquoted.stdout)["hookSpecificOutput"]["permissionDecisionReason"])
+        plain = run_hook(bash("pulumi up"))
+        self.assertNotIn(hint, plain.stdout)
+
     def test_a_table_that_breaks_a_limit_is_refused_on_load(self) -> None:
         good = json.loads(TABLE.read_text(encoding="utf-8"))
         rule = good["rules"][0]
@@ -564,10 +586,14 @@ class Budget(unittest.TestCase):
 
     def setUp(self) -> None:
         self.source = TRIPWIRE.read_text(encoding="utf-8")
-        self.tree = ast.parse(self.source, feature_version=PY39)  # a match statement fails here
+        # A match statement fails to parse here. Every check below reads both run-time modules.
+        self.trees = [ast.parse(path.read_text(encoding="utf-8"), feature_version=PY39)
+                      for path in (TRIPWIRE, PROSE)]
 
     def test_the_program_is_at_most_250_lines_with_its_docstring(self) -> None:
         self.assertLessEqual(len(self.source.splitlines()), 250)
+        self.assertLessEqual(len(PROSE.read_text(encoding="utf-8").splitlines()), 80)
+        self.assertLessEqual(len(self.source.splitlines()), 240, "keep headroom under the limit")
 
     def test_the_table_has_at_most_30_rules(self) -> None:
         rules = json.loads(TABLE.read_text(encoding="utf-8"))["rules"]
@@ -576,34 +602,38 @@ class Budget(unittest.TestCase):
 
     def test_it_imports_only_the_standard_library_it_needs(self) -> None:
         names: Set[str] = set()
-        for node in ast.walk(self.tree):
-            if isinstance(node, ast.Import):
-                names.update(alias.name.split(".")[0] for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names.add(node.module.split(".")[0])
-        self.assertEqual(names - self.ALLOWED_IMPORTS, set())  # no shlex, subprocess, tokenize
+        for tree in self.trees:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names.update(alias.name.split(".")[0] for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    names.add(node.module.split(".")[0])
+        # prose is this program's own sibling module; shlex, subprocess, tokenize are not allowed.
+        self.assertEqual(names - self.ALLOWED_IMPORTS - {"prose"}, set())
 
     def test_it_never_calls_itself_or_evaluates_text(self) -> None:
-        for node in ast.walk(self.tree):
-            if isinstance(node, ast.FunctionDef):
-                calls = {c.func.id for c in ast.walk(node)
-                         if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-                self.assertNotIn(node.name, calls, f"{node.name} recurses")
-                self.assertFalse(calls & {"eval", "exec", "compile"}, node.name)
+        for tree in self.trees:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef):
+                    calls = {c.func.id for c in ast.walk(node)
+                             if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+                    self.assertNotIn(node.name, calls, f"{node.name} recurses")
+                    self.assertFalse(calls & {"eval", "exec", "compile"}, node.name)
 
     def test_no_union_operator_in_an_annotation(self) -> None:
         # `X | Y` in an annotation fails on 3.9 unless it is a string.
-        for node in ast.walk(self.tree):
-            notes: List[Optional[ast.expr]] = []
-            if isinstance(node, ast.arg):
-                notes.append(node.annotation)
-            elif isinstance(node, ast.FunctionDef):
-                notes.append(node.returns)
-            elif isinstance(node, ast.AnnAssign):
-                notes.append(node.annotation)
-            for note in notes:
-                for part in ast.walk(note) if note is not None else []:
-                    self.assertFalse(isinstance(part, ast.BinOp) and isinstance(part.op, ast.BitOr))
+        for tree in self.trees:
+            for node in ast.walk(tree):
+                notes: List[Optional[ast.expr]] = []
+                if isinstance(node, ast.arg):
+                    notes.append(node.annotation)
+                elif isinstance(node, ast.FunctionDef):
+                    notes.append(node.returns)
+                elif isinstance(node, ast.AnnAssign):
+                    notes.append(node.annotation)
+                for note in notes:
+                    for part in ast.walk(note) if note is not None else []:
+                        self.assertFalse(isinstance(part, ast.BinOp) and isinstance(part.op, ast.BitOr))
 
     def test_shipped_files_name_no_work_item_and_no_address(self) -> None:
         for path in GUARDRAILS.rglob("*"):
@@ -657,6 +687,10 @@ class Prose(unittest.TestCase):
             "cat <<EOF > notes.txt\ngh pr merge 1\nEOF",
             "gh pr create --title t --body \"line\npulumi up\"",
             "git commit -m 'sudo -n x'",
+            # A quoted delimiter is not expanded; run.sh is a file name, not a shell.
+            "git commit -F - <<'EOF'\n$(pulumi up --yes)\nrun `pulumi up` now\nEOF",
+            "cat > run.sh <<'EOF'\npulumi up\nEOF",
+            "cat <<EOF > notes.txt\nplain words, no substitution: pulumi up\nEOF",
         ):
             with self.subTest(command=command):
                 self.assertIsNone(decide("Bash", command, self.rules))
@@ -675,6 +709,13 @@ class Prose(unittest.TestCase):
             # << inside quotes or arithmetic opens no heredoc.
             ("echo '<<X'\npulumi up", "pulumi-live-change"),
             ("echo $((1<<2))\npulumi up", "pulumi-live-change"),
+            # An unquoted delimiter: the shell expands $( ) and backticks in the body.
+            ("git commit -F - <<EOF\n$(pulumi up --yes)\nEOF", "pulumi-live-change"),
+            ("git commit -F - <<EOF\nrun `pulumi up` now\nEOF", "pulumi-live-change"),
+            ('gh pr create --title t --body "$(cat <<EOF\nfix `gh pr merge 5` done\nEOF\n)"',
+             "merge-route"),
+            ("gh api graphql --input - <<'EOF'\n{\"query\": \"mutation { mergePullRequest(input: {}) "
+             "{ clientMutationId } }\"}\nEOF", "merge-route"),
         ):
             with self.subTest(command=command):
                 self.assertEqual(decide("Bash", command, self.rules), rule)
@@ -733,6 +774,7 @@ class Speed(unittest.TestCase):
             "20k separators": "git push ;" * 20_000,
             "50k unterminated heredocs": "cat <<A\n" * 50_000,
             "50k heredoc openers on one line": "cat <<A " * 50_000,
+            "50k openers closed far away": "cat <<A\n" * 50_000 + "$(x)\nA\n",
             "20k quoted bodies": "git commit -m \"a\" " * 20_000,
         }
         for name, text in cases.items():
@@ -758,7 +800,8 @@ class TypeCheck(unittest.TestCase):
         env = dict(os.environ, MYPYPATH=f"{GUARDRAILS}:{GUARDRAILS / 'install'}")
         done = subprocess.run(
             [python, "-m", "mypy", "--strict", "--disallow-any-explicit", "--python-version", "3.10",
-             "--explicit-package-bases", str(TRIPWIRE), str(GUARDRAILS / "install" / "build_manifest.py"),
+             "--explicit-package-bases", str(TRIPWIRE), str(PROSE),
+             str(GUARDRAILS / "install" / "build_manifest.py"),
              str(Path(__file__)), str(Path(__file__).with_name("test_build_manifest.py"))],
             capture_output=True, text=True, env=env, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

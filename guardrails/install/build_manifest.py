@@ -8,7 +8,7 @@
 The manifest is `sha256sum` output, `<64 hex digits>  <name>`, one line per file,
 sorted in C order, never listing itself: the shape the runbook wrapper's install
 verifies, so the owner can compare it by eye with `shasum -a 256` of the files.
-Only the files the hook needs at run time are installed: the program and its table.
+Only the files the hook needs at run time are installed: the program, its text reader and its table.
 Nothing here installs anything; the install is the owner's step.
 """
 
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-INSTALL_FILES = ("tripwire.py", "rules.json")
+INSTALL_FILES = ("tripwire.py", "prose.py", "rules.json")
 MANIFEST_NAME = "MANIFEST.sha256"
 LINE_RE = re.compile(r"^([0-9a-f]{64})  ([A-Za-z0-9._/-]+)$")
 SOURCE = Path(__file__).resolve().parent.parent
