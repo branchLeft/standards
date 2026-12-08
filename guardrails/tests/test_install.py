@@ -887,6 +887,141 @@ class Interpreter(unittest.TestCase):
             self.assertIn("symbolic link", problems[0])
 
 
+ROOTS_OWN_GROUPS = [0, 1, 2, 3, 4, 5, 8, 9, 12, 20, 29, 61, 80, 33, 98, 100, 204, 250, 395, 398, 399, 400]
+INTERPRETER = install.CLT_PYTHON
+# What the owner's Mac reports for the path above (owner, group, mode), read with stat on 8 Dec.
+OWNERS_MAC: Dict[str, Tuple[int, int]] = {
+    "/Library": (0o40755, 0),
+    "/Library/Developer": (0o40775, 0),
+    "/Library/Developer/CommandLineTools": (0o40775, 0),
+    "/Library/Developer/CommandLineTools/Library": (0o40755, 0),
+    INTERPRETER: (0o100755, 0),
+}
+
+
+def fake_stat(mode: int, uid: int = 0, gid: int = 0) -> os.stat_result:
+    return os.stat_result((mode, 0, 0, 1, uid, gid, 0, 0, 0, 0))
+
+
+@contextlib.contextmanager
+def sudo_on_a_mac(user_groups: Optional[List[int]] = None, wheel_members: Optional[List[str]] = None,
+                  as_root: bool = True) -> Iterator[None]:
+    """The directory service as macOS answers it for a user (alice) who ran sudo: root's own groups
+    include wheel; wheel's only member is root unless `wheel_members` says more."""
+    users = {"root": 0, "alice": 501, "bob": 502}
+    members = ["root"] if wheel_members is None else wheel_members
+    ours = [20, 80] if user_groups is None else user_groups
+
+    def getpwnam(name: str) -> types.SimpleNamespace:
+        if name not in users:
+            raise KeyError(name)
+        return types.SimpleNamespace(pw_name=name, pw_uid=users[name], pw_gid=20 if name != "root" else 0)
+
+    accounts = [getpwnam("root"), getpwnam("alice")] + [getpwnam(m) for m in members if m in users and m != "root"]
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch("os.getuid", return_value=0 if as_root else 501))
+        stack.enter_context(mock.patch("os.getgroups", return_value=ROOTS_OWN_GROUPS if as_root else ours))
+        stack.enter_context(mock.patch("os.getgrouplist", return_value=ours))
+        stack.enter_context(mock.patch.dict(os.environ, {"SUDO_USER": "alice"} if as_root else {}))
+        stack.enter_context(mock.patch("pwd.getpwnam", side_effect=getpwnam))
+        stack.enter_context(mock.patch("pwd.getpwall", return_value=accounts))
+        stack.enter_context(mock.patch("grp.getgrgid", return_value=types.SimpleNamespace(
+            gr_name="wheel", gr_gid=0, gr_mem=members)))
+        yield
+
+
+class GroupWrite(unittest.TestCase):
+    """The rule: root's own group (wheel, gid 0) may have write on an entry, because its members are
+    root's equals; no other group, no one else, and not when the person who ran sudo is in wheel."""
+
+    def verdict(self, mode: int, uid: int = 0, gid: int = 0) -> Optional[str]:
+        return install.hole(fake_stat(mode, uid, gid), install.Host())
+
+    def test_a_folder_root_wheel_0775_is_allowed_to_root_run_by_sudo(self) -> None:
+        with sudo_on_a_mac():
+            self.assertIsNone(self.verdict(0o40775, 0, 0))
+
+    def test_a_folder_root_admin_0775_is_refused(self) -> None:
+        with sudo_on_a_mac():
+            why = self.verdict(0o40775, 0, 80)
+        self.assertIsNotNone(why)
+        self.assertIn("group 80", str(why))
+
+    def test_world_writable_is_refused_whatever_the_group(self) -> None:
+        with sudo_on_a_mac():
+            for mode, gid in ((0o40777, 0), (0o40757, 0), (0o40777, 80), (0o40702, 0)):
+                with self.subTest(mode=oct(mode), gid=gid):
+                    self.assertIn("everyone", str(self.verdict(mode, 0, gid)))
+
+    def test_an_owner_who_is_not_root_is_refused_whatever_the_mode(self) -> None:
+        with sudo_on_a_mac():
+            for mode in (0o40775, 0o40755, 0o40700):
+                with self.subTest(mode=oct(mode)):
+                    self.assertIn("not root", str(self.verdict(mode, 501, 0)))
+
+    def test_closed_to_groups_is_allowed_for_any_group(self) -> None:
+        with sudo_on_a_mac():
+            for gid in (0, 20, 80):
+                with self.subTest(gid=gid):
+                    self.assertIsNone(self.verdict(0o40755, 0, gid))
+
+    def test_wheel_write_is_refused_when_the_person_who_ran_sudo_is_in_wheel(self) -> None:
+        with sudo_on_a_mac(user_groups=[0, 20, 80]):
+            self.assertIn("group 0", str(self.verdict(0o40775, 0, 0)))
+
+    def test_wheel_write_is_refused_when_wheel_has_a_member_other_than_root(self) -> None:
+        with sudo_on_a_mac(wheel_members=["root", "bob"]):
+            why = str(self.verdict(0o40775, 0, 0))
+        self.assertIn("group 0", why)
+        self.assertIn("bob", why)
+
+    def test_wheel_write_is_refused_when_an_account_has_wheel_as_its_primary_group(self) -> None:
+        with sudo_on_a_mac():
+            account = types.SimpleNamespace(pw_name="bob", pw_uid=502, pw_gid=0)
+            with mock.patch("pwd.getpwall", return_value=[types.SimpleNamespace(pw_name="root", pw_uid=0, pw_gid=0),
+                                                          account]):
+                self.assertIn("bob", str(self.verdict(0o40775, 0, 0)))
+
+    def test_wheel_write_is_refused_when_wheel_cannot_be_read(self) -> None:
+        with sudo_on_a_mac(), mock.patch("grp.getgrgid", side_effect=KeyError(0)):
+            self.assertIn("group 0", str(self.verdict(0o40775, 0, 0)))
+
+    def test_run_as_root_the_groups_that_count_are_the_users_never_roots_own(self) -> None:
+        with sudo_on_a_mac(user_groups=[20, 80]):
+            self.assertEqual(install.invoking_groups(), [20, 80])
+        with sudo_on_a_mac(user_groups=[0, 20]):
+            self.assertEqual(install.invoking_groups(), [0, 20])
+
+    def test_run_as_a_plain_user_the_groups_that_count_are_that_users(self) -> None:
+        with sudo_on_a_mac(user_groups=[20, 80], as_root=False):
+            self.assertEqual(install.invoking_groups(), [20, 80])
+            self.assertIsNone(self.verdict(0o40775, 0, 0))
+        with sudo_on_a_mac(user_groups=[20, 0], as_root=False):
+            self.assertIn("group 0", str(self.verdict(0o40775, 0, 0)))
+
+    def lstat_of(self, modes: Dict[str, Tuple[int, int]]) -> Callable[[str], os.stat_result]:
+        def lstat(path: str) -> os.stat_result:
+            if path in modes:
+                return fake_stat(modes[path][0], 0, modes[path][1])
+            if path == "/" or path.startswith("/Library"):
+                return fake_stat(0o40755, 0, 0)
+            raise FileNotFoundError(path)
+        return lstat
+
+    def test_the_owners_exact_interpreter_path_passes_as_root_run_by_sudo(self) -> None:
+        with sudo_on_a_mac(), mock.patch("os.lstat", side_effect=self.lstat_of(OWNERS_MAC)):
+            self.assertEqual(install.chain_problems(INTERPRETER, install.Host()), [])
+
+    def test_the_same_path_is_refused_when_a_folder_on_it_is_group_writable_by_admin(self) -> None:
+        for folder in ("/Library/Developer", "/Library/Developer/CommandLineTools"):
+            modes = dict(OWNERS_MAC, **{folder: (0o40775, 80)})
+            with self.subTest(folder=folder), sudo_on_a_mac(), \
+                    mock.patch("os.lstat", side_effect=self.lstat_of(modes)):
+                problems = install.chain_problems(INTERPRETER, install.Host())
+                self.assertEqual(len(problems), 1)
+                self.assertIn(f"{folder} writable by group 80", problems[0])
+
+
 class Housekeeping(unittest.TestCase):
     def test_the_installer_and_the_manifest_builder_agree_on_what_is_installed(self) -> None:
         self.assertEqual(install.INSTALL_FILES, build_manifest.INSTALL_FILES)
