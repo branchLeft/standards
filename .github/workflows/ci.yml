@@ -46,6 +46,16 @@ jobs:
       - name: Unit tests
         run: pnpm test:unit
 
+      # The guardrails tests run mypy --strict and fail, not skip, when CI has no
+      # mypy. The install is hash-locked, so it is the same mypy on every run.
+      - name: Install mypy for the guardrails typecheck
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/guardrails-mypy"
+          "$RUNNER_TEMP/guardrails-mypy/bin/pip" install --quiet --require-hashes \
+            -r guardrails/typecheck-requirements.txt
+          echo "GUARDRAILS_MYPY_PYTHON=$RUNNER_TEMP/guardrails-mypy/bin/python" >> "$GITHUB_ENV"
+
       - name: Shell and gate self-tests
         run: |
           set -euo pipefail

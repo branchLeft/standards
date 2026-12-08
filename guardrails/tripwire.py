@@ -1,32 +1,10 @@
 #!/usr/bin/env python3
 """Tripwire: a PreToolUse hook that catches an honest mistake and names the route.
 
-A tripwire is not a barrier. The barrier is a permission the session does not
-hold (a ruleset, an App scope, a root-owned wrapper); a nightly ledger finds what
-gets past. This program only reads one tool call, compares its raw command string
-(or, for Write and Edit, its file path) with the rules in `rules.json` beside it,
-and on the first match refuses with that rule's message, which holds the right
-route. Rephrasing passes it, on purpose. It never parses shell, follows quoting,
-wrappers, aliases or encodings, or looks inside `bash -c`, `eval` or an
-interpreter: a rule that chases those becomes the thing that gets out of hand.
-
-Protocol, the dispatcher's own: the PreToolUse JSON arrives on stdin; a refusal is
-`{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision":
-"deny", "permissionDecisionReason": ...}}` on stdout with exit 0; an allow is an
-empty stdout with exit 0.
-
-Fail open, loudly. A bad payload or a missing, unreadable or invalid table means
-nothing was checked: the call is allowed, one line on stderr says so, and the exit
-is 1, which the harness reports as a non-blocking hook error. Exit 2 would block
-every tool call and is never used. A tripwire that crashed must not stop all work,
-but a corrupt table must not look like a clean run either.
-
-Fire log: when BRANCHLEFT_HOOK_FIRES_FILE names a file, one row per refusal is
-appended, in match_log.py's shape (a digest and a length, never the text). Unset
-or empty turns it off. A log that cannot be written changes nothing else.
-
-Limits, held by a test: at most 250 lines here, at most 30 rules, standard library
-only, Python 3.9 (/usr/bin/python3), mypy --strict clean.
+Reads one tool call, matches its raw command (or file path) against `rules.json`
+beside it, and on the first match denies with that rule's message. It is not a
+barrier and never parses shell. Protocol and fail-open choice: README.md.
+Limits, held by a test: 250 lines, 30 rules, standard library, Python 3.9.
 """
 
 from __future__ import annotations
@@ -44,12 +22,17 @@ from typing import Dict, List, Optional, Pattern, Tuple
 TABLE_NAME = "rules.json"
 FIRES_ENV = "BRANCHLEFT_HOOK_FIRES_FILE"
 CLASSES = frozenset({"route-lesson", "irreversible", "live-system", "secret", "self-modification"})
-FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
+FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "Read"})
 TOOLS = FILE_TOOLS | {"Bash"}
 MAX_RULES = 30
 MAX_MESSAGE = 400
-RULE_KEYS = frozenset({"id", "enabled", "tools", "pattern", "unless", "message", "barrier", "class"})
+RULE_KEYS = frozenset(
+    {"id", "enabled", "tools", "pattern", "unless", "message", "barrier", "class", "worktree_ok"}
+)
 FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
+# Quoted prose is not a command: a heredoc body, and the text of -m/--body/--title.
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2\b", re.S)
+PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\]|\\.)*"|'[^']*')""")
 
 
 class TableError(Exception):
@@ -66,6 +49,7 @@ class Rule:
     message: str
     barrier: str
     enabled: bool
+    worktree_ok: bool = False
 
 
 def _text(item: Dict[str, object], key: str, where: str) -> str:
@@ -107,6 +91,7 @@ def _rule(item: object, fragments: Dict[str, str], route: str, seen: List[str]) 
         _compile(_text(item, "pattern", where), fragments, where),
         _compile(unless, fragments, where) if isinstance(unless, str) else None,
         message, _text(item, "barrier", where), item.get("enabled", True) is True,
+        item.get("worktree_ok", False) is True,
     )
 
 
@@ -145,11 +130,32 @@ def subject_of(payload: object) -> Tuple[str, str]:
     return tool, text
 
 
+def strip_prose(command: str) -> str:
+    """Drop heredoc bodies and quoted message text, keeping the command line."""
+    command = HEREDOC.sub(lambda found: found.group(0).split("\n", 1)[0], command)
+    return PROSE_ARG.sub(r'\1""', command)
+
+
+def in_worktree(path: str) -> bool:
+    """True when `path` sits in a linked worktree (its checkout's .git is a file)."""
+    here = os.path.dirname(os.path.realpath(path))
+    while True:
+        marker = os.path.join(here, ".git")
+        if os.path.exists(marker):
+            return os.path.isfile(marker)
+        if os.path.dirname(here) == here:
+            return False
+        here = os.path.dirname(here)
+
+
 def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
     """The first enabled rule that reads this tool, matches, and is not cleared."""
+    seen = strip_prose(text) if tool == "Bash" else text
     for rule in rules:
-        if rule.enabled and tool in rule.tools and rule.pattern.search(text):
-            if rule.unless is None or not rule.unless.search(text):
+        if rule.enabled and tool in rule.tools and rule.pattern.search(seen):
+            if rule.unless is not None and rule.unless.search(seen):
+                continue
+            if not (rule.worktree_ok and in_worktree(text)):
                 return rule
     return None
 
