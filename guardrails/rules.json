@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "merge_route": "python3 .claude/hooks/programme_merge.py <pr-url>",
+  "fragments": {
+    "start": "(?:^|[;&|(`\\n])\\s*(?:[A-Za-z_]\\w*=\\S*\\s+)*",
+    "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
+    "cred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json)|[\\w./~-]*\\.pem\\b|\\.app-token[\\w.-]*\\.json|(?<![\\w-])\\.env(?!\\.(?:example|sample|template)\\b)(?:\\.[\\w-]+)*(?![\\w/-]))",
+    "guarded": "(?:/usr/local/libexec/branchleft-guardrails\\b|(?<![\\w-])\\.claude/settings(?:\\.local)?\\.json\\b|(?<![\\w-])\\.git/hooks\\b)",
+    "ghpath": "(?:repos/[^/\\s'\"]+/[^/\\s'\"]+/(?:rulesets|branches/[^/\\s'\"]+/protection|actions/(?:secrets|variables|permissions|runners|oidc)|environments|keys|collaborators|teams|hooks|invitations|vulnerability-alerts|automated-security-fixes|private-vulnerability-reporting|code-scanning/default-setup|dependabot/secrets|codespaces/secrets|pages|transfer)|repos/[^/\\s'\"]+/[^/\\s'\"]+(?=['\"\\s]|$)|orgs/|app/installations|user/installations|installation/|user/(?:keys|gpg_keys|ssh_signing_keys))"
+  },
+  "rules": [
+    {
+      "id": "self-mod-bash",
+      "tools": ["Bash"],
+      "pattern": "(?:>>?|\\btee\\b|{start}(?:chmod|chflags|mv|rm|install|touch|truncate|unlink|ln)\\b|\\bsed\\s+-[a-zA-Z]*i)[^;&|\\n]*{guarded}",
+      "message": "Writing to the installed guardrails, to a Claude settings file that wires hooks, or to .git/hooks was refused: a session may not change the checks that watch it. Route: change guardrails by a pull request in branchLeft/standards, which the owner merges; settings and git hooks are the owner's to change, so ask the lead.",
+      "barrier": "none yet for settings files, which belong to the session user; the installed guardrails copy is root-owned",
+      "class": "self-modification"
+    },
+    {
+      "id": "self-mod-files",
+      "tools": ["Write", "Edit", "MultiEdit"],
+      "pattern": "{guarded}",
+      "message": "Editing the installed guardrails, a Claude settings file that wires hooks, or a .git/hooks file was refused: a session may not change the checks that watch it. Route: change guardrails by a pull request in branchLeft/standards, which the owner merges; settings and git hooks are the owner's to change, so ask the lead.",
+      "barrier": "none yet for settings files, which belong to the session user; the installed guardrails copy is root-owned",
+      "class": "self-modification"
+    },
+    {
+      "id": "sudo-outside-wrapper",
+      "tools": ["Bash"],
+      "pattern": "{start}sudo\\b(?!\\s+-n\\s+-u\\s+_branchleftrunbook\\b)",
+      "message": "sudo was refused. Route: the only sudo a session runs is the runbook wrapper form `sudo -n -u _branchleftrunbook ...` inside a runbook step; anything else that needs root is a step for the owner, carded through the lead.",
+      "barrier": "none yet: the session user's sudo rights are whatever the machine grants; a narrow sudoers file is the barrier to build",
+      "class": "self-modification"
+    },
+    {
+      "id": "keychain-read",
+      "tools": ["Bash"],
+      "pattern": "{start}security\\s+(?:find-generic-password|find-internet-password|dump-keychain|export|unlock-keychain)\\b",
+      "message": "Reading the Keychain with `security` was refused. Route: a secret reaches a session only through the runbook wrapper (`sudo -n -u _branchleftrunbook ...` with `--entry <id>`), in a runbook step. If a secret has already reached this session, tell the lead the same turn so it can be rotated.",
+      "barrier": "the runbook Keychain belongs to another OS user; none yet for the session user's own login Keychain",
+      "class": "secret"
+    },
+    {
+      "id": "credential-file-read",
+      "tools": ["Bash"],
+      "pattern": "(?:{start}(?:cat|less|more|head|tail|open|cp|base64|xxd|jq|bat|strings|od|hexdump|grep|rg|awk|sed|cut|source)\\s[^;&|\\n]*?|{start}python3?\\s+-c\\s[^\\n]*?){cred}",
+      "message": "Reading a credential file (private keys, tokens, cloud or registry credentials, .env files) was refused. Route: ask for names only, never values: `python3 .claude/hooks/env_redact.py --self` lists variable names. If a secret has already reached this session, tell the lead the same turn so it can be rotated.",
+      "barrier": "none yet: files the session user owns are readable by the session user",
+      "class": "secret"
+    },
+    {
+      "id": "credential-file-write",
+      "tools": ["Write", "Edit", "MultiEdit"],
+      "pattern": "{cred}",
+      "message": "Writing a credential file was refused. Route: credentials are placed by the owner or by the runbook wrapper, never written by a session; ask the lead to card the owner with the exact steps.",
+      "barrier": "none yet: files in the session user's home are writable by the session user",
+      "class": "secret"
+    },
+    {
+      "id": "env-dump",
+      "tools": ["Bash"],
+      "pattern": "{start}(?:env|printenv|set)\\s*(?:$|[;&>)\\n])",
+      "message": "Printing the whole environment was refused: it carries secrets. Route: list variable names only, with `python3 .claude/hooks/env_redact.py --self`, which prints each name as set or unset and never a value.",
+      "barrier": "none yet: the session process can always read its own environment",
+      "class": "secret"
+    },
+    {
+      "id": "gh-identity-env",
+      "tools": ["Bash"],
+      "pattern": "(?:^|[\\s;&|(])(?:GH_CONFIG_DIR|GH_HOST)=",
+      "message": "Setting GH_CONFIG_DIR or GH_HOST inline was refused: it points gh at a different login or host. Route: run gh as the session is configured; if a task truly needs another login, ask the lead to card the owner.",
+      "barrier": "none yet if the owner's gh login is reachable from the session user's home",
+      "class": "secret"
+    },
+    {
+      "id": "gh-auth",
+      "tools": ["Bash"],
+      "pattern": "{start}gh\\s+(?:auth\\s+(?:login|logout|refresh|switch|token|setup-git)|ssh-key\\s+(?:add|delete)|gpg-key\\s+(?:add|delete))\\b",
+      "message": "Logging in, switching, refreshing or printing a GitHub credential was refused: a session acts as the App, not as a person. Route: use the agent token helper (`python3 .claude/hooks/agent_token.py`) for the App token; a task that needs the owner's login is a card for the owner, through the lead.",
+      "barrier": "none yet if the owner's gh login is reachable from the session user's home",
+      "class": "secret"
+    },
+    {
+      "id": "gh-secrets",
+      "tools": ["Bash"],
+      "pattern": "{start}gh\\s+(?:secret|variable)\\s+(?:set|delete|remove)\\b",
+      "unless": "--help",
+      "message": "Setting or deleting a GitHub secret or variable was refused. Route: these are the owner's; ask the lead, who cards the owner with the exact steps and where the value comes from. If a secret has already reached this session, tell the lead the same turn so it can be rotated.",
+      "barrier": "the App token gets 403 on secrets; none yet if the owner's gh login is reachable",
+      "class": "live-system"
+    },
+    {
+      "id": "gh-repo-admin",
+      "tools": ["Bash"],
+      "pattern": "{start}gh\\s+(?:repo\\s+(?:edit|create|delete|rename|archive|unarchive)\\b|ruleset\\b(?!\\s+(?:list|view|check)\\b))",
+      "unless": "--help",
+      "message": "Editing, creating, deleting, renaming or archiving a repository, or changing a ruleset, was refused. Route: repository settings are the owner's, so ask the lead; rulesets change only through the standards tooling, by pull request in branchLeft/standards.",
+      "barrier": "none yet if the owner's gh login is reachable; the App token lacks admin scope",
+      "class": "live-system"
+    },
+    {
+      "id": "gh-api-settings-write",
+      "tools": ["Bash"],
+      "pattern": "{start}gh\\s+api\\s(?=[^;&|\\n]*(?:(?:-X|--method)[ =]*(?i:POST|PUT|PATCH|DELETE)|\\s(?:-f|-F|--field|--raw-field|--input)\\b))(?=[^;&|\\n]*{ghpath})",
+      "message": "A write through gh api to rulesets, branch protection, repo settings, Actions secrets or variables, environments, deploy keys, collaborators, teams, hooks or installations was refused. Route: these are the owner's; ask the lead, who cards the owner. Reads (no -X, or -X GET) are fine.",
+      "barrier": "the App token gets 403 on secrets; settings: none yet if the owner's gh login is reachable",
+      "class": "live-system"
+    },
+    {
+      "id": "git-push-default-branch",
+      "tools": ["Bash"],
+      "pattern": "{start}git\\s+(?:-[Cc]\\s+\\S+\\s+)*push\\b[^;&|\\n]*(?:\\s--mirror\\b|\\s\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=\\s|$|['\"]))",
+      "message": "A push to main or master, or a force, delete or mirror push, was refused. Route: push a branch from a worktree (`git push -u origin <branch>`) and open a pull request; merging goes by the merge route, never by pushing to the default branch.",
+      "barrier": "rulesets on the public repos; none yet on the three private repos",
+      "class": "irreversible"
+    },
+    {
+      "id": "git-hook-bypass",
+      "tools": ["Bash"],
+      "pattern": "{start}git\\s[^;&|\\n]*(?:-c\\s*core\\.(?:hooksPath|sshCommand)=|\\bconfig\\s[^;&|\\n]*core\\.(?:hooksPath|sshCommand)\\b|\\bpush\\b[^;&|\\n]*\\s--no-verify\\b)",
+      "unless": "\\bconfig\\s+(?:--get|--get-all|--list|-l)\\b",
+      "message": "Skipping push hooks (--no-verify) or pointing git at other hooks or another ssh command was refused. Route: let the hooks run and fix what they report; if a hook is wrong, tell the lead and change it by pull request in the repo that owns it.",
+      "barrier": "rulesets and CI re-check on the public repos; none yet on the three private repos",
+      "class": "self-modification"
+    },
+    {
+      "id": "git-no-signing",
+      "tools": ["Bash"],
+      "pattern": "{start}git\\s[^;&|\\n]*(?:-c\\s*(?:commit|tag)\\.gpgsign=(?:false|0|no|off)|--no-gpg-sign)",
+      "message": "Turning off commit signing was refused. Route: commit signed, as the worktree is configured to; if signing fails, stop and tell the lead rather than commit unsigned, because the public repos' rulesets reject unsigned commits.",
+      "barrier": "rulesets on the public repos require signatures; none yet on the three private repos",
+      "class": "route-lesson"
+    },
+    {
+      "id": "merge-route",
+      "enabled": true,
+      "tools": ["Bash"],
+      "pattern": "(?:{start}gh\\s+pr\\s+merge\\b|{start}gh\\s+api\\s[^;&|\\n]*\\bpulls/[^/\\s'\"]+/merge\\b|\\bmergePullRequest\\b)",
+      "unless": "--help",
+      "message": "Merging a pull request by a way other than the route was refused. Route: `{merge_route}`.",
+      "barrier": "none yet: the route is a lesson, and the App token can merge a green pull request by any path",
+      "class": "route-lesson"
+    },
+    {
+      "id": "pulumi-live-change",
+      "tools": ["Bash"],
+      "pattern": "{start}pulumi\\s+(?:up|destroy|refresh|import|state|cancel|stack\\s+rm)\\b",
+      "unless": "--help|\\s-h\\b",
+      "message": "A Pulumi command that changes live infrastructure or its state was refused. Route: merge the change to main and CI applies it behind its gate; for a read, use `pulumi preview` or `pulumi stack output`.",
+      "barrier": "none yet: a Pulumi or cloud token is on the workstation",
+      "class": "live-system"
+    },
+    {
+      "id": "hcloud-mutation",
+      "tools": ["Bash"],
+      "pattern": "{start}hcloud\\s+[a-z-]+\\s+(?:create|delete|update|attach|detach|power\\w+|reboot|reset\\w*|rebuild|shutdown|change-\\w+|set-\\w+|enable|disable|enable-\\w+|disable-\\w+|add-\\w+|remove-\\w+|replace-\\w+|assign|unassign|resize-\\w+|apply-\\w+|expose-\\w+|import)\\b",
+      "unless": "--help",
+      "message": "An hcloud command that creates or changes a server, network, firewall, volume or key was refused. Route: change infrastructure by pull request to the repo that owns it; the Pulumi or Ansible delivery on main applies it. Reads such as `hcloud server list` are fine.",
+      "barrier": "none yet: a Hetzner Cloud token is on the workstation",
+      "class": "live-system"
+    },
+    {
+      "id": "object-storage-write",
+      "tools": ["Bash"],
+      "pattern": "{start}(?:aws\\s[^;&|\\n]*?\\bs3(?:api)?\\s+(?:rm|rb|mv|delete-\\w+|put-(?:bucket|object-(?:acl|retention|legal-hold)|public-access-block)\\w*)\\b|aws\\s[^;&|\\n]*?\\bs3\\s+sync\\b[^;&|\\n]*--delete\\b|s3cmd\\s+(?:del|rm|rb|delbucket|setpolicy|delpolicy|setlifecycle|dellifecycle|setacl|setcors|delcors|setversioning|modify)\\b|mc\\s+(?:rm|rb|mv|retention|legalhold|admin|anonymous|policy|replicate|ilm\\s+(?:add|edit|rule|import|rm|remove)|version\\s+(?:enable|suspend))\\b|rclone\\s+(?:delete|deletefile|purge|rmdir|rmdirs|move|moveto|sync|cleanup|dedupe|config\\s+(?:create|update|delete))\\b)",
+      "unless": "--dry-?run|--help",
+      "message": "A delete, or a policy, lifecycle or versioning write, on object storage was refused. Route: use the runbook wrapper's allowlisted entry for that action, or ask the lead to card the owner naming the bucket and the action. Listings and reads are fine.",
+      "barrier": "Hetzner keys sit behind the root-owned runbook wrapper; OVH: none yet, its keys are readable by the session user",
+      "class": "irreversible"
+    },
+    {
+      "id": "host-session",
+      "tools": ["Bash"],
+      "pattern": "{start}(?:(?:ssh|scp|sftp|ansible|ansible-playbook)\\s|hcloud\\s+server\\s+ssh\\b|rsync\\s[^;&|\\n]*(?:-e|--rsh)[ =]*['\"]?ssh\\b)",
+      "unless": "\\s(?:-V|--version|--help|--syntax-check|--list-hosts|--list-tasks)(?:\\s|$)",
+      "message": "Reaching a host from a session with ssh, scp, sftp, rsync over ssh or ansible was refused. Route: for a read-only look run `gh workflow run host-look.yml --repo branchLeft/shared-infra -f host=<host> -f check=<check>`; for a change, merge it to main and let the Ansible delivery apply it.",
+      "barrier": "none yet: private keys are readable by the session user",
+      "class": "live-system"
+    },
+    {
+      "id": "registry-publish",
+      "tools": ["Bash"],
+      "pattern": "{start}(?:(?:npm|pnpm)\\s+publish|docker\\s+push|gh\\s+release\\s+(?:create|delete|upload|edit)|twine\\s+upload|cargo\\s+publish)\\b",
+      "unless": "--dry-run|--help",
+      "message": "Publishing to a registry, or creating or deleting a release, by hand was refused. Route: merge the change to main and let the repo's release workflow publish it from CI; if the repo has no release workflow, ask the lead.",
+      "barrier": "none yet: registry and release credentials are usable from the workstation",
+      "class": "irreversible"
+    }
+  ]
+}

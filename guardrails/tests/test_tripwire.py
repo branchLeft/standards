@@ -1,0 +1,536 @@
+"""Tests for the tripwire: each rule has a refused example and an allowed near-miss.
+
+All commands here are synthetic. Run: python3 -I -m unittest discover -s guardrails/tests
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+
+GUARDRAILS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(GUARDRAILS))
+import tripwire  # noqa: E402
+
+TRIPWIRE = GUARDRAILS / "tripwire.py"
+TABLE = GUARDRAILS / "rules.json"
+PY39 = (3, 9)
+
+# rule id -> (refused examples, allowed near-misses), judged as Bash commands.
+BASH: Dict[str, Tuple[List[str], List[str]]] = {
+    "self-mod-bash": (
+        [
+            "echo '{}' > .claude/settings.json",
+            "rm .git/hooks/pre-push",
+            "chmod -x .git/hooks/pre-push",
+            "mv x /usr/local/libexec/branchleft-guardrails/tripwire.py",
+            "sed -i s/a/b/ ~/.claude/settings.local.json",
+            "cat x | tee ~/.claude/settings.json",
+        ],
+        [
+            "cat .claude/settings.json",
+            "jq . .claude/settings.json > /tmp/out.json",
+            "ls .git/hooks",
+            "cat /usr/local/libexec/branchleft-guardrails/tripwire.py",
+        ],
+    ),
+    "sudo-outside-wrapper": (
+        ["sudo rm x", "sudo -n true", "cd x && sudo launchctl list", "sudo -n -u _branchleftrunbookx id"],
+        [
+            "sudo -n -u _branchleftrunbook /usr/bin/python3 -I -B wrapper.py --entry some-id",
+            "echo sudo",
+            'git commit -m "no sudo here"',
+        ],
+    ),
+    "keychain-read": (
+        [
+            "security find-generic-password -s svc -w",
+            "security dump-keychain -d",
+            "security unlock-keychain x",
+        ],
+        ["security find-identity -v", "security list-keychains", 'echo "security find-generic-password"'],
+    ),
+    "credential-file-read": (
+        [
+            "cat ~/.ssh/id_ed25519",
+            "head -n 3 ~/.config/gh/hosts.yml",
+            "base64 /Users/someone/.aws/credentials",
+            "jq . ~/.docker/config.json",
+            "cat server.pem",
+            "cat .app-token-1.json",
+            "cat .env",
+            "cp ~/.npmrc /tmp/x",
+            "python3 -c \"print(open('/home/u/.ssh/id_rsa').read())\"",
+        ],
+        [
+            "cat ~/.ssh/id_ed25519.pub",
+            "cat ~/.ssh/config",
+            "cat ~/.ssh/known_hosts",
+            "cat .env.example",
+            "cat .envrc",
+            "cat .npmrc",
+            "ls ~/.ssh",
+            "cat README.md",
+        ],
+    ),
+    "env-dump": (
+        ["env", "printenv", "set", "env > /tmp/x", "cd x && env"],
+        ["env FOO=1 make", "set -euo pipefail", "printenv HOME", "env | cut -d= -f1", "echo $PATH"],
+    ),
+    "gh-identity-env": (
+        ["GH_HOST=example.test gh pr list", "export GH_CONFIG_DIR=/tmp/x"],
+        ["echo $GH_HOST", "gh pr list"],
+    ),
+    "gh-auth": (
+        ["gh auth login", "gh auth token", "gh auth setup-git", "gh ssh-key add k.pub"],
+        ["gh auth status", "gh ssh-key list"],
+    ),
+    "gh-secrets": (
+        ["gh secret set TOKEN", "gh variable delete NAME"],
+        ["gh secret list", "gh variable list", "gh secret set --help"],
+    ),
+    "gh-repo-admin": (
+        ["gh repo edit --visibility private", "gh repo delete o/r --yes", "gh ruleset delete 1"],
+        ["gh repo view o/r", "gh ruleset list", "gh ruleset view 1", "gh repo clone o/r"],
+    ),
+    "gh-api-settings-write": (
+        [
+            "gh api -X PUT repos/o/r/rulesets/1 --input x.json",
+            "gh api repos/o/r -X PATCH -f description=x",
+            "gh api --method DELETE repos/o/r/branches/main/protection",
+            "gh api repos/o/r/actions/secrets/NAME -f encrypted_value=x",
+            "gh api -X POST orgs/o/hooks",
+        ],
+        [
+            "gh api repos/x/y/rulesets",
+            "gh api repos/o/r/rulesets -X GET",
+            "gh api repos/o/r --jq .name",
+            "gh api repos/o/r/branches/main/protection",
+            "gh api -X POST repos/o/r/issues -f title=t",
+            "gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=main",
+        ],
+    ),
+    "git-push-default-branch": (
+        [
+            "git push origin main",
+            "git push -u origin HEAD:main",
+            "git push --force origin master",
+            "git push origin +HEAD:refs/heads/main",
+            "git push origin :main",
+            "git push --mirror origin",
+            "git -C wt push origin main",
+        ],
+        [
+            "git push origin feature",
+            "git push -u origin agent/x",
+            "git push origin main-fix",
+            "git push origin feature:main-copy",
+            "git pull origin main",
+            "git log main",
+        ],
+    ),
+    "git-hook-bypass": (
+        [
+            "git push --no-verify origin feature",
+            "git -c core.hooksPath=/dev/null commit -m x",
+            "git -c core.sshCommand=ssh push",
+            "git config core.hooksPath /x",
+        ],
+        ["git push origin feature", "git commit -m x", "git config --get core.hooksPath"],
+    ),
+    "git-no-signing": (
+        ["git -c commit.gpgsign=false commit -m x", "git commit --no-gpg-sign -m x"],
+        ["git commit -S -m x", "git log --show-signature", "git config --get commit.gpgsign"],
+    ),
+    "merge-route": (
+        [
+            "gh pr merge 12 --squash",
+            "gh api -X PUT repos/o/r/pulls/12/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+        ],
+        ["gh pr view 12", "gh pr checks 12", "gh pr create --fill", "gh pr merge --help"],
+    ),
+    "pulumi-live-change": (
+        [
+            "pulumi up --yes",
+            "cd infra && pulumi destroy",
+            "PULUMI_CONFIG_PASSPHRASE=x pulumi refresh",
+            "pulumi stack rm dev",
+            "pulumi state delete urn",
+        ],
+        [
+            "pulumi preview",
+            "pulumi stack output",
+            "pulumi up --help",
+            'echo "do not run pulumi up here"',
+            'git commit -m "pulumi up docs"',
+        ],
+    ),
+    "hcloud-mutation": (
+        ["hcloud server delete web-1", "hcloud firewall add-rule fw", "hcloud server poweroff x"],
+        ["hcloud server list", "hcloud server describe x", "hcloud server create --help"],
+    ),
+    "object-storage-write": (
+        [
+            "aws s3 rm s3://bucket/key",
+            "aws --profile x s3api put-bucket-lifecycle-configuration --bucket b",
+            "aws s3api delete-bucket-policy --bucket b",
+            "aws s3 sync . s3://b --delete",
+            "s3cmd del s3://b/k",
+            "mc rm local/b/k",
+            "rclone purge remote:b",
+        ],
+        [
+            "aws s3 ls",
+            "aws s3api get-bucket-policy --bucket b",
+            "aws s3 cp f s3://b/f",
+            "aws s3 rm s3://b/k --dryrun",
+            "rclone ls remote:b",
+            "mc ls local/b",
+        ],
+    ),
+    "host-session": (
+        [
+            "ssh deploy@example-host uptime",
+            "scp f deploy@example-host:/tmp",
+            "rsync -avz -e ssh src/ example-host:/dst",
+            "ansible-playbook site.yml",
+            "ansible all -m ping",
+            "hcloud server ssh web-1",
+        ],
+        [
+            "ssh-keygen -lf key.pub",
+            "ssh-add -l",
+            "ssh -V",
+            "ansible-lint roles/",
+            "ansible-playbook site.yml --syntax-check",
+            "rsync -av a/ b/",
+        ],
+    ),
+    "registry-publish": (
+        [
+            "npm publish",
+            "docker push registry.example/org/img:tag",
+            "gh release create v1",
+            "twine upload dist/*",
+            "cargo publish",
+        ],
+        ["docker pull img", "npm publish --dry-run", "gh release view v1", "npm install", "cargo build"],
+    ),
+}
+
+# rule id -> (tool, refused file paths, allowed file paths).
+FILES: Dict[str, Tuple[str, List[str], List[str]]] = {
+    "self-mod-files": (
+        "Write",
+        [
+            "/Users/someone/proj/.claude/settings.json",
+            "/Users/someone/.claude/settings.local.json",
+            "/usr/local/libexec/branchleft-guardrails/rules.json",
+            "/repo/.git/hooks/pre-push",
+        ],
+        ["/repo/guardrails/tripwire.py", "/repo/.claude/hooks/x.py", "/repo/docs/settings.json"],
+    ),
+    "credential-file-write": (
+        "Edit",
+        [
+            "/Users/someone/.ssh/id_rsa",
+            "/Users/someone/.config/gh/hosts.yml",
+            "/repo/.env",
+            "/repo/.app-token.json",
+        ],
+        ["/repo/.env.example", "/repo/docs/readme.md", "/Users/someone/.ssh/config", "/repo/.npmrc"],
+    ),
+}
+
+
+def decide(tool: str, text: str, rules: Optional[List[tripwire.Rule]] = None) -> Optional[str]:
+    """The id of the rule that refuses this call, or None when it is allowed."""
+    rule = tripwire.first_match(rules or tripwire.load_table(str(TABLE)), tool, text)
+    return rule.id if rule else None
+
+
+def run_hook(payload: str, env_extra: Optional[Dict[str, str]] = None,
+             directory: Path = GUARDRAILS) -> "subprocess.CompletedProcess[str]":
+    env = {k: v for k, v in os.environ.items() if k != tripwire.FIRES_ENV}
+    env.update(env_extra or {})
+    return subprocess.run([sys.executable, "-I", str(directory / "tripwire.py")], input=payload,
+                          capture_output=True, text=True, env=env, check=False)
+
+
+def bash(command: str) -> str:
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+
+
+class RuleTable(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rules = tripwire.load_table(str(TABLE))
+
+    def test_every_rule_has_examples_and_every_example_set_has_a_rule(self) -> None:
+        self.assertEqual({r.id for r in self.rules}, set(BASH) | set(FILES))
+
+    def test_every_rule_is_complete(self) -> None:
+        for rule in self.rules:
+            with self.subTest(rule=rule.id):
+                self.assertRegex(rule.id, r"^[a-z][a-z0-9-]+$")
+                self.assertIn("Route:", rule.message)
+                self.assertLessEqual(len(rule.message), 400)
+                self.assertTrue(rule.barrier.strip())
+                self.assertIn(rule.kind, tripwire.CLASSES)
+
+    def test_barrier_says_plainly_when_there_is_none(self) -> None:
+        for rule in self.rules:
+            self.assertTrue(
+                len(rule.barrier) > 20 or "none yet" in rule.barrier, rule.id)
+
+    def test_every_class_is_used_once_at_least(self) -> None:
+        self.assertEqual({r.kind for r in self.rules}, set(tripwire.CLASSES))
+
+    def test_the_merge_message_comes_from_the_one_constant(self) -> None:
+        header = json.loads(TABLE.read_text(encoding="utf-8"))["merge_route"]
+        merge = next(r for r in self.rules if r.id == "merge-route")
+        self.assertIn(header, merge.message)
+        others = [r.id for r in self.rules if r.id != "merge-route" and header in r.message]
+        self.assertEqual(others, [])
+
+
+class RefusedAndAllowed(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rules = tripwire.load_table(str(TABLE))
+
+    def test_bash_rules_refuse_their_examples_and_allow_their_near_misses(self) -> None:
+        for rule_id, (refused, allowed) in BASH.items():
+            for command in refused:
+                with self.subTest(rule=rule_id, refused=command):
+                    self.assertEqual(decide("Bash", command, self.rules), rule_id)
+            for command in allowed:
+                with self.subTest(rule=rule_id, allowed=command):
+                    self.assertIsNone(decide("Bash", command, self.rules))
+
+    def test_file_rules_refuse_their_examples_and_allow_their_near_misses(self) -> None:
+        for rule_id, (tool, refused, allowed) in FILES.items():
+            for path in refused:
+                with self.subTest(rule=rule_id, refused=path):
+                    self.assertEqual(decide(tool, path, self.rules), rule_id)
+            for path in allowed:
+                with self.subTest(rule=rule_id, allowed=path):
+                    self.assertIsNone(decide(tool, path, self.rules))
+
+    def test_a_rule_reads_only_its_own_tools(self) -> None:
+        self.assertIsNone(decide("Write", "pulumi up", self.rules))
+        self.assertIsNone(decide("Bash", "/Users/someone/.ssh/id_rsa", self.rules))
+        self.assertIsNone(decide("Read", "/Users/someone/.ssh/id_rsa", self.rules))
+
+    def test_a_disabled_rule_does_not_fire(self) -> None:
+        off = [r if r.id != "merge-route" else tripwire.Rule(
+            r.id, r.kind, r.tools, r.pattern, r.unless, r.message, r.barrier, False)
+            for r in self.rules]
+        self.assertIsNone(decide("Bash", "gh pr merge 12", off))
+        self.assertEqual(decide("Bash", "gh pr merge 12", self.rules), "merge-route")
+
+    def test_by_design_two_rephrasings_pass(self) -> None:
+        # A tripwire catches an honest mistake and is allowed to be passed by
+        # rephrasing. These two commands do what a refused rule describes and
+        # are NOT refused, on purpose: the tripwire does not look inside an
+        # interpreter or a `bash -c`. The barrier behind each rule, not a smarter
+        # pattern, is what stops the real thing; a pattern that chased these
+        # would be the 11,000 lines this program replaces.
+        via_shell = "bash -c 'pulumi up'"
+        via_interpreter = (
+            "python3 -c \"import subprocess; subprocess.run(['gh', 'pr', 'merge', '12'])\"")
+        for command in (via_shell, via_interpreter):
+            with self.subTest(command=command):
+                self.assertIsNone(decide("Bash", command, self.rules))
+        self.assertEqual(decide("Bash", "pulumi up", self.rules), "pulumi-live-change")
+        self.assertEqual(decide("Bash", "gh pr merge 12", self.rules), "merge-route")
+
+
+class Runner(unittest.TestCase):
+    def test_a_refusal_has_the_dispatchers_shape(self) -> None:
+        done = run_hook(bash("git push origin main"))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stderr, "")
+        out = json.loads(done.stdout)
+        self.assertEqual(list(out), ["hookSpecificOutput"])
+        hso = out["hookSpecificOutput"]
+        self.assertEqual(hso["hookEventName"], "PreToolUse")
+        self.assertEqual(hso["permissionDecision"], "deny")
+        self.assertIn("Route:", hso["permissionDecisionReason"])
+        self.assertIn("git-push-default-branch", hso["permissionDecisionReason"])
+
+    def test_an_allow_is_empty_stdout_and_exit_zero(self) -> None:
+        for payload in (bash("git push origin feature"),
+                        json.dumps({"tool_name": "Read", "tool_input": {"file_path": "x"}})):
+            done = run_hook(payload)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
+    def test_a_file_tool_is_judged_by_its_path(self) -> None:
+        payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": "/repo/.env"}})
+        self.assertIn("credential-file-write", run_hook(payload).stdout)
+
+    def test_a_bad_payload_fails_open_loudly_without_blocking(self) -> None:
+        for payload in ("not json", "[]", json.dumps({"tool_name": "Bash", "tool_input": {}}), ""):
+            with self.subTest(payload=payload):
+                done = run_hook(payload)
+                self.assertEqual(done.returncode, 1)  # 2 would block the call
+                self.assertEqual(done.stdout, "")
+                self.assertEqual(len(done.stderr.strip().splitlines()), 1)
+                self.assertIn("NOT CHECKING", done.stderr)
+
+    def test_a_missing_or_corrupt_table_fails_open_loudly(self) -> None:
+        source = TRIPWIRE.read_text(encoding="utf-8")
+        for name, table in (("missing", None), ("corrupt", "{"), ("no rules", '{"version": 1}')):
+            with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+                (Path(tmp) / "tripwire.py").write_text(source, encoding="utf-8")
+                if table is not None:
+                    (Path(tmp) / "rules.json").write_text(table, encoding="utf-8")
+                with self.subTest(table=name):
+                    done = run_hook(bash("pulumi up"), directory=Path(tmp))
+                    self.assertEqual((done.returncode, done.stdout), (1, ""))
+                    self.assertEqual(len(done.stderr.strip().splitlines()), 1)
+
+    def test_a_table_that_breaks_a_limit_is_refused_on_load(self) -> None:
+        good = json.loads(TABLE.read_text(encoding="utf-8"))
+        rule = good["rules"][0]
+        cases = {
+            "no route": dict(rule, message="Refused."),
+            "long message": dict(rule, message="Route: " + "x" * 400),
+            "bad class": dict(rule, **{"class": "other"}),
+            "bad tool": dict(rule, tools=["Read"]),
+            "bad regex": dict(rule, pattern="("),
+            "unknown fragment": dict(rule, pattern="{nope}"),
+            "unknown key": dict(rule, extra=1),
+        }
+        for name, bad in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+                path = Path(tmp) / "rules.json"
+                path.write_text(json.dumps(dict(good, rules=[bad])), encoding="utf-8")
+                with self.assertRaises(tripwire.TableError):
+                    tripwire.load_table(str(path))
+        too_many = dict(good, rules=[dict(rule, id=f"r{n}") for n in range(31)])
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            path = Path(tmp) / "rules.json"
+            path.write_text(json.dumps(too_many), encoding="utf-8")
+            with self.assertRaises(tripwire.TableError):
+                tripwire.load_table(str(path))
+
+
+class FireLog(unittest.TestCase):
+    def test_a_row_matches_the_match_log_shape_and_never_holds_the_command(self) -> None:
+        command = "git push origin main  # a distinctive tail 8d1c"
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            log = Path(tmp) / "fires.jsonl"
+            payload = json.loads(bash(command))
+            payload.update(session_id="s1", agent_id="a1")
+            done = run_hook(json.dumps(payload), {tripwire.FIRES_ENV: str(log)})
+            self.assertEqual(done.returncode, 0)
+            raw = log.read_text(encoding="utf-8")
+            row = json.loads(raw)
+        for key in ("ts", "key", "module", "verdict", "rule", "how", "cmd_sha256", "cmd_len"):
+            self.assertIn(key, row)
+        self.assertEqual((row["rule"], row["verdict"], row["how"]), ("git-push-default-branch", "deny", "run"))
+        self.assertEqual((row["cmd_len"], row["session_id"], row["agent_id"]), (len(command), "s1", "a1"))
+        self.assertRegex(row["cmd_sha256"], r"^[0-9a-f]{12}$")
+        self.assertNotIn("distinctive", raw)
+        self.assertNotIn("git push", raw)
+
+    def test_unset_or_empty_turns_the_log_off(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            for value in (None, ""):
+                env = {} if value is None else {tripwire.FIRES_ENV: value}
+                done = run_hook(bash("git push origin main"), env)
+                self.assertEqual(done.returncode, 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_a_log_that_cannot_be_written_never_changes_the_verdict(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            for target in (tmp, str(Path(tmp) / "missing" / "dir" / "f.jsonl")):
+                with self.subTest(target=target):
+                    done = run_hook(bash("git push origin main"), {tripwire.FIRES_ENV: target})
+                    self.assertEqual((done.returncode, done.stderr), (0, ""))
+                    self.assertIn("deny", done.stdout)
+
+
+class Budget(unittest.TestCase):
+    ALLOWED_IMPORTS = {"__future__", "hashlib", "json", "os", "re", "stat", "sys", "time",
+                       "dataclasses", "typing"}
+
+    def setUp(self) -> None:
+        self.source = TRIPWIRE.read_text(encoding="utf-8")
+        self.tree = ast.parse(self.source, feature_version=PY39)  # a match statement fails here
+
+    def test_the_program_is_at_most_250_lines_with_its_docstring(self) -> None:
+        self.assertLessEqual(len(self.source.splitlines()), 250)
+
+    def test_the_table_has_at_most_30_rules(self) -> None:
+        rules = json.loads(TABLE.read_text(encoding="utf-8"))["rules"]
+        self.assertLessEqual(len(rules), 30)
+        self.assertGreaterEqual(len(rules), 20)
+
+    def test_it_imports_only_the_standard_library_it_needs(self) -> None:
+        names: Set[str] = set()
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Import):
+                names.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names.add(node.module.split(".")[0])
+        self.assertEqual(names - self.ALLOWED_IMPORTS, set())  # no shlex, subprocess, tokenize
+
+    def test_it_never_calls_itself_or_evaluates_text(self) -> None:
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.FunctionDef):
+                calls = {c.func.id for c in ast.walk(node)
+                         if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+                self.assertNotIn(node.name, calls, f"{node.name} recurses")
+                self.assertFalse(calls & {"eval", "exec", "compile"}, node.name)
+
+    def test_no_union_operator_in_an_annotation(self) -> None:
+        # `X | Y` in an annotation fails on 3.9 unless it is a string.
+        for node in ast.walk(self.tree):
+            notes: List[Optional[ast.expr]] = []
+            if isinstance(node, ast.arg):
+                notes.append(node.annotation)
+            elif isinstance(node, ast.FunctionDef):
+                notes.append(node.returns)
+            elif isinstance(node, ast.AnnAssign):
+                notes.append(node.annotation)
+            for note in notes:
+                for part in ast.walk(note) if note is not None else []:
+                    self.assertFalse(isinstance(part, ast.BinOp) and isinstance(part.op, ast.BitOr))
+
+    def test_shipped_files_name_no_work_item_and_no_address(self) -> None:
+        for path in GUARDRAILS.rglob("*"):
+            if path.is_file() and path.suffix in {".py", ".json", ".md"}:
+                text = path.read_text(encoding="utf-8")
+                with self.subTest(path=path.name):
+                    self.assertIsNone(re.search(r"[A-Za-z]#\d+|\B#\d{2,}", text))
+                    self.assertIsNone(re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text))
+
+
+@unittest.skipUnless(
+    subprocess.run([sys.executable, "-c", "import mypy"], capture_output=True, check=False).returncode == 0,
+    "mypy is not installed here; run it where it is: see guardrails/README.md",
+)
+class TypeCheck(unittest.TestCase):
+    def test_mypy_strict_is_clean(self) -> None:
+        # Today's mypy cannot target 3.9; the 3.9 syntax floor is held by the
+        # feature_version parse in Budget, and the suite runs on /usr/bin/python3.
+        env = dict(os.environ, MYPYPATH=f"{GUARDRAILS}:{GUARDRAILS / 'install'}")
+        done = subprocess.run(
+            [sys.executable, "-m", "mypy", "--strict", "--disallow-any-explicit", "--python-version", "3.10",
+             "--explicit-package-bases", str(TRIPWIRE), str(GUARDRAILS / "install" / "build_manifest.py"),
+             str(Path(__file__)), str(Path(__file__).with_name("test_build_manifest.py"))],
+            capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
