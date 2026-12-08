@@ -121,6 +121,7 @@ class Plan(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("writable by everyone", err)
                 self.assertIn("PLAN REFUSED", out)
+                self.assertEqual(len(err.splitlines()), len(set(err.splitlines())))  # each problem once
 
     def test_it_refuses_an_interpreter_that_is_not_there_or_not_python(self) -> None:
         with Box() as box:

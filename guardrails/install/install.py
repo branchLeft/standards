@@ -278,7 +278,7 @@ def checks(dest: str, python: str, host: Host, tree: bool) -> Tuple[str, List[st
     for extra in (dest, dest + PREVIOUS, dest + DISCARD):
         if os.path.islink(extra) or (os.path.lexists(extra) and not os.path.isdir(extra)):
             problems.append(f"{extra} exists and is not a directory")
-    return real, problems, seen
+    return real, list(dict.fromkeys(problems)), seen  # the path and tree checks overlap: say each once
 
 
 def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True) -> int:
