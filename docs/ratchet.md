@@ -8,6 +8,8 @@ exemption inventory would need nine greps to assemble.
 The design is `docs-lint`'s, generalised. Where that tool already had a working
 answer, this one copies it rather than improving on it.
 
+The sections below describe each mode in turn.
+
 ## Modes
 
 `.standards.mode` at the repo root:
