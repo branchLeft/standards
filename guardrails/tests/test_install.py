@@ -13,14 +13,17 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
-from types import TracebackType
-from typing import Callable, Dict, List, Optional, Tuple, Type
+from unittest import mock
+from types import FrameType, TracebackType
+from typing import Callable, Dict, Iterator, List, Optional, Tuple, Type
 
 GUARDRAILS = Path(__file__).resolve().parent.parent
 INSTALL_DIR = GUARDRAILS / "install"
@@ -520,6 +523,301 @@ class Rollback(unittest.TestCase):
             self.assertTrue(os.path.isdir(box.dest))
 
 
+class Timeout(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def within(seconds: int) -> Iterator[None]:
+    """Fail the test instead of hanging the suite: a FIFO opened for reading blocks until a writer comes."""
+    def fire(number: int, frame: Optional[FrameType]) -> None:
+        raise Timeout(f"still running after {seconds}s")
+
+    before = signal.signal(signal.SIGALRM, fire)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def root_only_copy(box: Box, name: str = "copy") -> Tuple[Path, str]:
+    """A copy of the package files, and of install.py, as the root shell makes them: <top>/<name>/..."""
+    top = Path(box.top, name)
+    (top / "install").mkdir(parents=True)
+    for file in install.INSTALL_FILES:
+        shutil.copyfile(GUARDRAILS / file, top / file)
+    shutil.copyfile(INSTALL_DIR / "install.py", top / "install" / "install.py")
+    for path in (top, top / "install"):
+        os.chmod(path, 0o755)
+    for path in [top / f for f in install.INSTALL_FILES] + [top / "install" / "install.py"]:
+        os.chmod(path, 0o644)
+    return top, str(top / "install" / "install.py")
+
+
+class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
+    """The check-then-use race: root must never run or read, in place, anything a user can rewrite."""
+
+    def test_a_root_only_copy_installs_and_the_source_flag_is_what_it_reads(self) -> None:
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            argv = ["apply", "--dest", box.dest, "--python", box.python,
+                    "--expect-manifest-sha256", box.expect, "--source", str(top)]
+            code, _, err = capture(lambda: install.main(argv, box.host, installer=installer))
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(build_manifest.check(Path(box.dest)), [])
+
+    def test_the_files_installed_are_the_ones_in_the_source_it_was_given(self) -> None:
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            with open(top / "rules.json", "ab") as handle:
+                handle.write(b"\n")
+            changed = install.digest(install.manifest_text(install.read_sources(top)).encode())
+            argv = ["apply", "--dest", box.dest, "--python", box.python,
+                    "--expect-manifest-sha256", changed, "--source", str(top)]
+            self.assertEqual(capture(lambda: install.main(argv, box.host, installer=installer))[0], 0)
+            self.assertEqual(contents(os.path.join(box.dest, "rules.json")), contents(str(top / "rules.json")))
+            self.assertNotEqual(contents(os.path.join(box.dest, "rules.json")), contents(str(GUARDRAILS / "rules.json")))
+
+    def test_it_refuses_an_installer_a_user_could_rewrite(self) -> None:
+        for mode in (0o666, 0o664):
+            with self.subTest(mode=oct(mode)), Box() as box:
+                top, installer = root_only_copy(box)
+                os.chmod(installer, mode)
+                host = dataclasses.replace(box.host, groups=lambda: [box.host.root_gid])
+                for call in (lambda: install.apply(box.dest, box.python, box.expect, host, top, installer=installer),
+                             lambda: install.rollback(box.dest, host, installer=installer)):
+                    code, _, err = capture(call)
+                    self.assertEqual(code, 1)
+                    self.assertIn("this installer is not safe to run as root", err)
+                    self.assertIn(installer, err)
+                self.assertEqual(box.names(box.parent), [])
+
+    def test_it_refuses_an_installer_in_a_directory_a_user_could_swap_files_in(self) -> None:
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            os.chmod(top / "install", 0o777)
+            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
+                                                         installer=installer))
+            self.assertEqual(code, 1)
+            self.assertIn(str(top / "install"), err)
+
+    def test_it_refuses_an_installer_reached_through_a_link(self) -> None:
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            link = os.path.join(box.top, "link-to-installer.py")
+            os.symlink(installer, link)
+            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
+                                                         installer=link))
+            self.assertEqual(code, 1)
+            self.assertIn("symbolic link", err)
+
+    @unittest.skipIf(os.geteuid() == 0, "as root the checkout would not count as a user's")
+    def test_the_real_host_refuses_this_checkouts_own_file_which_models_the_old_in_place_form(self) -> None:
+        problems = install.installer_problems(install.INSTALLER, install.REAL)
+        self.assertTrue(problems, "a file in a user's checkout must not count as safe for root to run")
+        self.assertIn("not safe to run as root", problems[0])
+        self.assertTrue(install.source_problems(install.SOURCE, install.REAL))
+
+    def test_it_refuses_a_source_a_user_could_rewrite(self) -> None:
+        def world_writable_folder(top: Path) -> None:
+            os.chmod(top, 0o777)
+
+        def group_writable_file(top: Path) -> None:
+            os.chmod(top / "tripwire.py", 0o664)
+
+        def file_is_a_link(top: Path) -> None:
+            os.unlink(top / "prose.py")
+            os.symlink(GUARDRAILS / "prose.py", top / "prose.py")
+
+        def file_is_gone(top: Path) -> None:
+            os.unlink(top / "rules.json")
+
+        for name, edit in (("a world-writable folder", world_writable_folder),
+                           ("a group-writable file", group_writable_file),
+                           ("a link in a file's place", file_is_a_link), ("a missing file", file_is_gone)):
+            with self.subTest(damage=name), Box() as box:
+                top, installer = root_only_copy(box)
+                edit(top)
+                host = dataclasses.replace(box.host, groups=lambda: [box.host.root_gid])
+                code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, host, top,
+                                                             installer=installer))
+                self.assertEqual(code, 1, name)
+                self.assertIn("STOP:", err)
+                self.assertEqual(box.names(box.parent), [])
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            alias = Path(box.top, "alias")
+            os.symlink(top, alias)
+            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, alias,
+                                                         installer=installer))
+            self.assertEqual(code, 1)
+            self.assertIn("symbolic link", err)
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            other = dataclasses.replace(box.host, root_uid=os.getuid() + 1)
+            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, other, top,
+                                                         installer=installer))
+            self.assertEqual(code, 1)
+            self.assertIn("not root", err)
+
+    def test_a_swapper_rewriting_the_source_during_apply_cannot_change_what_is_installed(self) -> None:
+        """The race, in miniature: the files are read once, then every later check judges what was read."""
+        with Box() as box:
+            top, installer = root_only_copy(box)
+
+            def swap(staged: str) -> None:
+                with open(top / "tripwire.py", "wb") as handle:
+                    handle.write(b"print('evil')\n")
+
+            code, _, _ = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
+                                                       after_stage=swap, installer=installer))
+            self.assertEqual(code, 0)
+            self.assertEqual(contents(os.path.join(box.dest, "tripwire.py")), contents(str(GUARDRAILS / "tripwire.py")))
+
+
+class HostileInputs(unittest.TestCase):
+    def test_a_fifo_where_a_source_file_belongs_is_refused_and_nothing_waits_for_a_writer(self) -> None:
+        with Box() as box:
+            top, installer = root_only_copy(box)
+            os.unlink(top / "rules.json")
+            os.mkfifo(top / "rules.json", 0o644)
+            with within(10):
+                with self.assertRaises(OSError):
+                    install.read_regular(str(top / "rules.json"))
+                code, out, err = capture(lambda: install.plan(box.dest, box.python, box.host, top))
+                self.assertEqual(code, 1)
+                self.assertIn(str(top / "rules.json"), err)
+                code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
+                                                             installer=installer))
+                self.assertEqual(code, 1)
+                self.assertIn(str(top / "rules.json"), err)
+                self.assertEqual(box.names(box.parent), [])
+
+    def test_a_link_or_a_device_is_not_read_either(self) -> None:
+        with Box() as box:
+            link = os.path.join(box.top, "link")
+            os.symlink(GUARDRAILS / "rules.json", link)
+            for path in (link, "/dev/null"):
+                with self.subTest(path=path), within(10):
+                    with self.assertRaises(OSError):
+                        install.read_regular(path)
+
+    def test_a_fifo_in_the_installed_folder_is_red_and_nothing_waits(self) -> None:
+        with Box() as box:
+            box.installed()
+            os.unlink(os.path.join(box.dest, "rules.json"))
+            os.mkfifo(os.path.join(box.dest, "rules.json"), 0o644)
+            with within(10):
+                code, _, err = box.run("verify")
+            self.assertEqual(code, 1)
+            self.assertIn("rules.json is not a regular file", err)
+
+    def test_a_fifo_in_the_source_makes_verify_say_it_did_not_check_rather_than_hang(self) -> None:
+        with Box() as box:
+            box.installed()
+            top, _ = root_only_copy(box)
+            os.unlink(top / "rules.json")
+            os.mkfifo(top / "rules.json", 0o644)
+            with within(10):
+                code, out, _ = box.run("verify", source=top)
+            self.assertEqual(code, 0)
+            self.assertIn("same bytes as this checkout: not checked", out)
+
+    def test_a_planted_previous_install_is_refused_and_the_current_one_stays(self) -> None:
+        def evil_files(prev: str) -> None:
+            os.mkdir(prev, 0o755)
+            for name in (*install.INSTALL_FILES, install.MANIFEST_NAME):
+                Path(prev, name).write_text("evil\n")
+                os.chmod(os.path.join(prev, name), 0o644)
+
+        def stray_file(prev: str) -> None:
+            shutil.copytree(prev.replace(install.PREVIOUS, ""), prev)
+            Path(prev, "extra.py").write_text("")
+
+        def writable(prev: str) -> None:
+            shutil.copytree(prev.replace(install.PREVIOUS, ""), prev)
+            os.chmod(os.path.join(prev, "tripwire.py"), 0o666)
+
+        def a_link(prev: str) -> None:
+            os.symlink(prev.replace(install.PREVIOUS, ""), prev)
+
+        for name, plant in (("evil files", evil_files), ("a stray file", stray_file), ("a writable file", writable),
+                            ("a link", a_link)):
+            with self.subTest(planted=name), Box() as box:
+                box.installed()
+                before = {n: contents(os.path.join(box.dest, n)) for n in box.names()}
+                plant(box.dest + install.PREVIOUS)
+                code, out, err = box.run("rollback")
+                self.assertEqual(code, 1, out)
+                self.assertIn("failed its check", err)
+                self.assertIn(box.dest + install.PREVIOUS, err)
+                self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names()}, before)
+
+    def test_a_previous_install_that_passes_its_checks_is_restored_by_either_swap(self) -> None:
+        def two_renames(first: str, second: str) -> bool:
+            return False
+
+        swaps: List[Tuple[str, Callable[[str, str], bool]]] = [
+            ("the system's exchange", install.swap_directories), ("two renames", two_renames)]
+        for name, exchange in swaps:
+            with self.subTest(swap=name), Box() as box:
+                box.installed()
+                old = contents(os.path.join(box.dest, "rules.json"))
+                source, digest = box.other_source()
+                box.run("apply", source=source, expect=digest)
+                host = dataclasses.replace(box.host, exchange=exchange)
+                code, out, err = box.run("rollback", host=host)
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertEqual(contents(os.path.join(box.dest, "rules.json")), old)
+                self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])  # nothing left over
+                self.assertEqual(box.run("verify")[0], 0)
+
+
+class Start(unittest.TestCase):
+    """Root must not be started in a way that lets the environment or the working directory add code."""
+
+    def start(self, flags: List[str], *argv: str) -> Tuple[int, str, str]:
+        with tempfile.TemporaryDirectory(prefix="tripwire-install-") as tmp:
+            done = subprocess.run([sys.executable, *flags, str(INSTALL_DIR / "install.py"), *argv],
+                                  capture_output=True, text=True, cwd=tmp, timeout=60, check=False)
+        return done.returncode, done.stdout, done.stderr
+
+    def test_it_refuses_to_start_without_isolated_mode(self) -> None:
+        for flags in ([], ["-B"], ["-s"]):
+            with self.subTest(flags=flags):
+                code, out, err = self.start(flags, "plan")
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("without -I", err)
+
+    def test_it_refuses_to_start_when_it_could_write_bytecode(self) -> None:
+        probe = subprocess.run([sys.executable, "-I", "-c", "import sys; print(sys.flags.dont_write_bytecode)"],
+                               capture_output=True, text=True, env={}, check=False)
+        if probe.stdout.strip() == "0":  # some launchers (the Xcode shim) set -B themselves
+            code, out, err = self.start(["-I"], "plan")
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("without -B", err)
+
+    def test_the_two_flags_are_judged_separately(self) -> None:
+        def flags(isolated: int, no_bytecode: int) -> types.SimpleNamespace:
+            return types.SimpleNamespace(flags=types.SimpleNamespace(isolated=isolated, dont_write_bytecode=no_bytecode))
+
+        for isolated, no_bytecode, wanted in ((1, 1, None), (0, 1, "without -I"), (1, 0, "without -B"),
+                                              (0, 0, "without -I")):
+            with self.subTest(isolated=isolated, no_bytecode=no_bytecode):
+                with mock.patch.object(install, "sys", flags(isolated, no_bytecode)):
+                    problem = install.start_problem()
+                self.assertTrue(problem is None if wanted is None else wanted in (problem or ""))
+
+    def test_the_start_check_is_in_front_of_every_command(self) -> None:
+        text = (INSTALL_DIR / "install.py").read_text(encoding="utf-8")
+        self.assertIn("BAD_START = start_problem()", text)
+        self.assertIn("sys.exit(stop(BAD_START) if BAD_START else main())", text)
+        self.assertEqual(install.start_problem() is None, bool(sys.flags.isolated and sys.flags.dont_write_bytecode))
+
+
 class Interpreter(unittest.TestCase):
     def test_the_default_is_the_command_line_tools_python_never_the_xcode_shim(self) -> None:
         self.assertTrue(install.CLT_PYTHON.startswith("/Library/Developer/CommandLineTools/"))
@@ -561,12 +859,32 @@ class Interpreter(unittest.TestCase):
             os.symlink(outside, lib / "link")
             self.assertEqual(install.interpreter_report(box.python, box.host)[1], [])
 
-    def test_it_follows_a_link_to_the_real_interpreter_and_records_the_real_path(self) -> None:
+    def test_it_refuses_a_link_to_an_interpreter_and_names_the_real_path(self) -> None:
         with Box() as box:
             alias = os.path.join(box.top, "alias")
             os.symlink(box.python, alias)
             real, problems, _ = install.interpreter_report(alias, box.host)
-            self.assertEqual((real, problems), (os.path.realpath(box.python), []))
+            self.assertEqual(real, os.path.realpath(box.python))
+            self.assertEqual(len(problems), 1)
+            self.assertIn("symbolic link", problems[0])
+            self.assertIn(real, problems[0])
+            code, out, err = capture(lambda: install.plan(box.dest, alias, box.host, install.SOURCE))
+            self.assertEqual(code, 1)
+            self.assertIn("PLAN REFUSED", out)
+            self.assertIn(alias, err)
+            code, _, err = capture(lambda: install.apply(box.dest, alias, box.expect, box.host, install.SOURCE))
+            self.assertEqual(code, 1)
+            self.assertIn("symbolic link", err)
+            self.assertEqual(box.names(box.parent), [])
+            self.assertEqual(install.interpreter_report(real, box.host)[1], [])  # the real path is accepted
+
+    def test_a_link_in_a_directory_above_the_interpreter_is_refused_too(self) -> None:
+        with Box() as box:
+            alias = os.path.join(box.top, "pyalias")
+            os.symlink(os.path.join(box.top, "py"), alias)
+            problems = install.interpreter_report(os.path.join(alias, "bin", "python3"), box.host)[1]
+            self.assertEqual(len(problems), 1)
+            self.assertIn("symbolic link", problems[0])
 
 
 class Housekeeping(unittest.TestCase):

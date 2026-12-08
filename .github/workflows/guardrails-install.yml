@@ -1,6 +1,9 @@
 # Rehearses the root-owned install of the tripwire on a real macOS machine, as real root.
 # The unit tests stand the current user in for root; this runs `install.py` through sudo against
 # the real default destination of a throwaway runner, one named step per thing it must do or refuse.
+# Root never runs or reads anything in place from the checkout, which the runner's user can rewrite:
+# APPLY_SH and ROLLBACK_SH below are the text the owner's card runs. They copy the files into a
+# root-only folder, check the copies' digests, and run the copy. The swapper step attacks exactly that.
 # The runner's user has passwordless sudo; the owner's does not, and nothing here proves a password
 # prompt. Nothing here is a secret and nothing persists.
 name: Guardrails install
@@ -23,6 +26,29 @@ env:
   PY: /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
   INSTALLER: guardrails/install/install.py
   DEST: /usr/local/libexec/branchleft-guardrails
+  ATTACK_DEST: /usr/local/libexec/branchleft-guardrails-attack
+  MARKER: /private/tmp/branchleft-attack-marker
+  # $1 checkout folder, $2 interpreter, $3 the digest lines, then the installer's own arguments.
+  # /private/var/root is root:wheel 0700, so only root can reach the folder made inside it.
+  APPLY_SH: >-
+    c=$1 && py=$2 && sums=$3 && shift 3 &&
+    t=$(/usr/bin/mktemp -d /private/var/root/branchleft-guardrails-install.XXXXXX) &&
+    trap "/bin/rm -rf $t" EXIT INT TERM HUP &&
+    /bin/mkdir $t/install &&
+    /bin/cp $c/tripwire.py $c/prose.py $c/rules.json $t/ &&
+    /bin/cp $c/install/install.py $t/install/ &&
+    cd $t &&
+    printf "%s\n" "$sums" | /usr/bin/shasum -a 256 -c - &&
+    "$py" -I -B $t/install/install.py "$@" --source $t
+  ROLLBACK_SH: >-
+    c=$1 && py=$2 && sums=$3 && shift 3 &&
+    t=$(/usr/bin/mktemp -d /private/var/root/branchleft-guardrails-install.XXXXXX) &&
+    trap "/bin/rm -rf $t" EXIT INT TERM HUP &&
+    /bin/mkdir $t/install &&
+    /bin/cp $c/install/install.py $t/install/ &&
+    cd $t &&
+    printf "%s\n" "$sums" | /usr/bin/shasum -a 256 -c - &&
+    "$py" -I -B $t/install/install.py "$@"
 
 jobs:
   rehearse:
@@ -30,7 +56,7 @@ jobs:
     # The owner's Mac is macOS 14, but the hosted macos-14 image is not available to this
     # organisation ("macos-14-arm64-us-default is not supported"), so this is the next major.
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,10 +64,10 @@ jobs:
 
       - name: The runner (facts only)
         run: |
-          set -x
+          set -eux
           sw_vers
           id
-          ls -ld / /usr /usr/local /usr/local/libexec /Library/Developer /Library/Developer/CommandLineTools || true
+          ls -ld / /usr /usr/local /usr/local/libexec /private/var/root /Library/Developer /Library/Developer/CommandLineTools || true
           "$PY" -I -B -c 'import sys; print(sys.version)'
 
       - name: Make the destination's parents root-owned, as they are on the owner's Mac
@@ -57,47 +83,142 @@ jobs:
           set -euxo pipefail
           "$PY" -I -B "$INSTALLER" plan | tee "$RUNNER_TEMP/plan.txt"
           echo "MANIFEST=$(sed -n 's/^manifest sha256 for apply: //p' "$RUNNER_TEMP/plan.txt")" >> "$GITHUB_ENV"
-          echo "INSTALLER_SHA=$(/usr/bin/shasum -a 256 "$INSTALLER" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: the digests the owner's card carries, taken from this checkout
+        run: |
+          set -euxo pipefail
+          cd guardrails
+          /usr/bin/shasum -a 256 tripwire.py prose.py rules.json install/install.py | tee "$RUNNER_TEMP/sums.txt"
+          grep -v ' install/install.py$' "$RUNNER_TEMP/sums.txt" > "$RUNNER_TEMP/files-sums.txt"
+          grep ' install/install.py$' "$RUNNER_TEMP/sums.txt" > "$RUNNER_TEMP/installer-sum.txt"
+          test "$(wc -l < "$RUNNER_TEMP/files-sums.txt" | tr -d ' ')" = 3
+          test "$(wc -l < "$RUNNER_TEMP/installer-sum.txt" | tr -d ' ')" = 1
+
+      - name: the installer will not start without -I and -B
+        run: |
+          set -eux
+          if "$PY" "$PWD/$INSTALLER" plan 2> "$RUNNER_TEMP/start1.txt"; then echo "UNEXPECTED: it started without -I"; exit 1; fi
+          cat "$RUNNER_TEMP/start1.txt"
+          grep -q 'without -I' "$RUNNER_TEMP/start1.txt"
+          if "$PY" -I "$PWD/$INSTALLER" plan 2> "$RUNNER_TEMP/start2.txt"; then echo "UNEXPECTED: it started without -B"; exit 1; fi
+          cat "$RUNNER_TEMP/start2.txt"
+          grep -q 'without -B' "$RUNNER_TEMP/start2.txt"
+          test ! -e "$DEST"
+
+      - name: root refuses to run the installer in place from the checkout, which the runner's user can rewrite
+        run: |
+          set -eux
+          if sudo "$PY" -I -B "$PWD/$INSTALLER" apply --expect-manifest-sha256 "$MANIFEST" --source "$PWD/guardrails" 2> "$RUNNER_TEMP/inplace-apply.txt"; then echo "UNEXPECTED: root ran the installer from the checkout"; exit 1; fi
+          cat "$RUNNER_TEMP/inplace-apply.txt"
+          grep -q 'this installer is not safe to run as root' "$RUNNER_TEMP/inplace-apply.txt"
+          if sudo "$PY" -I -B "$PWD/$INSTALLER" rollback 2> "$RUNNER_TEMP/inplace-rollback.txt"; then echo "UNEXPECTED: root ran a rollback from the checkout"; exit 1; fi
+          cat "$RUNNER_TEMP/inplace-rollback.txt"
+          grep -q 'this installer is not safe to run as root' "$RUNNER_TEMP/inplace-rollback.txt"
+          test ! -e "$DEST"
+
+      - name: a digest that does not match the card stops the root side before anything runs
+        run: |
+          set -eux
+          ZERO=$(printf '%064d' 0)
+          sed "1s/^[0-9a-f]\{64\}/$ZERO/" "$RUNNER_TEMP/sums.txt" > "$RUNNER_TEMP/wrong-sums.txt"
+          cat "$RUNNER_TEMP/wrong-sums.txt"
+          if sudo /bin/sh -c "$APPLY_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/wrong-sums.txt")" apply --expect-manifest-sha256 "$MANIFEST" > "$RUNNER_TEMP/wrong.txt" 2>&1; then echo "UNEXPECTED: apply ran with a wrong digest"; exit 1; fi
+          cat "$RUNNER_TEMP/wrong.txt"
+          grep -q ': FAILED' "$RUNNER_TEMP/wrong.txt"
+          if grep -q 'INSTALLED' "$RUNNER_TEMP/wrong.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
+          test ! -e "$DEST"
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
 
       - name: apply as root, the way the owner's card runs it
         run: |
           set -eux
-          sudo /bin/sh -c '/usr/bin/printf "%s  %s\n" "$1" "$2" | /usr/bin/shasum -a 256 -c - && exec "$3" -I -B "$2" apply --expect-manifest-sha256 "$4"' sh "$INSTALLER_SHA" "$PWD/$INSTALLER" "$PY" "$MANIFEST"
+          sudo /bin/sh -c "$APPLY_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/sums.txt")" apply --expect-manifest-sha256 "$MANIFEST"
           stat -f '%Su:%Sg %Sp %N' "$DEST" "$DEST"/*
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
 
       - name: verify as the unprivileged runner user, with the write check against a root-owned file
         run: |
-          set -eux
+          set -euxo pipefail
           "$PY" -I -B "$INSTALLER" verify | tee "$RUNNER_TEMP/verify.txt"
           grep -q '^WRITE REFUSED  rules.json' "$RUNNER_TEMP/verify.txt"
           grep -q '^VERIFIED ' "$RUNNER_TEMP/verify.txt"
 
       - name: tamper as the runner user, which must be refused
         run: |
-          set -ux
+          set -eux
           if ( echo tamper >> "$DEST/rules.json" ) 2> "$RUNNER_TEMP/tamper.txt"; then echo "UNEXPECTED: the write succeeded"; exit 1; fi
           cat "$RUNNER_TEMP/tamper.txt"
           grep -q 'Permission denied' "$RUNNER_TEMP/tamper.txt"
 
       - name: a stray file made as root makes verify fail
         run: |
-          set -ux
+          set -eux
           sudo touch "$DEST/stray.txt"
           if "$PY" -I -B "$INSTALLER" verify; then echo "UNEXPECTED: verify passed with a stray file"; exit 1; fi
           sudo rm "$DEST/stray.txt"
           "$PY" -I -B "$INSTALLER" verify
 
+      - name: a swapper rewriting the checkout while apply runs cannot change what is installed
+        run: |
+          set -euxo pipefail
+          ATK="$RUNNER_TEMP/attack"
+          mkdir -p "$ATK"
+          cp -R guardrails "$ATK/tree"
+          cp "$ATK/tree/install/install.py" "$ATK/good-installer.py"
+          cp "$ATK/tree/tripwire.py" "$ATK/good-tripwire.py"
+          printf '%s\n' 'import os' 'open("/private/tmp/branchleft-attack-marker", "w").write(str(os.geteuid()))' > "$ATK/evil.py"
+          swap() {
+            while [ ! -e "$ATK/stop" ]; do
+              ln -f "$ATK/evil.py" "$ATK/tree/install/install.py.new" && mv -f "$ATK/tree/install/install.py.new" "$ATK/tree/install/install.py" || true
+              ln -f "$ATK/evil.py" "$ATK/tree/tripwire.py.new" && mv -f "$ATK/tree/tripwire.py.new" "$ATK/tree/tripwire.py" || true
+              ln -f "$ATK/good-installer.py" "$ATK/tree/install/install.py.new" && mv -f "$ATK/tree/install/install.py.new" "$ATK/tree/install/install.py" || true
+              ln -f "$ATK/good-tripwire.py" "$ATK/tree/tripwire.py.new" && mv -f "$ATK/tree/tripwire.py.new" "$ATK/tree/tripwire.py" || true
+            done
+          }
+          swap &
+          SWAPPER=$!
+          installed=0
+          refused=0
+          for attempt in $(seq 1 40); do
+            sudo rm -rf "$MARKER" "$ATTACK_DEST" "$ATTACK_DEST.previous"
+            if sudo /bin/sh -c "$APPLY_SH" sh "$ATK/tree" "$PY" "$(cat "$RUNNER_TEMP/sums.txt")" apply --dest "$ATTACK_DEST" --expect-manifest-sha256 "$MANIFEST" > "$ATK/out.txt" 2> "$ATK/err.txt"; then
+              installed=$((installed + 1))
+              (cd "$ATTACK_DEST" && /usr/bin/shasum -a 256 -c "$RUNNER_TEMP/files-sums.txt")
+            else
+              refused=$((refused + 1))
+              grep -q ': FAILED' "$ATK/out.txt"
+              test ! -e "$ATTACK_DEST"
+            fi
+            test ! -e "$MARKER"
+          done
+          echo "swapper vs the card's form: installed the card's bytes $installed times, refused $refused times, evil ran 0 times"
+          test "$installed" -ge 1
+          test "$refused" -ge 1
+          # Control, for information only: the old form (check a path, then run the same path) loses the race.
+          hits=0
+          for attempt in $(seq 1 30); do
+            sudo rm -rf "$MARKER" "$ATTACK_DEST" "$ATTACK_DEST.previous"
+            sudo /bin/sh -c '/usr/bin/printf "%s  %s\n" "$1" "$2" | /usr/bin/shasum -a 256 -c - && exec "$3" -I -B "$2" apply --dest "$5" --expect-manifest-sha256 "$4"' sh "$(cut -d' ' -f1 "$RUNNER_TEMP/installer-sum.txt")" "$ATK/tree/install/install.py" "$PY" "$MANIFEST" "$ATTACK_DEST" > /dev/null 2>&1 || true
+            if [ -e "$MARKER" ]; then hits=$((hits + 1)); fi
+          done
+          echo "::notice::the old in-place form ran the swapped file as root in $hits of 30 tries"
+          : > "$ATK/stop"
+          wait "$SWAPPER"
+          sudo rm -rf "$MARKER" "$ATTACK_DEST" "$ATTACK_DEST.previous"
+          sudo /bin/ls /private/var/root > "$RUNNER_TEMP/rootls.txt"
+          if grep -q branchleft-guardrails-install "$RUNNER_TEMP/rootls.txt"; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+
       - name: a second apply, from a changed copy, keeps the first install as .previous
         run: |
           set -euxo pipefail
+          CH="$RUNNER_TEMP/changed/guardrails"
           mkdir -p "$RUNNER_TEMP/changed"
-          cp -R guardrails "$RUNNER_TEMP/changed/guardrails"
-          printf '\n' >> "$RUNNER_TEMP/changed/guardrails/rules.json"
-          CHANGED="$RUNNER_TEMP/changed/$INSTALLER"
-          "$PY" -I -B "$CHANGED" plan | tee "$RUNNER_TEMP/changed-plan.txt"
+          cp -R guardrails "$CH"
+          printf '\n' >> "$CH/rules.json"
+          "$PY" -I -B "$CH/install/install.py" plan | tee "$RUNNER_TEMP/changed-plan.txt"
           CH_MANIFEST=$(sed -n 's/^manifest sha256 for apply: //p' "$RUNNER_TEMP/changed-plan.txt")
-          CH_SHA=$(/usr/bin/shasum -a 256 "$CHANGED" | cut -d' ' -f1)
-          sudo /bin/sh -c '/usr/bin/printf "%s  %s\n" "$1" "$2" | /usr/bin/shasum -a 256 -c - && exec "$3" -I -B "$2" apply --expect-manifest-sha256 "$4"' sh "$CH_SHA" "$CHANGED" "$PY" "$CH_MANIFEST" | tee "$RUNNER_TEMP/apply2.txt"
+          (cd "$CH" && /usr/bin/shasum -a 256 tripwire.py prose.py rules.json install/install.py) > "$RUNNER_TEMP/changed-sums.txt"
+          sudo /bin/sh -c "$APPLY_SH" sh "$CH" "$PY" "$(cat "$RUNNER_TEMP/changed-sums.txt")" apply --expect-manifest-sha256 "$CH_MANIFEST" | tee "$RUNNER_TEMP/apply2.txt"
           grep -q '^swap: exchanged in one atomic step' "$RUNNER_TEMP/apply2.txt"
           stat -f '%Su:%Sg %Sp %N' "$DEST" "$DEST.previous" "$DEST.previous"/*
           ls -la /usr/local/libexec
@@ -105,37 +226,62 @@ jobs:
           cmp "$DEST.previous/rules.json" guardrails/rules.json
           "$PY" -I -B "$INSTALLER" verify
 
+      - name: a planted .previous is refused by rollback, and the current install stays
+        run: |
+          set -euxo pipefail
+          sudo mv "$DEST.previous" "$DEST.previous-good"
+          sudo mkdir "$DEST.previous"
+          printf 'evil\n' | sudo tee "$DEST.previous/tripwire.py" > /dev/null
+          if sudo /bin/sh -c "$ROLLBACK_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/installer-sum.txt")" rollback > "$RUNNER_TEMP/planted.txt" 2>&1; then echo "UNEXPECTED: rollback restored a planted folder"; exit 1; fi
+          cat "$RUNNER_TEMP/planted.txt"
+          grep -q 'failed its check' "$RUNNER_TEMP/planted.txt"
+          grep -qF "$DEST.previous" "$RUNNER_TEMP/planted.txt"
+          if cmp -s "$DEST/rules.json" guardrails/rules.json; then echo "UNEXPECTED: the current install changed"; exit 1; fi
+          sudo rm -rf "$DEST.previous"
+          sudo mv "$DEST.previous-good" "$DEST.previous"
+
       - name: rollback restores .previous, then verify
         run: |
           set -eux
-          sudo "$PY" -I -B "$INSTALLER" rollback
+          sudo /bin/sh -c "$ROLLBACK_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/installer-sum.txt")" rollback
           cmp "$DEST/rules.json" guardrails/rules.json
           test ! -e "$DEST.previous"
           "$PY" -I -B "$INSTALLER" verify
 
       - name: rollback again removes the install, and a wired session then fails open
         run: |
-          set -ux
-          sudo "$PY" -I -B "$INSTALLER" rollback
+          set -eux
+          sudo /bin/sh -c "$ROLLBACK_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/installer-sum.txt")" rollback
           test ! -e "$DEST"
-          set +e
-          printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pulumi up --yes"}}' | /bin/sh -c '"$0" -I -B "$1/tripwire.py" || exit 1' "$PY" "$DEST" 2> "$RUNNER_TEMP/failopen.txt"
-          code=$?
-          set -e
+          code=0
+          printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pulumi up --yes"}}' | /bin/sh -c '"$0" -I -B "$1/tripwire.py" || exit 1' "$PY" "$DEST" 2> "$RUNNER_TEMP/failopen.txt" || code=$?
           echo "exit code: $code"
           cat "$RUNNER_TEMP/failopen.txt"
           test "$code" -eq 1
           test -s "$RUNNER_TEMP/failopen.txt"
-          if sudo "$PY" -I -B "$INSTALLER" rollback; then echo "UNEXPECTED: a rollback with nothing installed succeeded"; exit 1; fi
+          if sudo /bin/sh -c "$ROLLBACK_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/installer-sum.txt")" rollback; then echo "UNEXPECTED: a rollback with nothing installed succeeded"; exit 1; fi
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
 
-      - name: the interpreter check, run as root
+      - name: the interpreter check, run as root; each refusal names the path it refused
         run: |
-          set -ux
+          set -euxo pipefail
           sudo "$PY" -I -B "$INSTALLER" plan
           mkdir -p "$RUNNER_TEMP/user-owned/bin"
           cp "$PY" "$RUNNER_TEMP/user-owned/bin/python3"
-          if sudo "$PY" -I -B "$INSTALLER" plan --python "$RUNNER_TEMP/user-owned/bin/python3"; then echo "UNEXPECTED: a user-owned interpreter was accepted"; exit 1; fi
+          if sudo "$PY" -I -B "$INSTALLER" plan --python "$RUNNER_TEMP/user-owned/bin/python3" 2> "$RUNNER_TEMP/interp-user.txt"; then echo "UNEXPECTED: a user-owned interpreter was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/interp-user.txt"
+          grep -qF "$RUNNER_TEMP/user-owned" "$RUNNER_TEMP/interp-user.txt"
+          grep -q 'not root' "$RUNNER_TEMP/interp-user.txt"
           sudo mkdir -p "$RUNNER_TEMP/root-open/bin"
           sudo cp "$PY" "$RUNNER_TEMP/root-open/bin/python3"
           sudo chmod -R o+w "$RUNNER_TEMP/root-open"
-          if sudo "$PY" -I -B "$INSTALLER" plan --python "$RUNNER_TEMP/root-open/bin/python3"; then echo "UNEXPECTED: a world-writable interpreter was accepted"; exit 1; fi
+          if sudo "$PY" -I -B "$INSTALLER" plan --python "$RUNNER_TEMP/root-open/bin/python3" 2> "$RUNNER_TEMP/interp-open.txt"; then echo "UNEXPECTED: a world-writable interpreter was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/interp-open.txt"
+          grep -qF "$RUNNER_TEMP/root-open" "$RUNNER_TEMP/interp-open.txt"
+          grep -q 'writable by everyone' "$RUNNER_TEMP/interp-open.txt"
+          ln -s "$PY" "$RUNNER_TEMP/link-python"
+          if sudo "$PY" -I -B "$INSTALLER" plan --python "$RUNNER_TEMP/link-python" 2> "$RUNNER_TEMP/interp-link.txt"; then echo "UNEXPECTED: a symlinked interpreter was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/interp-link.txt"
+          grep -qF "$RUNNER_TEMP/link-python" "$RUNNER_TEMP/interp-link.txt"
+          grep -q 'symbolic link' "$RUNNER_TEMP/interp-link.txt"
+          grep -qF "$PY" "$RUNNER_TEMP/interp-link.txt"

@@ -2,13 +2,16 @@
 """Install the tripwire into a root-owned directory, and prove it is what was meant.
 
     install.py plan                                   read-only: what apply would do
-    install.py apply --expect-manifest-sha256 HEX     as root: stage, verify, rename into place
+    install.py apply --expect-manifest-sha256 HEX --source DIR
+                                                      as root: stage, verify, rename into place
     install.py verify                                 read-only: owners, modes, digests, probes
     install.py rollback                               as root: restore <dest>.previous, or remove
     install.py --self-test
 
-Run it with the Command Line Tools Python as `python3.9 -I -B install.py ...`. Standard library
-only, Python 3.9, one file: root runs this file, so it imports nothing from the checkout.
+Run it with the Command Line Tools Python as `python3.9 -I -B install.py ...`; it refuses to start
+otherwise. As root it runs only from a copy that sits in a root-only directory, and it reads the
+files to install only from such a directory too (--source). Standard library only, Python 3.9, one
+file: root runs this file, so it imports nothing from the checkout.
 The procedure and the reasons: README.md, section "Install".
 """
 
@@ -39,6 +42,7 @@ CLT_PYTHON = ("/Library/Developer/CommandLineTools/Library/Frameworks/Python3.fr
               "/Versions/3.9/bin/python3.9")
 PREVIOUS, DISCARD, STAGING = ".previous", ".discard", ".branchleft-guardrails-staging-"
 DIR_MODE, FILE_MODE = 0o755, 0o644
+INSTALLER = os.path.abspath(__file__)  # this file, as it was started
 SOURCE = Path(__file__).resolve().parent.parent  # guardrails/, the checkout this file sits in
 MAX_TREE = 100_000  # entries under the interpreter's prefix; more than this is not an interpreter
 MODE_ENV = "BRANCHLEFT_TRIPWIRE_MODE"
@@ -116,8 +120,9 @@ def manifest_text(files: Dict[str, bytes]) -> str:
 
 
 def read_regular(path: str) -> bytes:
-    """The bytes of a regular file, read once; a link or a device is refused."""
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as handle:
+    """The bytes of a regular file, read once. A link, a device or a FIFO is refused, and opening a
+    FIFO does not wait for a writer, so a planted one cannot hang the install."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise OSError(f"{path} is not a regular file")
         return handle.read()
@@ -208,6 +213,9 @@ def interpreter_report(python: str, host: Host, tree: bool = True) -> Tuple[str,
     if not os.path.isfile(python) or not os.access(python, os.X_OK):
         return python, [f"{python} is not an executable file"], 0
     real = os.path.realpath(python)
+    if real != os.path.normpath(os.path.abspath(python)):
+        # A link can be pointed elsewhere after the check, and the hook would follow it.
+        return real, [f"{python} is or passes through a symbolic link; name the real path {real}"], 0
     problems, seen = chain_problems(real, host), 0
     if tree:
         more, seen = tree_problems(os.path.dirname(os.path.dirname(real)), host)
@@ -222,6 +230,44 @@ def interpreter_report(python: str, host: Host, tree: bool = True) -> Tuple[str,
         except (OSError, subprocess.SubprocessError) as err:
             problems.append(f"{real} did not run: {err}")
     return real, problems, seen
+
+
+def start_problem() -> Optional[str]:
+    """None when this process was started `-I -B`, else why not: no environment, no user site, no
+    working-directory imports, and no bytecode written beside the source."""
+    if not sys.flags.isolated:
+        return "started without -I, so the environment, the user site or the working directory could change what it runs. Start it as `python3.9 -I -B install.py ...`."
+    if not sys.flags.dont_write_bytecode:
+        return "started without -B, so it could write bytecode beside its source. Start it as `python3.9 -I -B install.py ...`."
+    return None
+
+
+def installer_problems(installer: str, host: Host) -> List[str]:
+    """Root must not run an installer that a user could have rewritten, or one reached by a link."""
+    real = os.path.realpath(installer)
+    if real != os.path.abspath(installer):
+        return [f"this installer {installer} is or passes through a symbolic link"]
+    return [f"this installer is not safe to run as root: {problem}" for problem in chain_problems(real, host)]
+
+
+def source_problems(source: Path, host: Host) -> List[str]:
+    """The directory the files are read from, and each file in it, must be root's alone."""
+    path = os.path.abspath(str(source))
+    if os.path.realpath(path) != os.path.normpath(path):
+        return [f"{source} is or passes through a symbolic link"]
+    if not os.path.isdir(path):
+        return [f"{source} is not a directory"]
+    problems = [f"the source folder {problem}" for problem in chain_problems(path, host)]
+    for name in INSTALL_FILES:
+        try:
+            st = os.lstat(os.path.join(path, name))
+        except OSError as err:
+            problems.append(f"{name} cannot be read in {source}: {err.strerror}")
+            continue
+        why = hole(st, host) if stat.S_ISREG(st.st_mode) else "is not a regular file"
+        if why:
+            problems.append(f"{os.path.join(path, name)} {why}")
+    return problems
 
 
 def listing(directory: str, host: Host, want: Optional[Dict[str, bytes]] = None) -> Tuple[List[str], Dict[str, str]]:
@@ -283,7 +329,10 @@ def checks(dest: str, python: str, host: Host, tree: bool) -> Tuple[str, List[st
 
 def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True) -> int:
     real, problems, seen = checks(dest, python, host, tree)
-    files = read_sources(source)
+    try:
+        files = read_sources(source)
+    except OSError as err:
+        return stop(f"cannot read the files to install from {source}: {err}")
     manifest = manifest_text(files)
     say(f"source        {source}")
     say(f"commit        {checkout_commit(source)}  (the checkout's own claim; the commit you pinned and the digests bind)")
@@ -369,13 +418,18 @@ def put_in_place(staged: str, dest: str, prev: str, had: bool, host: Host) -> st
 
 
 def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: bool = True,
-          after_stage: Optional[Callable[[str], None]] = None) -> int:
+          after_stage: Optional[Callable[[str], None]] = None, installer: str = INSTALLER) -> int:
     if not host.is_root():
         return stop("apply must run as root. Run it through /usr/bin/sudo (README, Install).")
     real, problems, _ = checks(dest, python, host, tree)
+    problems = installer_problems(installer, host) + source_problems(source, host) + problems
     if problems:
-        return stop("; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else ""))
-    files = read_sources(source)
+        return stop("; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+                    + ". Nothing was changed. Run it from a root-only copy (README, Install).")
+    try:
+        files = read_sources(source)
+    except OSError as err:
+        return stop(f"cannot read the files to install from {source}: {err}. Nothing was changed.")
     manifest = manifest_text(files)
     if digest(manifest.encode()) != expect:
         return stop(f"the manifest digest of this checkout is {digest(manifest.encode())}, not the "
@@ -472,24 +526,32 @@ def verify(dest: str, python: str, host: Host, source: Path, tree: bool = True) 
     return 1 if problems else 0
 
 
-def rollback(dest: str, host: Host) -> int:
+def rollback(dest: str, host: Host, installer: str = INSTALLER) -> int:
     if not host.is_root():
         return stop("rollback must run as root. Run it through /usr/bin/sudo (README, Install).")
-    problems = chain_problems(os.path.dirname(dest), host)
     prev, discard = dest + PREVIOUS, dest + DISCARD
+    problems = installer_problems(installer, host) + chain_problems(os.path.dirname(dest), host)
     if problems:
-        return stop("; ".join(problems))
+        return stop("; ".join(problems) + ". Nothing was changed.")
     if not os.path.lexists(dest) and not os.path.lexists(prev):
         return stop(f"nothing is installed at {dest} and there is no previous install to restore.")
+    if os.path.lexists(prev):  # a restored folder is read by every session: it gets the install's own checks
+        broken, _ = listing(prev, host)
+        if broken:
+            return stop(f"the previous install at {prev} failed its check, so it was not restored and nothing "
+                        "was changed: " + "; ".join(broken))
     try:
         if os.path.lexists(discard):
             shutil.rmtree(discard)
-        if os.path.lexists(dest):
-            os.rename(dest, discard)
-        restored = os.path.isdir(prev) and not os.path.islink(prev)
-        if restored:
-            os.rename(prev, dest)
-        shutil.rmtree(discard, ignore_errors=True)
+        restored = os.path.lexists(prev)
+        if restored and os.path.lexists(dest) and host.exchange(prev, dest):
+            shutil.rmtree(prev, ignore_errors=True)  # swapped in one step: the bad install is now under prev
+        else:
+            if os.path.lexists(dest):
+                os.rename(dest, discard)
+            if restored:
+                os.rename(prev, dest)
+            shutil.rmtree(discard, ignore_errors=True)
         sync_dir(os.path.dirname(dest))
     except OSError as err:
         return stop(f"{err}. Look at {os.path.dirname(dest)} before doing anything else.")
@@ -558,7 +620,7 @@ def hex64(text: str) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, source: Path = SOURCE,
-         tree: bool = True) -> int:
+         tree: bool = True, installer: str = INSTALLER) -> int:
     parser = argparse.ArgumentParser(description="Install the tripwire root-owned, and verify it.")
     parser.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     sub = parser.add_subparsers(dest="command")
@@ -567,6 +629,7 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, source: Path =
         one.add_argument("--dest", default=DEFAULT_DEST)
         if name != "rollback":
             one.add_argument("--python", default=CLT_PYTHON)
+            one.add_argument("--source", default=str(source), help="the folder holding the files to install")
         if name == "apply":
             one.add_argument("--expect-manifest-sha256", type=hex64, required=True, dest="expect")
     args = parser.parse_args(argv)
@@ -576,13 +639,15 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, source: Path =
         parser.error("give a command: plan, apply, verify or rollback (or --self-test)")
     dest: str = args.dest
     if args.command == "rollback":
-        return rollback(dest, host)
+        return rollback(dest, host, installer)
+    chosen = Path(args.source)
     if args.command == "plan":
-        return plan(dest, args.python, host, source, tree)
+        return plan(dest, args.python, host, chosen, tree)
     if args.command == "verify":
-        return verify(dest, args.python, host, source, tree)
-    return apply(dest, args.python, args.expect, host, source, tree)
+        return verify(dest, args.python, host, chosen, tree)
+    return apply(dest, args.python, args.expect, host, chosen, tree, installer=installer)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    BAD_START = start_problem()
+    sys.exit(stop(BAD_START) if BAD_START else main())
