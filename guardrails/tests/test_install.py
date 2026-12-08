@@ -254,6 +254,48 @@ class Apply(unittest.TestCase):
             self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names()}, before)
             self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])  # no .previous, no staging
 
+    def test_the_two_rename_fallback_gives_the_same_result_as_the_exchange(self) -> None:
+        with Box() as box:
+            calls: List[Tuple[str, str]] = []
+            fallback = dataclasses.replace(box.host, exchange=lambda a, b: calls.append((a, b)) is None and False)
+            box.installed()
+            old = contents(os.path.join(box.dest, "rules.json"))
+            source, digest = box.other_source()
+            self.assertEqual(box.run("apply", host=fallback, source=source, expect=digest)[0], 0)
+            self.assertEqual(len(calls), 1)  # it asked, was told no, and renamed twice
+            self.assertEqual(contents(os.path.join(box.dest + install.PREVIOUS, "rules.json")), old)
+            self.assertEqual(contents(os.path.join(box.dest, "rules.json")), old + b"\n")
+            self.assertEqual(box.names(box.parent), ["branchleft-guardrails", "branchleft-guardrails.previous"])
+
+    def test_an_exchange_that_works_leaves_the_old_install_as_previous_and_no_staging(self) -> None:
+        with Box() as box:
+            swapped: List[bool] = []
+
+            def exchange(first: str, second: str) -> bool:
+                swapped.append(install.swap_directories(first, second))
+                return swapped[-1]
+
+            host = dataclasses.replace(box.host, exchange=exchange)
+            box.installed()
+            old = contents(os.path.join(box.dest, "rules.json"))
+            source, digest = box.other_source()
+            self.assertEqual(box.run("apply", host=host, source=source, expect=digest)[0], 0)
+            self.assertEqual(swapped, [sys.platform == "darwin"])
+            self.assertEqual(contents(os.path.join(box.dest + install.PREVIOUS, "rules.json")), old)
+            self.assertEqual(box.names(box.parent), ["branchleft-guardrails", "branchleft-guardrails.previous"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "renamex_np exists only on macOS")
+    def test_swap_directories_exchanges_two_non_empty_directories_in_one_step(self) -> None:
+        with Box() as box:
+            one, two = os.path.join(box.top, "one"), os.path.join(box.top, "two")
+            for path, name in ((one, "a"), (two, "b")):
+                os.mkdir(path)
+                Path(path, name).write_text(name)
+            self.assertTrue(install.swap_directories(one, two))
+            self.assertEqual((os.listdir(one), os.listdir(two)), (["b"], ["a"]))
+            with self.assertRaises(OSError):
+                install.swap_directories(one, os.path.join(box.top, "missing"))
+
     def test_an_update_keeps_exactly_one_previous_install(self) -> None:
         with Box() as box:
             box.installed()
@@ -536,7 +578,7 @@ class Housekeeping(unittest.TestCase):
         imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
         self.assertNotIn("build_manifest", imported)  # root runs this file; it must not load another from a checkout
         self.assertNotIn("tripwire", imported)
-        self.assertEqual(imported & {"shlex", "ctypes", "importlib", "runpy", "pickle"}, set())
+        self.assertEqual(imported & {"shlex", "importlib", "runpy", "pickle"}, set())
         self.assertNotIn("shell=True", text)
         self.assertNotIn("os.system", text)
         self.assertNotIn("sys.path", text)

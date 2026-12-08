@@ -24,6 +24,7 @@
 # from the shared lines. repo-settings-audit.yml reads a repository secret, so it
 # stays owned. The Dependabot settings are released: nothing requires them.
 /.github/workflows/ci.yml            @branchLeft/branchleft-admin
+/.github/workflows/guardrails-install.yml  @branchLeft/branchleft-admin
 /.github/workflows/publish.yml       @branchLeft/branchleft-admin
 # release.yml opens the release pull request with an App token from the release
 # environment, so it stays owned.

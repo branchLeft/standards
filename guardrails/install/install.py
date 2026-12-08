@@ -15,6 +15,8 @@ The procedure and the reasons: README.md, section "Install".
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -60,6 +62,25 @@ def invoking_groups() -> List[int]:
     return sorted(groups)
 
 
+def swap_directories(first: str, second: str) -> bool:
+    """Atomically exchange two directories (macOS renamex_np with RENAME_SWAP), so there is no
+    instant without an install. False where the system cannot, and the caller renames twice."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        call = ctypes.CDLL(None, use_errno=True).renamex_np
+    except (OSError, AttributeError):
+        return False
+    call.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    if call(os.fsencode(first), os.fsencode(second), 2) == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in (errno.ENOTSUP, errno.EINVAL):
+        return False
+    raise OSError(code, os.strerror(code))
+
+
 @dataclass(frozen=True)
 class Host:
     """Who counts as root. Tests pass the current user, a no-op chown and a narrowed trust boundary."""
@@ -70,6 +91,7 @@ class Host:
     is_root: Callable[[], bool] = lambda: os.geteuid() == 0
     chown: Callable[[str, int, int], None] = os.chown
     groups: Callable[[], List[int]] = invoking_groups
+    exchange: Callable[[str, str], bool] = swap_directories
 
 
 REAL = Host()
@@ -323,6 +345,27 @@ def stage(parent: str, contents: Dict[str, bytes], host: Host) -> str:
     return path
 
 
+def put_in_place(staged: str, dest: str, prev: str, had: bool, host: Host) -> None:
+    """Make `staged` the install and keep the old one as `prev`. Where the system can exchange two
+    directories this is one atomic step; otherwise two renames, with an instant of no folder."""
+    if os.path.lexists(prev):
+        shutil.rmtree(prev)
+    if had and host.exchange(staged, dest):
+        try:
+            os.rename(staged, prev)  # the exchange left the old install under the staged name
+        except OSError:
+            pass  # the new install is in place; the caller's cleanup removes the old one
+        return
+    if had:
+        os.rename(dest, prev)
+    try:
+        os.rename(staged, dest)
+    except OSError:
+        if had:
+            os.rename(prev, dest)
+        raise
+
+
 def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: bool = True,
           after_stage: Optional[Callable[[str], None]] = None) -> int:
     if not host.is_root():
@@ -344,16 +387,7 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
         broken, _ = listing(staged, host, files)
         if broken:
             return stop("the staged copy failed its check, so nothing was installed: " + "; ".join(broken))
-        if os.path.lexists(prev):
-            shutil.rmtree(prev)
-        if had:
-            os.rename(dest, prev)
-        try:
-            os.rename(staged, dest)
-        except OSError:
-            if had:
-                os.rename(prev, dest)
-            raise
+        put_in_place(staged, dest, prev, had, host)
         staged = ""
         sync_dir(parent)
     except OSError as err:
@@ -367,7 +401,7 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     if after:
         return stop("INSTALLED BUT FAILED ITS CHECK: " + "; ".join(after) + f". Run rollback. (interpreter {real})")
     say(f"INSTALLED {dest}")
-    say(f"previous install: {'kept at ' + prev if had else 'none'}")
+    say(f"previous install: {'kept at ' + prev if os.path.isdir(prev) else 'none'}")
     say("Not enforced anywhere yet: no settings file points at it. Next: run verify, no sudo.")
     return 0
 
