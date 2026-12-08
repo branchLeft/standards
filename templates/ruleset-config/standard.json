@@ -370,6 +370,15 @@
             "context": "standards / Standards gates"
           }
         ]
+      },
+      "release-tags.json": {
+        "shape": "release-tags",
+        "drop_rules": ["non_fast_forward", "required_signatures"],
+        "set": {
+          "name": "host release tags",
+          "conditions.ref_name.include": ["refs/tags/*/*"],
+          "rules.creation": null
+        }
       }
     },
     "speckify": {
