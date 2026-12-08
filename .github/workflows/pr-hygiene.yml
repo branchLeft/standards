@@ -1,0 +1,27 @@
+name: pr-hygiene
+
+# Advisory: nothing requires these contexts yet. The pin is a commit on the
+# shared-workflows main branch, not a release tag, because the release that
+# contains the checks is not tagged yet. Move the pin to the tag when it is.
+#
+# names-issue reads a workspace issue and so needs a read token this repo does
+# not pass; it is expected to refuse here until one is wired.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  pr-hygiene:
+    # A newer push cancels an older run, so a slow old run cannot show a stale pass.
+    concurrency:
+      group: pr-hygiene-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: branchLeft/github-workflows/.github/workflows/pr-hygiene.yml@7b1bfb11199906f87f937c29878d60f461d54b55 # unreleased, main at 2026-12-08
