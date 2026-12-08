@@ -257,7 +257,12 @@ class Apply(unittest.TestCase):
     def test_the_two_rename_fallback_gives_the_same_result_as_the_exchange(self) -> None:
         with Box() as box:
             calls: List[Tuple[str, str]] = []
-            fallback = dataclasses.replace(box.host, exchange=lambda a, b: calls.append((a, b)) is None and False)
+
+            def declined(first: str, second: str) -> bool:
+                calls.append((first, second))
+                return False
+
+            fallback = dataclasses.replace(box.host, exchange=declined)
             box.installed()
             old = contents(os.path.join(box.dest, "rules.json"))
             source, digest = box.other_source()

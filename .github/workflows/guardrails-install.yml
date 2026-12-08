@@ -27,8 +27,9 @@ env:
 jobs:
   rehearse:
     name: Install, verify, tamper, update and roll back as root
-    # macOS 14, the major version of the owner's Mac.
-    runs-on: macos-14
+    # The owner's Mac is macOS 14, but the hosted macos-14 image is not available to this
+    # organisation ("macos-14-arm64-us-default is not supported"), so this is the next major.
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
