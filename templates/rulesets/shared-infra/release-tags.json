@@ -4,5 +4,5 @@
   "enforcement": "active",
   "conditions": { "ref_name": { "include": ["refs/tags/*/*"], "exclude": [] } },
   "rules": [{ "type": "creation" }, { "type": "update" }, { "type": "deletion" }],
-  "bypass_actors": []
+  "bypass_actors": [{ "actor_id": 6125341, "actor_type": "Integration", "bypass_mode": "always" }]
 }

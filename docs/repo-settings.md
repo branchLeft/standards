@@ -22,23 +22,23 @@ No new tenant repositories are created; a tenant is a record in the portal datab
 
 ## REPO-2 — no bypass actor
 
-No ruleset has a bypass actor: no `OrganizationAdmin`, no team, no agent App. Agents act through the author and reviewer Apps, and whether a pull request may merge is GitHub's answer alone (owner ruling, 1 Dec 2026). The one exception is the image-digest App on `ghost-platform`, in `pull_request` mode; a second ruleset there, with no bypass at all, requires its `Digest-only line scope` check, so that exemption covers digest lines and nothing else.
+No ruleset has a bypass actor: no `OrganizationAdmin`, no team, no agent App. Agents act through the author and reviewer Apps, and whether a pull request may merge is GitHub's answer alone (owner ruling, 1 Dec 2026). There are two exceptions, each one App on one ruleset. The first is the image-digest App on `ghost-platform`, in `pull_request` mode; a second ruleset there, with no bypass at all, requires its `Digest-only line scope` check, so that exemption covers digest lines and nothing else. The second is the host-tagger App (`branchleft-host-tagger`, id 6125341, `contents: write` and `metadata: read`, subscribed to no events, installed on `shared-infra` only) on that repository's `host release tags` ruleset, in `always` mode because a tag has no pull request. It is the only actor that can create, move or delete a tag shaped `<host>/<version>`: not a person, not an owner or administrator role, not the workflow token. Its key is held only by the release-cut environment, whose deployment branch policy is `main`. It is not a bypass on any branch ruleset.
 
 **Why:** a bypass on the owner's credential leaves the merge rules to whatever stands in front of that credential on a workstation. With none, breaking glass means disabling a ruleset in Settings, which GitHub records.
 
-**Check:** `templates/rulesets/` payloads, `tools/tests/run.sh` (`no bypass actor in any template`) and `tools/ruleset-audit.sh`.
+**Check:** `templates/rulesets/` payloads, `tools/tests/run.sh` (`no bypass actor in any template`, which allows each exception only in its own payload, with its own id and mode) and `tools/ruleset-audit.sh`.
 
 ## REPO-3 — release tags are immutable
 
 On `refs/tags/v*.*.*` the ruleset blocks `deletion`, `update` and `non_fast_forward`, requires `required_signatures` and has no bypass actor at all, so every change ships as a new tag and every caller takes a one-line bump ([`ci-cd.md`](ci-cd.md) CI-5). Every tag family a workflow signs or publishes on is named in the ruleset's patterns, because a family the patterns omit is unprotected: a repo that triggers a bundle or publish on `<package>-v*.*.*` lists that family beside `v*.*.*`.
 
-A tag that is read as an instruction rather than as a version is protected the same way, and further: on `shared-infra` the host release tags, `<host>/<version>`, decide which commits a host is delivered, so a forged one is a deploy. Its ruleset on `refs/tags/*/*` blocks `creation`, `update` and `deletion` and has no bypass actor. GitHub's `*` does not cross `/`, so the pattern is every name with exactly one slash, `release/` included. No workflow token and no person can mint, move or remove such a tag; an actor that must create one is named by a recorded exception to `REPO-2`, and until one is recorded nothing creates one.
+A tag that is read as an instruction rather than as a version is protected the same way, and further: on `shared-infra` the host release tags, `<host>/<version>`, decide which commits a host is delivered, so a forged one is a deploy. Its ruleset on `refs/tags/*/*` blocks `creation`, `update` and `deletion`, and its one bypass actor is the host-tagger App recorded in `REPO-2`. GitHub's `*` does not cross `/`, so the pattern is every name with exactly one slash, `release/` included. No workflow token and no person can mint, move or remove such a tag; any further actor needs its own recorded exception to `REPO-2`, and until one is recorded nothing else creates one.
 
 Whatever reads a payload or a live ruleset to prove the rule counts `bypass_actors` as empty only when the key is present and is an empty list. An absent key, `null` or anything that is not a list is unreadable, as a read without admin rights returns it, and is unknown rather than none.
 
 **Why:** `update` is the one people leave out, and without it a tag can be moved, so a consumer pinning `@v1.0.3` has pinned a name rather than a revision. `creation` is the one a tag that triggers or steers a deploy cannot do without: `update` and `deletion` protect the tags that exist, and only `creation` stops a new name from being minted. A bypass list that cannot be read and is taken as empty reports a protection nobody has seen.
 
-**Check:** `templates/rulesets/` payloads, `tools/tests/release_tag_patterns.py` (each profile's patterns and rules, no bypass, and a bypass list that is absent, null or not a list is red) and `tools/ruleset-audit.sh`.
+**Check:** `templates/rulesets/` payloads, `tools/tests/release_tag_patterns.py` (each profile's patterns and rules, exactly the bypass actors the profile names, which is none for `ghost-platform` and the one App for `shared-infra`, and a bypass list that is absent, null or not a list is red) and `tools/ruleset-audit.sh`.
 
 ## REPO-4 — required checks
 

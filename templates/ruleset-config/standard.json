@@ -377,7 +377,14 @@
         "set": {
           "name": "host release tags",
           "conditions.ref_name.include": ["refs/tags/*/*"],
-          "rules.creation": null
+          "rules.creation": null,
+          "bypass_actors": [
+            {
+              "actor_id": 6125341,
+              "actor_type": "Integration",
+              "bypass_mode": "always"
+            }
+          ]
         }
       }
     },
