@@ -78,6 +78,27 @@ jobs:
           sudo chmod 755 /usr/local /usr/local/libexec
           ls -ld /usr/local /usr/local/libexec
 
+      - name: Give /Library/Developer the owner's Mac's modes, and show the whole interpreter path
+        # The owner's Mac ships /Library/Developer and /Library/Developer/CommandLineTools as
+        # root:wheel 0775, group wheel having root as its only member. Whatever the runner has,
+        # it is set to that here, so every step below runs against the owner's exact modes.
+        run: |
+          set -eux
+          sudo mkdir -p /Library/Developer/CommandLineTools
+          sudo chown root:wheel /Library/Developer /Library/Developer/CommandLineTools
+          sudo chmod 775 /Library/Developer /Library/Developer/CommandLineTools
+          p="$PY"
+          while :; do
+            stat -f '%Su:%Sg %Sp %N' "$p"
+            if [ "$p" = / ]; then break; fi
+            p=$(dirname "$p")
+          done
+          test "$(stat -f '%Su:%Sg %Sp' /Library/Developer)" = "root:wheel drwxrwxr-x"
+          test "$(stat -f '%Su:%Sg %Sp' /Library/Developer/CommandLineTools)" = "root:wheel drwxrwxr-x"
+          "$PY" -I -B -c 'import grp; e = grp.getgrgid(0); print("group 0:", e.gr_name, e.gr_mem)'
+          dscl . -read /Groups/wheel GroupMembership || true
+          id
+
       - name: plan (no privileges)
         run: |
           set -euxo pipefail
@@ -93,6 +114,41 @@ jobs:
           grep ' install/install.py$' "$RUNNER_TEMP/sums.txt" > "$RUNNER_TEMP/installer-sum.txt"
           test "$(wc -l < "$RUNNER_TEMP/files-sums.txt" | tr -d ' ')" = 3
           test "$(wc -l < "$RUNNER_TEMP/installer-sum.txt" | tr -d ' ')" = 1
+
+      - name: a folder on the interpreter's path that another group can write is refused, then put back
+        # The check lets group wheel write (its only member is root) and nobody else's group.
+        run: |
+          set -eux
+          restore() {
+            sudo chgrp wheel /Library/Developer /Library/Developer/CommandLineTools || true
+            sudo dseditgroup -o edit -d daemon -t user wheel || true
+          }
+          trap restore EXIT
+          for dir in /Library/Developer /Library/Developer/CommandLineTools; do
+            sudo chgrp admin "$dir"
+            stat -f '%Su:%Sg %Sp %N' "$dir"
+            if sudo /bin/sh -c "$APPLY_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/sums.txt")" apply --expect-manifest-sha256 "$MANIFEST" > "$RUNNER_TEMP/admin.txt" 2>&1; then echo "UNEXPECTED: apply ran with $dir writable by group admin"; exit 1; fi
+            cat "$RUNNER_TEMP/admin.txt"
+            grep -qF "STOP: " "$RUNNER_TEMP/admin.txt"
+            grep -qF "$dir writable by group 80" "$RUNNER_TEMP/admin.txt"
+            if grep -q 'INSTALLED' "$RUNNER_TEMP/admin.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
+            test ! -e "$DEST"
+            if sudo "$PY" -I -B "$INSTALLER" plan > "$RUNNER_TEMP/admin-plan.txt" 2>&1; then echo "UNEXPECTED: plan passed with $dir writable by group admin"; exit 1; fi
+            grep -q 'PLAN REFUSED' "$RUNNER_TEMP/admin-plan.txt"
+            sudo chgrp wheel "$dir"
+            stat -f '%Su:%Sg %Sp %N' "$dir"
+          done
+          # Group wheel with a member other than root is no longer root's equals.
+          sudo dseditgroup -o edit -a daemon -t user wheel
+          sudo dscacheutil -flushcache || true
+          "$PY" -I -B -c 'import grp; e = grp.getgrgid(0); print("group 0:", e.gr_name, e.gr_mem)'
+          if sudo /bin/sh -c "$APPLY_SH" sh "$PWD/guardrails" "$PY" "$(cat "$RUNNER_TEMP/sums.txt")" apply --expect-manifest-sha256 "$MANIFEST" > "$RUNNER_TEMP/members.txt" 2>&1; then echo "UNEXPECTED: apply ran with another member in wheel"; exit 1; fi
+          cat "$RUNNER_TEMP/members.txt"
+          grep -qF "/Library/Developer writable by group 0, which also has daemon" "$RUNNER_TEMP/members.txt"
+          test ! -e "$DEST"
+          sudo dseditgroup -o edit -d daemon -t user wheel
+          sudo dscacheutil -flushcache || true
+          "$PY" -I -B "$INSTALLER" plan > /dev/null
 
       - name: the installer will not start without -I and -B
         run: |
