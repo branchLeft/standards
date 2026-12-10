@@ -67,7 +67,7 @@ run "guardrails tripwire tests" python3 -I -m unittest discover -s "$TOOLS/../gu
 # red when a pattern or REPO-3 rule is removed or a bypass is added or unreadable.
 run "release_tag_patterns.py" python3 "$TOOLS/tests/release_tag_patterns.py" --self-test
 run "ghost-platform release tags cover every signing tag family" python3 "$TOOLS/tests/release_tag_patterns.py" --profile ghost-platform
-run "shared-infra host release tags are creation-, update- and deletion-proof with no bypass" python3 "$TOOLS/tests/release_tag_patterns.py" --profile shared-infra --payload "$TOOLS/../templates/rulesets/shared-infra/release-tags.json"
+run "shared-infra host release tags are creation-, update- and deletion-proof, bypassed by the host-tagger App only" python3 "$TOOLS/tests/release_tag_patterns.py" --profile shared-infra --payload "$TOOLS/../templates/rulesets/shared-infra/release-tags.json"
 
 # ruleset-apply.sh must stop loudly when a live read hides bypass_actors (a
 # token without admin read). A stub gh stands in for the API: the listing finds
@@ -160,20 +160,57 @@ apply_findings_reach_stderr() {
   rm -rf "${d:?}"
   return "$rc"
 }
-# REPO-2: no ruleset payload carries a bypass actor. The one recorded exception is
-# the image-digest App on ghost-platform, held to digest lines by a second
-# ruleset that has no bypass at all.
+# REPO-2: no ruleset payload carries a bypass actor. The two recorded exceptions
+# are one App each on one payload: the image-digest App on ghost-platform's
+# default branch, held to digest lines by a second ruleset that has no bypass at
+# all, and the host-tagger App on shared-infra's host release tags. Each is
+# allowed only in its own file, with its own id and mode, and nothing else.
 no_bypass_actor_in_templates() {
-  local f actors rc=0 allowed='[{"actor_id":5705579,"actor_type":"Integration","bypass_mode":"pull_request"}]'
+  local root="${1:-$TOOLS/..}" f actors rc=0 allowed
   while IFS= read -r f; do
-    actors="$(jq -c '.bypass_actors // []' "$f")" || { echo "unreadable: $f"; rc=1; continue; }
+    actors="$(jq -cS '.bypass_actors // []' "$f")" || { echo "unreadable: $f"; rc=1; continue; }
     [ "$actors" = "[]" ] && continue
-    case "$f" in */templates/rulesets/ghost-platform/main.json) [ "$actors" = "$allowed" ] && continue ;; esac
+    allowed=""
+    case "$f" in
+      */templates/rulesets/ghost-platform/main.json)
+        allowed='[{"actor_id":5705579,"actor_type":"Integration","bypass_mode":"pull_request"}]' ;;
+      */templates/rulesets/shared-infra/release-tags.json)
+        allowed='[{"actor_id":6125341,"actor_type":"Integration","bypass_mode":"always"}]' ;;
+    esac
+    [ -n "$allowed" ] && [ "$actors" = "$allowed" ] && continue
     echo "bypass actor in $f: $actors"; rc=1
-  done < <(find "$TOOLS/../templates/rulesets" "$TOOLS/../templates/org-rulesets" -name '*.json' | sort)
+  done < <(find "$root/templates/rulesets" "$root/templates/org-rulesets" -name '*.json' | sort)
   return "$rc"
 }
 run "no bypass actor in any template" no_bypass_actor_in_templates
+# Each way past the exceptions is red on a copy of the templates: a second actor
+# beside the host-tagger App, another App id in its place, the App on a branch
+# ruleset (a non-tag use), and an actor on a ruleset that has none.
+bypass_exceptions_are_narrow() {
+  local d rc=0 name edit target
+  d="$(mktemp -d)" || return 1
+  for name in second_actor other_id branch_use new_actor; do
+    mkdir -p "$d/$name"
+    cp -R "$TOOLS/../templates" "$d/$name/templates"
+    case "$name" in
+      second_actor) target=shared-infra/release-tags.json
+        edit='.bypass_actors += [{"actor_id":1,"actor_type":"OrganizationAdmin","bypass_mode":"always"}]' ;;
+      other_id) target=shared-infra/release-tags.json
+        edit='.bypass_actors[0].actor_id = 6125342' ;;
+      branch_use) target=shared-infra/main.json
+        edit='.bypass_actors = [{"actor_id":6125341,"actor_type":"Integration","bypass_mode":"always"}]' ;;
+      new_actor) target=standards/release-tags.json
+        edit='.bypass_actors = [{"actor_id":5705579,"actor_type":"Integration","bypass_mode":"pull_request"}]' ;;
+    esac
+    jq "$edit" "$d/$name/templates/rulesets/$target" > "$d/$name/edit.json" \
+      && mv "$d/$name/edit.json" "$d/$name/templates/rulesets/$target"
+    no_bypass_actor_in_templates "$d/$name" >/dev/null 2>&1 && { echo "$name: the sabotaged copy passed"; rc=1; }
+  done
+  no_bypass_actor_in_templates "$TOOLS/.." >/dev/null 2>&1 || { echo "the real templates failed"; rc=1; }
+  rm -rf "${d:?}"
+  return "$rc"
+}
+run "the bypass exceptions are one App each, on their own payload" bypass_exceptions_are_narrow
 # REPO-1/REPO-4 (owner ruling of 2 Dec 2026: a gate is cut unless it prevents
 # irreversible harm): no template requires resolved conversations or an
 # up-to-date branch, and none requires the docs-lint check.

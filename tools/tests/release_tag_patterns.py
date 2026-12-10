@@ -5,13 +5,16 @@ Usage: release_tag_patterns.py [--profile NAME] [--payload PATH] [--self-test]
 
 A tag ruleset protects only the refs its patterns match, so a profile names one
 repo's payload, the tag patterns it must carry and the REPO-3 rules each sits
-under, with no bypass actor (docs/repo-settings.md, REPO-3).
+under, with exactly the bypass actors it names (docs/repo-settings.md, REPO-2
+and REPO-3).
 
 Profiles: ghost-platform (the version tag and the package families it signs
-on) and shared-infra (host release tags, one slash, creation blocked too).
+on, no bypass actor) and shared-infra (host release tags, one slash, creation
+blocked too, one bypass actor: the host-tagger App).
 
-`bypass_actors` is empty only when the key is present and an empty list; absent,
-null or not a list is unreadable, and a problem of its own.
+`bypass_actors` is read only when the key is present and a list; absent, null or
+not a list is unreadable, and a problem of its own. A second actor, a different
+id, type or mode, or a duplicate is a problem.
 
 Exit 0 when it holds, 1 listing each gap. `--self-test` is red when a pattern,
 a rule or the bypass list is sabotaged, and green on each real payload.
@@ -29,6 +32,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 RULESETS = ROOT / "templates" / "rulesets"
+HOST_TAGGER_APP_ID = 6125341
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class Profile:
     payload: Path
     patterns: tuple[str, ...]
     rules: tuple[str, ...]
+    bypass: tuple[tuple[str, int, str], ...] = ()
 
 
 PROFILES: dict[str, Profile] = {
@@ -56,9 +61,18 @@ PROFILES: dict[str, Profile] = {
         payload=RULESETS / "shared-infra" / "release-tags.json",
         patterns=("refs/tags/*/*",),
         rules=("creation", "update", "deletion"),
+        bypass=(("Integration", HOST_TAGGER_APP_ID, "always"),),
     ),
 }
 DEFAULT_PROFILE = "ghost-platform"
+
+
+def _actor(entry: Any) -> tuple[str, int, str]:
+    """An actor as a comparable triple; anything malformed compares as no allowed actor."""
+    if not isinstance(entry, dict):
+        return ("?", -1, "?")
+    actor_id = entry.get("actor_id")
+    return (str(entry.get("actor_type")), actor_id if isinstance(actor_id, int) else -1, str(entry.get("bypass_mode")))
 
 
 def problems_in(payload: dict[str, Any], profile: Profile) -> list[str]:
@@ -83,8 +97,13 @@ def problems_in(payload: dict[str, Any], profile: Profile) -> list[str]:
     bypass = payload.get("bypass_actors")
     if not isinstance(bypass, list):
         problems.append("bypass_actors is absent or not a list: unreadable is not none")
-    elif bypass:
-        problems.append("a bypass actor can move a release tag")
+    else:
+        found = sorted(_actor(a) for a in bypass)
+        if found != sorted(profile.bypass):
+            if not profile.bypass:
+                problems.append("a bypass actor can move a release tag")
+            else:
+                problems.append(f"bypass_actors must be exactly {sorted(profile.bypass)}, found {found}")
     return problems
 
 
@@ -113,10 +132,29 @@ def self_test_profile(name: str, profile: Profile) -> list[str]:
         if f"rule missing: {rule}" not in problems_in(mutated, profile):
             failures.append(f"{name}: sabotage stayed green: rule {rule} removed")
 
-    bypassed = copy.deepcopy(real)
-    bypassed["bypass_actors"] = [{"actor_type": "OrganizationAdmin", "bypass_mode": "always"}]
-    if "a bypass actor can move a release tag" not in problems_in(bypassed, profile):
-        failures.append(f"{name}: sabotage stayed green: a bypass actor was added")
+    allowed = [
+        {"actor_id": actor_id, "actor_type": actor_type, "bypass_mode": mode}
+        for actor_type, actor_id, mode in profile.bypass
+    ]
+    foreign = {"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "always"}
+    other_app = {"actor_id": 99, "actor_type": "Integration", "bypass_mode": "always"}
+    bypass_cases: dict[str, list[dict[str, Any]]] = {
+        "an organization admin added": [*allowed, foreign],
+        "a second app added": [*allowed, other_app],
+        "an actor alone, not the allowed one": [other_app],
+    }
+    if allowed:
+        bypass_cases["the allowed actor listed twice"] = [*allowed, *allowed]
+        bypass_cases["a different id"] = [{**allowed[0], "actor_id": profile.bypass[0][1] + 1}]
+        bypass_cases["a different mode"] = [{**allowed[0], "bypass_mode": "pull_request"}]
+        bypass_cases["a different type"] = [{**allowed[0], "actor_type": "RepositoryRole"}]
+        bypass_cases["the allowed actor removed"] = []
+    for label, actors in bypass_cases.items():
+        mutated = copy.deepcopy(real)
+        mutated["bypass_actors"] = actors
+        found = problems_in(mutated, profile)
+        if not any(p.startswith(("a bypass actor can move", "bypass_actors must be exactly")) for p in found):
+            failures.append(f"{name}: sabotage stayed green: bypass_actors with {label}")
 
     # An unreadable bypass list is not an empty one: each shape must be red.
     absent = copy.deepcopy(real)

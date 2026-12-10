@@ -1,1 +1,5 @@
-{}
+{
+  "shared-infra": {
+    "host release tags": ["bypass_actors: payload adds Integration (always)"]
+  }
+}
