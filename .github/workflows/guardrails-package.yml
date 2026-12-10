@@ -228,7 +228,8 @@ jobs:
           mkdir "$RUNNER_TEMP/stray-pkg"
           /usr/bin/unzip -q "$ZIP" -d "$RUNNER_TEMP/stray-pkg"
           echo x > "$RUNNER_TEMP/stray-pkg/extra.txt"
-          (cd "$RUNNER_TEMP/stray-pkg" && /usr/bin/zip -q -r ../extra.zip .)
+          /usr/bin/ditto -c -k "$RUNNER_TEMP/stray-pkg" "$RUNNER_TEMP/extra.zip"
+          test -s "$RUNNER_TEMP/extra.zip"
           EXTRA_SUM=$(/usr/bin/shasum -a 256 "$RUNNER_TEMP/extra.zip" | cut -d' ' -f1)
           test "$EXTRA_SUM" != "$SUM"
           if "$OWNER" "$RUNNER_TEMP/extra.zip" "$TAGV" "$EXTRA_SUM" > "$RUNNER_TEMP/stray-out.txt" 2>&1; then echo "UNEXPECTED: a stray file was accepted"; exit 1; fi
@@ -245,7 +246,8 @@ jobs:
           mkdir "$RUNNER_TEMP/outside"
           /usr/bin/unzip -q "$ZIP" -d "$RUNNER_TEMP/outside"
           printf '%s  %s\n' "$(printf '%064d' 0)" '../escape' >> "$RUNNER_TEMP/outside/MANIFEST.sha256"
-          (cd "$RUNNER_TEMP/outside" && /usr/bin/zip -q -r ../outside.zip .)
+          /usr/bin/ditto -c -k "$RUNNER_TEMP/outside" "$RUNNER_TEMP/outside.zip"
+          test -s "$RUNNER_TEMP/outside.zip"
           OUTSIDE_SUM=$(/usr/bin/shasum -a 256 "$RUNNER_TEMP/outside.zip" | cut -d' ' -f1)
           if "$OWNER" "$RUNNER_TEMP/outside.zip" "$TAGV" "$OUTSIDE_SUM" > "$RUNNER_TEMP/outside.txt" 2>&1; then echo "UNEXPECTED: an outside path was accepted"; exit 1; fi
           cat "$RUNNER_TEMP/outside.txt"
