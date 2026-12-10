@@ -224,13 +224,17 @@ jobs:
       - name: a zip with the right digest but a file the package does not hold is refused by the installer
         run: |
           set -eux
-          cp "$ZIP" "$RUNNER_TEMP/extra.zip"
-          (cd "$RUNNER_TEMP" && echo x > extra.txt && /usr/bin/zip -q extra.zip extra.txt)
+          rm -rf "$RUNNER_TEMP/stray-pkg" "$RUNNER_TEMP/extra.zip"
+          mkdir "$RUNNER_TEMP/stray-pkg"
+          /usr/bin/unzip -q "$ZIP" -d "$RUNNER_TEMP/stray-pkg"
+          echo x > "$RUNNER_TEMP/stray-pkg/extra.txt"
+          (cd "$RUNNER_TEMP/stray-pkg" && /usr/bin/zip -q -r ../extra.zip .)
           EXTRA_SUM=$(/usr/bin/shasum -a 256 "$RUNNER_TEMP/extra.zip" | cut -d' ' -f1)
-          if "$OWNER" "$RUNNER_TEMP/extra.zip" "$TAGV" "$EXTRA_SUM" > "$RUNNER_TEMP/extra.txt" 2>&1; then echo "UNEXPECTED: a stray file was accepted"; exit 1; fi
-          cat "$RUNNER_TEMP/extra.txt"
-          grep -q 'extra.txt is not a file of the package' "$RUNNER_TEMP/extra.txt"
-          if grep -q 'INSTALLED' "$RUNNER_TEMP/extra.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
+          test "$EXTRA_SUM" != "$SUM"
+          if "$OWNER" "$RUNNER_TEMP/extra.zip" "$TAGV" "$EXTRA_SUM" > "$RUNNER_TEMP/stray-out.txt" 2>&1; then echo "UNEXPECTED: a stray file was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/stray-out.txt"
+          grep -q 'extra.txt is not a file of the package' "$RUNNER_TEMP/stray-out.txt"
+          if grep -q 'INSTALLED' "$RUNNER_TEMP/stray-out.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
           test ! -e "$DEST"
           test ! -e "$MANAGED_DIR"
 

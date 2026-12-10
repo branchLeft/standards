@@ -60,7 +60,7 @@ def download(url: str) -> bytes:
     if not url.startswith("https://"):
         raise ValueError(f"{url} is not an https address")
     request = urllib.request.Request(url, headers={"User-Agent": "branchleft-guardrails-build"})
-    with urllib.request.urlopen(request, timeout=120) as response:  # nosec: https only, digest checked next
+    with urllib.request.urlopen(request, timeout=120) as response:
         data: bytes = response.read(MAX_ARCHIVE + 1)
     if len(data) > MAX_ARCHIVE:
         raise ValueError(f"{url} is larger than {MAX_ARCHIVE} bytes")
