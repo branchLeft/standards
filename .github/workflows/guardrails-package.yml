@@ -1,0 +1,624 @@
+# Builds the guardrails package, rehearses its install on a real macOS machine as real root, and
+# publishes it as a release when, and only when, a commit lands on main.
+#
+# build:     fetches the pinned rtk release (digest checked before it is opened), lays the package out and
+#            zips it. Runs on every pull request, with read-only access.
+# rehearse:  installs that zip the way the owner's fixed command does (guardrails/install/owner-command.txt,
+#            with only its one curl line swapped for a copy of the zip), as root through sudo, against the
+#            real default paths of a throwaway runner, one named step per thing it must do or refuse.
+#            The runner's user has passwordless sudo; the owner's does not, and nothing here proves a
+#            password prompt. Nothing here is a secret and nothing persists.
+# publish:   push to main only, after both jobs are green. The one job that can write, and only releases.
+name: Guardrails package
+
+on:
+  pull_request:
+    paths:
+      - guardrails/**
+      - .github/workflows/guardrails-package.yml
+  push:
+    branches: [main]
+    paths:
+      - guardrails/**
+      - .github/workflows/guardrails-package.yml
+
+permissions:
+  contents: read
+
+env:
+  PY: /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
+  DEST: /usr/local/libexec/branchleft-guardrails
+  MANAGED_DIR: /Library/Application Support/ClaudeCode
+  MANAGED: /Library/Application Support/ClaudeCode/managed-settings.json
+  TAGV: guardrails-000000000000
+
+jobs:
+  build:
+    name: Build the package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      zip_sha256: ${{ steps.zip.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the pinned rtk release, digest checked before the archive is opened
+        run: |
+          set -euxo pipefail
+          python3 -I -B guardrails/install/fetch_rtk.py --lock guardrails/rtk.lock --out "$RUNNER_TEMP/rtk"
+
+      - name: A pinned digest that does not match stops the fetch before anything is opened
+        run: |
+          set -eux
+          sed 's/"sha256": "./"sha256": "0/' guardrails/rtk.lock > "$RUNNER_TEMP/wrong.lock"
+          if cmp -s guardrails/rtk.lock "$RUNNER_TEMP/wrong.lock"; then echo "UNEXPECTED: the sabotage changed nothing"; exit 1; fi
+          if python3 -I -B guardrails/install/fetch_rtk.py --lock "$RUNNER_TEMP/wrong.lock" --out "$RUNNER_TEMP/never" > "$RUNNER_TEMP/wrong.txt" 2>&1; then echo "UNEXPECTED: a wrong digest was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/wrong.txt"
+          grep -q 'nothing was opened' "$RUNNER_TEMP/wrong.txt"
+          test ! -e "$RUNNER_TEMP/never"
+
+      - name: Lay the package out and zip it
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          python3 -I -B guardrails/install/build_manifest.py --out "$RUNNER_TEMP/package" --rtk "$RUNNER_TEMP/rtk" --zip "$RUNNER_TEMP/dist/branchleft-guardrails.zip"
+          python3 -I -B guardrails/install/build_manifest.py --check "$RUNNER_TEMP/package"
+          cat "$RUNNER_TEMP/package/MANIFEST.sha256"
+
+      - name: Record the digest of the zip
+        id: zip
+        run: |
+          set -euxo pipefail
+          SUM=$(sha256sum "$RUNNER_TEMP/dist/branchleft-guardrails.zip" | cut -d' ' -f1)
+          echo "sha256=$SUM" >> "$GITHUB_OUTPUT"
+          echo "branchleft-guardrails.zip sha256 $SUM" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: guardrails-package
+          path: ${{ runner.temp }}/dist/branchleft-guardrails.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  rehearse:
+    name: Install, verify, tamper, update and roll back as root
+    needs: build
+    # The owner's Mac is macOS 14, but the hosted macos-14 image is not available to this
+    # organisation ("macos-14-arm64-us-default is not supported"), so this is the next major.
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      BUILT_SUM: ${{ needs.build.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: guardrails-package
+          path: ${{ runner.temp }}/dl
+
+      - name: The runner (facts only)
+        run: |
+          set -eux
+          sw_vers
+          uname -m
+          id
+          ls -ld / /usr /usr/local /usr/local/libexec /private/var/root /Library "/Library/Application Support" "$MANAGED_DIR" /Library/Developer /Library/Developer/CommandLineTools || true
+          "$PY" -I -B -c 'import sys; print(sys.version)'
+
+      - name: Make the folders around the two destinations as they are on the owner's Mac
+        # /usr/local and /usr/local/libexec are root:wheel 0755; /Library/Application Support is
+        # root:admin 0775 (the admin group can rename what is in it), and no ClaudeCode folder exists yet.
+        run: |
+          set -eux
+          sudo mkdir -p /usr/local/libexec
+          sudo chown root:wheel /usr/local /usr/local/libexec
+          sudo chmod 755 /usr/local /usr/local/libexec
+          sudo chown root:admin "/Library/Application Support"
+          sudo chmod 775 "/Library/Application Support"
+          sudo rm -rf "$MANAGED_DIR" "$DEST" "$DEST.previous"
+          ls -ld /usr/local /usr/local/libexec "/Library/Application Support"
+
+      - name: Give /Library/Developer the owner's Mac's modes, and show the whole interpreter path
+        # The owner's Mac ships /Library/Developer and /Library/Developer/CommandLineTools as
+        # root:wheel 0775, group wheel having root as its only member. Whatever the runner has,
+        # it is set to that here, so every step below runs against the owner's exact modes.
+        run: |
+          set -eux
+          sudo mkdir -p /Library/Developer/CommandLineTools
+          sudo chown root:wheel /Library/Developer /Library/Developer/CommandLineTools
+          sudo chmod 775 /Library/Developer /Library/Developer/CommandLineTools
+          p="$PY"
+          while :; do
+            stat -f '%Su:%Sg %Sp %N' "$p"
+            if [ "$p" = / ]; then break; fi
+            p=$(dirname "$p")
+          done
+          test "$(stat -f '%Su:%Sg %Sp' /Library/Developer)" = "root:wheel drwxrwxr-x"
+          test "$(stat -f '%Su:%Sg %Sp' /Library/Developer/CommandLineTools)" = "root:wheel drwxrwxr-x"
+          "$PY" -I -B -c 'import grp; e = grp.getgrgid(0); print("group 0:", e.gr_name, e.gr_mem)'
+          dscl . -read /Groups/wheel GroupMembership || true
+          id
+
+      - name: Unpack the zip the build made, and make the owner's command from the file in the repository
+        run: |
+          set -euxo pipefail
+          ZIP="$RUNNER_TEMP/dl/branchleft-guardrails.zip"
+          SUM=$(/usr/bin/shasum -a 256 "$ZIP" | cut -d' ' -f1)
+          test "$SUM" = "$BUILT_SUM"
+          PKG="$RUNNER_TEMP/pkg"
+          mkdir "$PKG"
+          /usr/bin/unzip -q "$ZIP" -d "$PKG"
+          ls -laR "$PKG"
+          # The owner's command, with its one curl line swapped for a copy of the zip. Nothing else differs.
+          sed 's|^/usr/bin/curl .*$|/bin/cp "$ZIP" "$t/package.zip"|' guardrails/install/owner-command.txt > "$RUNNER_TEMP/rehearse-command.sh"
+          test "$(diff guardrails/install/owner-command.txt "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^<')" = 1
+          cat > "$RUNNER_TEMP/owner.sh" <<'EOF'
+          #!/bin/sh
+          # usage: owner.sh ZIP TAG DIGEST [--adopt]
+          zip=$1
+          shift
+          exec sudo env ZIP="$zip" /bin/sh "$RUNNER_TEMP/rehearse-command.sh" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/owner.sh"
+          {
+            echo "ZIP=$ZIP"
+            echo "SUM=$SUM"
+            echo "PKG=$PKG"
+            echo "OWNER=$RUNNER_TEMP/owner.sh"
+            echo "INSTALLER=$PKG/install.py"
+            echo "MANIFEST=$(/usr/bin/shasum -a 256 < "$PKG/MANIFEST.sha256" | cut -d' ' -f1)"
+          } >> "$GITHUB_ENV"
+
+      - name: plan (no privileges), from the unpacked package
+        run: |
+          set -euxo pipefail
+          "$PY" -I -B "$INSTALLER" plan --source "$PKG" | tee "$RUNNER_TEMP/plan.txt"
+          grep -q "^manifest sha256 for apply: $MANIFEST\$" "$RUNNER_TEMP/plan.txt"
+          grep -q 'there is no managed settings file now' "$RUNNER_TEMP/plan.txt"
+          grep -q 'PLAN OK' "$RUNNER_TEMP/plan.txt"
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+
+      - name: the two values are checked for shape and anything else is refused before a thing is made
+        run: |
+          set -eux
+          for args in "latest $SUM" "$TAGV 123" "$TAGV $SUM --force" "GUARDRAILS-000000000000 $SUM" "$TAGV" ""; do
+            # shellcheck disable=SC2086
+            if "$OWNER" "$ZIP" $args > "$RUNNER_TEMP/shape.txt" 2>&1; then echo "UNEXPECTED: accepted: $args"; exit 1; fi
+            cat "$RUNNER_TEMP/shape.txt"
+            grep -q 'STOP: \|unbound variable\|parameter not set' "$RUNNER_TEMP/shape.txt"
+            if grep -q 'PLAN\|INSTALLED' "$RUNNER_TEMP/shape.txt"; then echo "UNEXPECTED: it got as far as the installer: $args"; exit 1; fi
+            if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+            test ! -e "$DEST"
+            test ! -e "$MANAGED_DIR"
+          done
+
+      - name: a digest that does not match stops the root side before anything is unpacked or run
+        run: |
+          set -eux
+          ZERO=$(printf '%064d' 0)
+          if "$OWNER" "$ZIP" "$TAGV" "$ZERO" > "$RUNNER_TEMP/wrong.txt" 2>&1; then echo "UNEXPECTED: it ran with a wrong digest"; exit 1; fi
+          cat "$RUNNER_TEMP/wrong.txt"
+          grep -q ': FAILED' "$RUNNER_TEMP/wrong.txt"
+          if grep -q 'PLAN\|INSTALLED' "$RUNNER_TEMP/wrong.txt"; then echo "UNEXPECTED: it got past the digest"; exit 1; fi
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+
+      - name: a zip changed after the digest was read is stopped by the digest, whatever it holds
+        run: |
+          set -eux
+          cp "$ZIP" "$RUNNER_TEMP/changed.zip"
+          printf 'x' >> "$RUNNER_TEMP/changed.zip"
+          if "$OWNER" "$RUNNER_TEMP/changed.zip" "$TAGV" "$SUM" > "$RUNNER_TEMP/changed.txt" 2>&1; then echo "UNEXPECTED: a changed zip was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/changed.txt"
+          grep -q ': FAILED' "$RUNNER_TEMP/changed.txt"
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+
+      - name: a zip with the right digest but a file the package does not hold is refused by the installer
+        run: |
+          set -eux
+          cp "$ZIP" "$RUNNER_TEMP/extra.zip"
+          (cd "$RUNNER_TEMP" && echo x > extra.txt && /usr/bin/zip -q extra.zip extra.txt)
+          EXTRA_SUM=$(/usr/bin/shasum -a 256 "$RUNNER_TEMP/extra.zip" | cut -d' ' -f1)
+          if "$OWNER" "$RUNNER_TEMP/extra.zip" "$TAGV" "$EXTRA_SUM" > "$RUNNER_TEMP/extra.txt" 2>&1; then echo "UNEXPECTED: a stray file was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/extra.txt"
+          grep -q 'extra.txt is not a file of the package' "$RUNNER_TEMP/extra.txt"
+          if grep -q 'INSTALLED' "$RUNNER_TEMP/extra.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+
+      - name: a zip whose manifest lists a path outside the two destinations is refused
+        run: |
+          set -eux
+          rm -rf "$RUNNER_TEMP/outside"
+          mkdir "$RUNNER_TEMP/outside"
+          /usr/bin/unzip -q "$ZIP" -d "$RUNNER_TEMP/outside"
+          printf '%s  %s\n' "$(printf '%064d' 0)" '../escape' >> "$RUNNER_TEMP/outside/MANIFEST.sha256"
+          (cd "$RUNNER_TEMP/outside" && /usr/bin/zip -q -r ../outside.zip .)
+          OUTSIDE_SUM=$(/usr/bin/shasum -a 256 "$RUNNER_TEMP/outside.zip" | cut -d' ' -f1)
+          if "$OWNER" "$RUNNER_TEMP/outside.zip" "$TAGV" "$OUTSIDE_SUM" > "$RUNNER_TEMP/outside.txt" 2>&1; then echo "UNEXPECTED: an outside path was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/outside.txt"
+          grep -q 'a path outside the two places this installs to' "$RUNNER_TEMP/outside.txt"
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+
+      - name: a folder on the interpreter's path that another group can write is refused, then put back
+        # The check lets group wheel write (its only member is root) and nobody else's group.
+        run: |
+          set -eux
+          restore() {
+            sudo chgrp wheel /Library/Developer /Library/Developer/CommandLineTools || true
+            sudo dseditgroup -o edit -d daemon -t user wheel || true
+          }
+          trap restore EXIT
+          for dir in /Library/Developer /Library/Developer/CommandLineTools; do
+            sudo chgrp admin "$dir"
+            stat -f '%Su:%Sg %Sp %N' "$dir"
+            if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/admin.txt" 2>&1; then echo "UNEXPECTED: it ran with $dir writable by group admin"; exit 1; fi
+            cat "$RUNNER_TEMP/admin.txt"
+            grep -qF "STOP: " "$RUNNER_TEMP/admin.txt"
+            grep -qF "$dir writable by group 80" "$RUNNER_TEMP/admin.txt"
+            if grep -q 'INSTALLED' "$RUNNER_TEMP/admin.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
+            test ! -e "$DEST"
+            test ! -e "$MANAGED_DIR"
+            if sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" > "$RUNNER_TEMP/admin-plan.txt" 2>&1; then echo "UNEXPECTED: plan passed with $dir writable by group admin"; exit 1; fi
+            grep -q 'PLAN REFUSED' "$RUNNER_TEMP/admin-plan.txt"
+            sudo chgrp wheel "$dir"
+            stat -f '%Su:%Sg %Sp %N' "$dir"
+          done
+          # Group wheel with a member other than root is no longer root's equals.
+          sudo dseditgroup -o edit -a daemon -t user wheel
+          sudo dscacheutil -flushcache || true
+          "$PY" -I -B -c 'import grp; e = grp.getgrgid(0); print("group 0:", e.gr_name, e.gr_mem)'
+          if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/members.txt" 2>&1; then echo "UNEXPECTED: it ran with another member in wheel"; exit 1; fi
+          cat "$RUNNER_TEMP/members.txt"
+          grep -qF "/Library/Developer writable by group 0, which also has daemon" "$RUNNER_TEMP/members.txt"
+          test ! -e "$DEST"
+          sudo dseditgroup -o edit -d daemon -t user wheel
+          sudo dscacheutil -flushcache || true
+          "$PY" -I -B "$INSTALLER" plan --source "$PKG" > /dev/null
+
+      - name: the installer will not start without -I and -B
+        run: |
+          set -eux
+          if "$PY" "$INSTALLER" plan --source "$PKG" 2> "$RUNNER_TEMP/start1.txt"; then echo "UNEXPECTED: it started without -I"; exit 1; fi
+          cat "$RUNNER_TEMP/start1.txt"
+          grep -q 'without -I' "$RUNNER_TEMP/start1.txt"
+          if "$PY" -B "$INSTALLER" plan --source "$PKG" 2> "$RUNNER_TEMP/start2.txt"; then echo "UNEXPECTED: it started without -I"; exit 1; fi
+          cat "$RUNNER_TEMP/start2.txt"
+          grep -q 'without -I' "$RUNNER_TEMP/start2.txt"
+          # This interpreter already writes no bytecode under -I alone, so the -B half of the check is
+          # held by the unit tests; here it only has to start with both flags, as the command does.
+          "$PY" -I -B "$INSTALLER" plan --source "$PKG" > /dev/null
+          test ! -e "$DEST"
+
+      - name: root refuses to run the installer in place from a folder the runner's user owns
+        run: |
+          set -eux
+          if sudo "$PY" -I -B "$INSTALLER" apply --expect-manifest-sha256 "$MANIFEST" --source "$PKG" 2> "$RUNNER_TEMP/inplace-apply.txt"; then echo "UNEXPECTED: root ran the installer from a user-owned folder"; exit 1; fi
+          cat "$RUNNER_TEMP/inplace-apply.txt"
+          grep -q 'this installer is not safe to run as root' "$RUNNER_TEMP/inplace-apply.txt"
+          if sudo "$PY" -I -B "$INSTALLER" rollback 2> "$RUNNER_TEMP/inplace-rollback.txt"; then echo "UNEXPECTED: root ran a rollback from a user-owned folder"; exit 1; fi
+          cat "$RUNNER_TEMP/inplace-rollback.txt"
+          grep -q 'this installer is not safe to run as root' "$RUNNER_TEMP/inplace-rollback.txt"
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+
+      - name: a managed settings file the installer did not put there is not replaced, and --adopt shows a diff and asks first
+        run: |
+          set -euxo pipefail
+          sudo mkdir -p "$MANAGED_DIR"
+          sudo chown root:wheel "$MANAGED_DIR"
+          sudo chmod 755 "$MANAGED_DIR"
+          printf '{"permissions": {"deny": ["Bash(curl:*)"]}}\n' | sudo tee "$MANAGED" > /dev/null
+          sudo cp "$MANAGED" "$RUNNER_TEMP/foreign.json"
+          "$PY" -I -B "$INSTALLER" plan --source "$PKG" | tee "$RUNNER_TEMP/foreign-plan.txt"
+          grep -q 'was NOT put there by this installer' "$RUNNER_TEMP/foreign-plan.txt"
+          grep -q '^+++ the file in the package' "$RUNNER_TEMP/foreign-plan.txt"
+          if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/foreign.txt" 2>&1; then echo "UNEXPECTED: a foreign managed file was replaced"; exit 1; fi
+          cat "$RUNNER_TEMP/foreign.txt"
+          grep -q 'did not put it there' "$RUNNER_TEMP/foreign.txt"
+          sudo cmp "$MANAGED" "$RUNNER_TEMP/foreign.json"
+          test ! -e "$DEST"
+          # The wrong word changes nothing.
+          if printf 'no\n' | "$OWNER" "$ZIP" "$TAGV" "$SUM" --adopt > "$RUNNER_TEMP/foreign-no.txt" 2>&1; then echo "UNEXPECTED: --adopt went ahead without the word"; exit 1; fi
+          cat "$RUNNER_TEMP/foreign-no.txt"
+          grep -q 'the word adopt was not typed' "$RUNNER_TEMP/foreign-no.txt"
+          sudo cmp "$MANAGED" "$RUNNER_TEMP/foreign.json"
+          test ! -e "$DEST"
+          # The right word replaces it, keeps the old one, and rollback puts it back.
+          printf 'adopt\n' | "$OWNER" "$ZIP" "$TAGV" "$SUM" --adopt | tee "$RUNNER_TEMP/foreign-yes.txt"
+          grep -q '^VERIFIED ' "$RUNNER_TEMP/foreign-yes.txt"
+          sudo cmp "$MANAGED" "$PKG/managed-settings.json"
+          sudo cmp "$MANAGED.previous" "$RUNNER_TEMP/foreign.json"
+          sudo "$PY" -I -B "$DEST/install.py" rollback
+          sudo cmp "$MANAGED" "$RUNNER_TEMP/foreign.json"
+          test ! -e "$DEST"
+          test ! -e "$MANAGED.previous"
+          sudo rm -f "$MANAGED"
+
+      - name: a symbolic link as the managed destination is refused and never written through
+        run: |
+          set -eux
+          sudo sh -c 'echo keep > /private/tmp/branchleft-link-target'
+          sudo ln -s /private/tmp/branchleft-link-target "$MANAGED"
+          for flag in "" "--adopt"; do
+            # shellcheck disable=SC2086
+            if printf 'adopt\n' | "$OWNER" "$ZIP" "$TAGV" "$SUM" $flag > "$RUNNER_TEMP/link.txt" 2>&1; then echo "UNEXPECTED: a link was accepted ($flag)"; exit 1; fi
+            cat "$RUNNER_TEMP/link.txt"
+            grep -q 'symbolic link' "$RUNNER_TEMP/link.txt"
+            test "$(sudo cat /private/tmp/branchleft-link-target)" = keep
+            test -L "$MANAGED"
+            test ! -e "$DEST"
+          done
+          sudo rm -f "$MANAGED" /private/tmp/branchleft-link-target
+
+      - name: apply as root, the way the owner's command runs it
+        run: |
+          set -euxo pipefail
+          "$OWNER" "$ZIP" "$TAGV" "$SUM" | tee "$RUNNER_TEMP/apply.txt"
+          grep -q '^INSTALLED ' "$RUNNER_TEMP/apply.txt"
+          grep -q "^manifest sha256 for apply: $MANIFEST\$" "$RUNNER_TEMP/apply.txt"
+          grep -q 'Checking it again as an account that is not root' "$RUNNER_TEMP/apply.txt"
+          test "$(tail -n 1 "$RUNNER_TEMP/apply.txt" | cut -d' ' -f1)" = VERIFIED
+          tail -n 1 "$RUNNER_TEMP/apply.txt" | grep -qF "manifest sha256 $MANIFEST"
+          stat -f '%Su:%Sg %Sp %N' "$DEST" "$DEST"/* "$DEST/bin" "$DEST/bin"/* "$MANAGED_DIR" "$MANAGED"
+          test "$(stat -f '%Su:%Sg %Sp' "$MANAGED")" = "root:wheel -rw-r--r--"
+          test "$(stat -f '%Su:%Sg %Sp' "$DEST/bin/rtk")" = "root:wheel -rwxr-xr-x"
+          test ! -L "$MANAGED"
+          cmp "$MANAGED" "$PKG/managed-settings.json"
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+
+      - name: verify as the unprivileged runner user, from the installed copy
+        run: |
+          set -euxo pipefail
+          "$PY" -I -B "$DEST/install.py" verify | tee "$RUNNER_TEMP/verify.txt"
+          grep -q "^OK    $MANAGED  root:wheel 0644, readable by an ordinary user" "$RUNNER_TEMP/verify.txt"
+          grep -q "^OK    $DEST/bin/rtk  root:wheel 0755" "$RUNNER_TEMP/verify.txt"
+          grep -q 'WRITE REFUSED  rules.json' "$RUNNER_TEMP/verify.txt"
+          grep -q '^OK    the rtk program rewrote `git status`' "$RUNNER_TEMP/verify.txt"
+          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (6 files in the folder, 1 managed settings file)"
+
+      - name: tamper as the runner user, which must be refused
+        run: |
+          set -eux
+          for target in "$DEST/rules.json" "$DEST/bin/rtk" "$DEST/tripwire.py" "$MANAGED"; do
+            if ( echo tamper >> "$target" ) 2> "$RUNNER_TEMP/tamper.txt"; then echo "UNEXPECTED: the write to $target succeeded"; exit 1; fi
+            cat "$RUNNER_TEMP/tamper.txt"
+            grep -q 'Permission denied' "$RUNNER_TEMP/tamper.txt"
+          done
+          if ( mkdir "$MANAGED_DIR/other" ) 2> "$RUNNER_TEMP/tamper2.txt"; then echo "UNEXPECTED: a folder was made in the managed folder"; exit 1; fi
+          if ( mv "$MANAGED" "$MANAGED.moved" ) 2> "$RUNNER_TEMP/tamper3.txt"; then echo "UNEXPECTED: the managed file was moved"; exit 1; fi
+          test -f "$MANAGED"
+
+      - name: the managed file is readable by an account that is not root, as Claude Code needs
+        run: |
+          set -eux
+          cat "$MANAGED" > /dev/null
+          ls -ld "$MANAGED_DIR"
+          ls -l "$MANAGED"
+
+      - name: a stray file or an edited managed file made as root makes verify fail
+        run: |
+          set -eux
+          sudo touch "$DEST/stray.txt"
+          if "$PY" -I -B "$DEST/install.py" verify; then echo "UNEXPECTED: verify passed with a stray file"; exit 1; fi
+          sudo rm "$DEST/stray.txt"
+          "$PY" -I -B "$DEST/install.py" verify > /dev/null
+          sudo cp "$MANAGED" "$RUNNER_TEMP/managed-good.json"
+          printf ' ' | sudo tee -a "$MANAGED" > /dev/null
+          if "$PY" -I -B "$DEST/install.py" verify > "$RUNNER_TEMP/edited.txt" 2>&1; then echo "UNEXPECTED: verify passed with an edited managed file"; exit 1; fi
+          cat "$RUNNER_TEMP/edited.txt"
+          grep -q "^STOP  $MANAGED" "$RUNNER_TEMP/edited.txt"
+          # An edited file is not the one the installer put there, so a second apply refuses it too.
+          if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/edited-apply.txt" 2>&1; then echo "UNEXPECTED: an edited managed file was replaced"; exit 1; fi
+          grep -q 'did not put it there' "$RUNNER_TEMP/edited-apply.txt"
+          sudo cp "$RUNNER_TEMP/managed-good.json" "$MANAGED"
+          "$PY" -I -B "$DEST/install.py" verify > /dev/null
+
+      - name: a managed file that nobody else can read is red, because Claude Code would skip it without a word
+        run: |
+          set -eux
+          sudo chmod 600 "$MANAGED"
+          if "$PY" -I -B "$DEST/install.py" verify > "$RUNNER_TEMP/unreadable.txt" 2>&1; then echo "UNEXPECTED: verify passed with an unreadable managed file"; exit 1; fi
+          cat "$RUNNER_TEMP/unreadable.txt"
+          grep -q "^STOP  $MANAGED" "$RUNNER_TEMP/unreadable.txt"
+          sudo chmod 644 "$MANAGED"
+          "$PY" -I -B "$DEST/install.py" verify > /dev/null
+
+      - name: the real rtk program keeps no history with the managed env, and does without it (green, then red)
+        run: |
+          set -euxo pipefail
+          RTK_PROGRAM="$DEST/bin/rtk" "$PY" -I -B -m unittest discover -s guardrails/tests -p 'test_rtk_program.py' -v 2>&1 | tee "$RUNNER_TEMP/rtk-tests.txt"
+          grep -q '^Ran 3 tests' "$RUNNER_TEMP/rtk-tests.txt"
+          grep -q '^OK$' "$RUNNER_TEMP/rtk-tests.txt"
+          if grep -q 'skipped' "$RUNNER_TEMP/rtk-tests.txt"; then echo "UNEXPECTED: a test was skipped"; exit 1; fi
+          H=$(mktemp -d)
+          env HOME="$H" "$DEST/bin/rtk" ls "$H" > /dev/null
+          find "$H" -name 'history.db*' | tee "$RUNNER_TEMP/with-no-env.txt"
+          test -s "$RUNNER_TEMP/with-no-env.txt"
+          H2=$(mktemp -d)
+          env HOME="$H2" RTK_DB_PATH=/dev/null RTK_TEE=0 "$DEST/bin/rtk" ls "$H2" > /dev/null
+          test -z "$(find "$H2" -name 'history.db*')"
+
+      - name: both hook commands, taken from the installed managed file, run as Claude Code runs them
+        run: |
+          set -euxo pipefail
+          P="$RUNNER_TEMP/project"
+          mkdir -p "$P/.claude"
+          TRIPWIRE_CMD=$(plutil -extract hooks.PreToolUse.0.hooks.0.command raw -o - "$MANAGED")
+          RTK_CMD=$(plutil -extract hooks.PreToolUse.1.hooks.0.command raw -o - "$MANAGED")
+          printf '%s\n' "$TRIPWIRE_CMD" "$RTK_CMD"
+          # Observe mode: the call is allowed, empty stdout, and one line is logged.
+          out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pulumi up --yes"}}' | env CLAUDE_PROJECT_DIR="$P" /bin/sh -c "$TRIPWIRE_CMD")
+          test -z "$out"
+          test "$(wc -l < "$P/.claude/.hook-fires.jsonl" | tr -d ' ')" = 1
+          grep -q pulumi-live-change "$P/.claude/.hook-fires.jsonl"
+          H=$(mktemp -d)
+          printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | env HOME="$H" RTK_DB_PATH=/dev/null RTK_TEE=0 /bin/sh -c "$RTK_CMD" | tee "$RUNNER_TEMP/rtk-hook.txt"
+          grep -q 'rtk git status' "$RUNNER_TEMP/rtk-hook.txt"
+
+      - name: update from a changed package keeps the first install and the first managed file as .previous
+        run: |
+          set -euxo pipefail
+          CH="$RUNNER_TEMP/changed/guardrails"
+          mkdir -p "$RUNNER_TEMP/changed"
+          cp -R guardrails "$CH"
+          printf '\n' >> "$CH/rules.json"
+          printf '\n' >> "$CH/managed-settings.json"
+          "$PY" -I -B "$CH/install/build_manifest.py" --out "$RUNNER_TEMP/changed/package" --rtk "$PKG/bin/rtk" --zip "$RUNNER_TEMP/changed.zip"
+          CH_SUM=$(/usr/bin/shasum -a 256 "$RUNNER_TEMP/changed.zip" | cut -d' ' -f1)
+          "$OWNER" "$RUNNER_TEMP/changed.zip" "$TAGV" "$CH_SUM" | tee "$RUNNER_TEMP/apply2.txt"
+          grep -q '^swap: exchanged in one atomic step' "$RUNNER_TEMP/apply2.txt"
+          stat -f '%Su:%Sg %Sp %N' "$DEST" "$DEST.previous" "$DEST.previous"/* "$MANAGED" "$MANAGED.previous"
+          if cmp -s "$DEST/rules.json" guardrails/rules.json; then echo "UNEXPECTED: the update did not change the table"; exit 1; fi
+          cmp "$DEST.previous/rules.json" guardrails/rules.json
+          cmp "$MANAGED.previous" "$PKG/managed-settings.json"
+          if cmp -s "$MANAGED" "$PKG/managed-settings.json"; then echo "UNEXPECTED: the update did not change the managed file"; exit 1; fi
+          "$PY" -I -B "$DEST/install.py" verify | tail -n 1
+
+      - name: a planted .previous is refused by rollback, and the current install stays
+        run: |
+          set -euxo pipefail
+          sudo mv "$DEST.previous" "$DEST.previous-good"
+          sudo mkdir "$DEST.previous"
+          printf 'evil\n' | sudo tee "$DEST.previous/tripwire.py" > /dev/null
+          if sudo "$PY" -I -B "$DEST/install.py" rollback > "$RUNNER_TEMP/planted.txt" 2>&1; then echo "UNEXPECTED: rollback restored a planted folder"; exit 1; fi
+          cat "$RUNNER_TEMP/planted.txt"
+          grep -q 'failed its check' "$RUNNER_TEMP/planted.txt"
+          grep -qF "$DEST.previous" "$RUNNER_TEMP/planted.txt"
+          if cmp -s "$DEST/rules.json" guardrails/rules.json; then echo "UNEXPECTED: the current install changed"; exit 1; fi
+          if cmp -s "$MANAGED" "$PKG/managed-settings.json"; then echo "UNEXPECTED: the managed file changed"; exit 1; fi
+          sudo rm -rf "$DEST.previous"
+          sudo mv "$DEST.previous-good" "$DEST.previous"
+
+      - name: rollback restores .previous and the previous managed file, then verify
+        run: |
+          set -eux
+          sudo "$PY" -I -B "$DEST/install.py" rollback
+          cmp "$DEST/rules.json" guardrails/rules.json
+          cmp "$MANAGED" "$PKG/managed-settings.json"
+          test ! -e "$DEST.previous"
+          test ! -e "$MANAGED.previous"
+          "$PY" -I -B "$DEST/install.py" verify | tail -n 1
+
+      - name: rollback again removes the install and the managed file, and a wired session then fails open
+        run: |
+          set -eux
+          sudo "$PY" -I -B "$DEST/install.py" rollback
+          test ! -e "$DEST"
+          test ! -e "$MANAGED"
+          code=0
+          printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pulumi up --yes"}}' | /bin/sh -c '"$0" -I -B "$1/tripwire.py" || exit 1' "$PY" "$DEST" 2> "$RUNNER_TEMP/failopen.txt" || code=$?
+          echo "exit code: $code"
+          cat "$RUNNER_TEMP/failopen.txt"
+          test "$code" -eq 1
+          test -s "$RUNNER_TEMP/failopen.txt"
+          sudo rm -rf "$MANAGED_DIR"
+
+      - name: an install made before the rtk program existed is replaced and restored
+        run: |
+          set -euxo pipefail
+          # The three-file shape an earlier installer made, built by hand as root.
+          sudo mkdir "$DEST"
+          for f in tripwire.py prose.py rules.json; do sudo cp "guardrails/$f" "$DEST/$f"; done
+          (cd guardrails && /usr/bin/shasum -a 256 prose.py rules.json tripwire.py) | sudo tee "$DEST/MANIFEST.sha256" > /dev/null
+          sudo chown -R root:wheel "$DEST"
+          sudo chmod 755 "$DEST"
+          sudo chmod 644 "$DEST"/*
+          "$OWNER" "$ZIP" "$TAGV" "$SUM" | tail -n 1
+          test -x "$DEST/bin/rtk"
+          sudo "$PY" -I -B "$DEST/install.py" rollback
+          test "$(ls "$DEST" | wc -l | tr -d ' ')" = 4
+          test ! -e "$DEST/bin"
+          test ! -e "$MANAGED"
+          sudo rm -rf "$DEST" "$MANAGED_DIR"
+
+      - name: no root temp folder is left behind by any of the runs above
+        run: |
+          set -eux
+          "$OWNER" "$ZIP" "$TAGV" "$SUM" > /dev/null
+          sudo "$PY" -I -B "$DEST/install.py" rollback
+          test ! -e "$DEST"
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+
+      - name: the interpreter check, run as root; each refusal names the path it refused
+        run: |
+          set -euxo pipefail
+          sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG"
+          mkdir -p "$RUNNER_TEMP/user-owned/bin"
+          cp "$PY" "$RUNNER_TEMP/user-owned/bin/python3"
+          if sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" --python "$RUNNER_TEMP/user-owned/bin/python3" 2> "$RUNNER_TEMP/interp-user.txt"; then echo "UNEXPECTED: a user-owned interpreter was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/interp-user.txt"
+          grep -qF "$RUNNER_TEMP/user-owned" "$RUNNER_TEMP/interp-user.txt"
+          grep -q 'not root' "$RUNNER_TEMP/interp-user.txt"
+          sudo mkdir -p "$RUNNER_TEMP/root-open/bin"
+          sudo cp "$PY" "$RUNNER_TEMP/root-open/bin/python3"
+          sudo chmod -R o+w "$RUNNER_TEMP/root-open"
+          if sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" --python "$RUNNER_TEMP/root-open/bin/python3" 2> "$RUNNER_TEMP/interp-open.txt"; then echo "UNEXPECTED: a world-writable interpreter was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/interp-open.txt"
+          grep -qF "$RUNNER_TEMP/root-open" "$RUNNER_TEMP/interp-open.txt"
+          grep -q 'writable by everyone' "$RUNNER_TEMP/interp-open.txt"
+          ln -s "$PY" "$RUNNER_TEMP/link-python"
+          if sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" --python "$RUNNER_TEMP/link-python" 2> "$RUNNER_TEMP/interp-link.txt"; then echo "UNEXPECTED: a symlinked interpreter was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/interp-link.txt"
+          grep -qF "$RUNNER_TEMP/link-python" "$RUNNER_TEMP/interp-link.txt"
+          grep -q 'symbolic link' "$RUNNER_TEMP/interp-link.txt"
+          grep -qF "$PY" "$RUNNER_TEMP/interp-link.txt"
+
+  publish:
+    name: Publish the release
+    needs: [build, rehearse]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILT_SUM: ${{ needs.build.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: guardrails-package
+          path: ${{ runner.temp }}/dl
+
+      - name: The release is the zip that was rehearsed, byte for byte
+        run: |
+          set -euxo pipefail
+          test "$GITHUB_REPOSITORY" = branchLeft/standards
+          SUM=$(sha256sum "$RUNNER_TEMP/dl/branchleft-guardrails.zip" | cut -d' ' -f1)
+          test "$SUM" = "$BUILT_SUM"
+          echo "TAG=guardrails-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          echo "SUM=$SUM" >> "$GITHUB_ENV"
+
+      - name: Create the release, once, with the zip as its one asset
+        run: |
+          set -euxo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "The release $TAG exists already (a re-run); it is checked below, not changed."
+          else
+            gh release create "$TAG" "$RUNNER_TEMP/dl/branchleft-guardrails.zip" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Guardrails package $TAG" \
+              --notes "branchleft-guardrails.zip sha256 $SUM. Built and rehearsed by the Guardrails package workflow at $GITHUB_SHA. The owner's fixed command takes this tag and this digest."
+          fi
+
+      - name: The published asset is the rehearsed zip, from the address the owner's command uses
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/check"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --retry 5 --retry-delay 3 --output "$RUNNER_TEMP/check/branchleft-guardrails.zip" "https://github.com/branchLeft/standards/releases/download/$TAG/branchleft-guardrails.zip"
+          GOT=$(sha256sum "$RUNNER_TEMP/check/branchleft-guardrails.zip" | cut -d' ' -f1)
+          test "$GOT" = "$SUM"
+          PAGE=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[0].digest // "none"')
+          if [ "$PAGE" = "none" ]; then echo "::warning::GitHub shows no digest for the asset; compare the release notes"; else test "$PAGE" = "sha256:$SUM"; fi
+          echo "Release $TAG, branchleft-guardrails.zip sha256 $SUM" >> "$GITHUB_STEP_SUMMARY"

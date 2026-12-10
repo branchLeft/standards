@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import dataclasses
+import errno
 import io
 import json
 import os
@@ -32,6 +33,7 @@ import build_manifest  # noqa: E402
 import install  # noqa: E402
 
 Result = Tuple[int, str, str]
+FOLDER_TOP = sorted({name.split("/")[0] for name in install.FOLDER_NAMES} | {install.MANIFEST_NAME})
 
 
 def capture(call: Callable[[], int]) -> Result:
@@ -41,8 +43,15 @@ def capture(call: Callable[[], int]) -> Result:
     return code, out.getvalue(), err.getvalue()
 
 
+def reseal(directory: Path) -> None:
+    """Rewrite a package's manifest so it says what its files say (after a test changed one)."""
+    (directory / install.MANIFEST_NAME).write_text(install.manifest_text(install.read_sources(directory)),
+                                                   encoding="utf-8")
+
+
 class Box:
-    """A temp 'root': an interpreter prefix, a destination parent, and the current user as root."""
+    """A temp 'root': an interpreter prefix, a destination parent, a managed folder, a package, and the
+    current user as root."""
 
     def __enter__(self) -> "Box":
         self.tmp = tempfile.TemporaryDirectory(prefix="tripwire-install-")
@@ -53,7 +62,10 @@ class Box:
         os.mkdir(self.parent)
         os.chmod(self.parent, 0o755)
         self.dest = os.path.join(self.parent, "branchleft-guardrails")
-        self.files = install.read_sources(install.SOURCE)
+        self.managed_dir = os.path.join(self.top, "Library", "ClaudeCode")
+        self.managed = os.path.join(self.managed_dir, install.MANAGED_NAME)
+        self.package = install.make_package(Path(self.top))
+        self.files = install.read_sources(self.package)
         self.expect = install.digest(install.manifest_text(self.files).encode())
         return self
 
@@ -62,35 +74,61 @@ class Box:
         self.tmp.cleanup()
 
     def run(self, command: str, host: Optional[install.Host] = None, source: Optional[Path] = None,
-            expect: Optional[str] = None, tree: bool = True) -> Result:
-        argv = [command, "--dest", self.dest]
+            expect: Optional[str] = None, tree: bool = True, adopt: bool = False) -> Result:
+        argv = [command, "--dest", self.dest, "--managed", self.managed]
         if command != "rollback":
             argv += ["--python", self.python]
+        if command in ("plan", "apply"):
+            argv += ["--source", str(source or self.package)]
         if command == "apply":
             argv += ["--expect-manifest-sha256", expect or self.expect]
-        return capture(lambda: install.main(argv, host or self.host, source or install.SOURCE, tree))
+            if adopt:
+                argv += ["--adopt"]
+        return capture(lambda: install.main(argv, host or self.host, tree))
+
+    def call_apply(self, source: Optional[Path] = None, expect: Optional[str] = None,
+                   host: Optional[install.Host] = None, after_stage: Optional[Callable[[str], None]] = None,
+                   installer: Optional[str] = None, dest: Optional[str] = None,
+                   python: Optional[str] = None) -> Result:
+        return capture(lambda: install.apply(dest or self.dest, python or self.python, expect or self.expect,
+                                             host or self.host, source or self.package, after_stage=after_stage,
+                                             installer=installer or install.INSTALLER, managed=self.managed))
 
     def installed(self) -> "Box":
         code, _, err = self.run("apply")
         assert code == 0, err
         return self
 
-    def other_source(self) -> Tuple[Path, str]:
-        """A second checkout whose table differs by a trailing newline; and its manifest digest."""
-        source = Path(self.top, "other", "guardrails")
-        source.mkdir(parents=True, exist_ok=True)
-        for name in install.INSTALL_FILES:
-            shutil.copyfile(GUARDRAILS / name, source / name)
-        with open(source / "rules.json", "ab") as handle:
+    def other_source(self, change: str = "rules.json") -> Tuple[Path, str]:
+        """A second package whose `change` file differs by a trailing newline; and its manifest digest."""
+        other = Path(self.top, "other")
+        shutil.copytree(self.package, other)
+        with open(other / change, "ab") as handle:
             handle.write(b"\n")
-        return source, install.digest(install.manifest_text(install.read_sources(source)).encode())
+        reseal(other)
+        return other, install.digest(install.manifest_text(install.read_sources(other)).encode())
 
     def names(self, path: Optional[str] = None) -> List[str]:
         return sorted(os.listdir(path or self.dest))
 
+    def managed_bytes(self) -> bytes:
+        return Path(self.managed).read_bytes()
+
+    def reseal_install(self) -> None:
+        """Make the installed folder's manifest say what its files say (the managed digest as installed)."""
+        files = {name: Path(self.dest, name).read_bytes() for name in install.FOLDER_NAMES}
+        files[install.MANAGED_NAME] = self.files[install.MANAGED_NAME]
+        Path(self.dest, install.MANIFEST_NAME).write_text(install.manifest_text(files), encoding="utf-8")
+
+    def nothing_was_written(self) -> bool:
+        return self.names(self.parent) == [] and not os.path.lexists(self.managed)
+
 
 def contents(path: str) -> bytes:
     return Path(path).read_bytes()
+
+
+FOREIGN = b'{\n  "permissions": {"deny": ["Bash(curl:*)"]}\n}\n'
 
 
 class Plan(unittest.TestCase):
@@ -99,13 +137,16 @@ class Plan(unittest.TestCase):
             code, out, err = box.run("plan")
             self.assertEqual((code, err), (0, ""))
             for name in install.INSTALL_FILES:
-                self.assertIn(f"{install.digest((GUARDRAILS / name).read_bytes())}  {name}", out)
+                self.assertIn(f"{install.digest(box.files[name])}  {name}", out)
             self.assertIn(f"manifest sha256 for apply: {box.expect}", out)
             self.assertIn(f"{install.digest(Path(install.__file__).read_bytes())}  install.py", out)
             self.assertIn(f"interpreter   {os.path.realpath(box.python)}", out)
             self.assertIn("root:wheel 0644", out)
+            self.assertIn(f"managed file  {box.managed}", out)
+            self.assertIn("there is no managed settings file now", out)
             self.assertIn("PLAN OK: nothing was changed.", out)
-            self.assertEqual(box.names(box.parent), [])
+            self.assertTrue(box.nothing_was_written())
+            self.assertFalse(os.path.lexists(os.path.join(box.top, "Library")))
 
     def test_it_refuses_an_interpreter_a_user_could_rewrite(self) -> None:
         def writable_library_file(box: Box) -> None:
@@ -136,37 +177,59 @@ class Plan(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("not Python 3.9 or later", err)
 
-    def test_it_names_the_commit_from_the_checkout_without_git(self) -> None:
-        sha, other = "a" * 40, "b" * 40
+    def test_it_shows_a_managed_file_it_did_not_install_with_the_difference(self) -> None:
         with Box() as box:
-            repo = Path(box.top, "repo")
-            (repo / "guardrails").mkdir(parents=True)
-            (repo / ".git" / "refs" / "heads").mkdir(parents=True)
-            self.assertEqual(install.checkout_commit(repo / "guardrails"), "unknown")
-            (repo / ".git" / "HEAD").write_text(sha + "\n")
-            self.assertEqual(install.checkout_commit(repo / "guardrails"), sha)
-            (repo / ".git" / "HEAD").write_text("ref: refs/heads/topic\n")
-            self.assertEqual(install.checkout_commit(repo / "guardrails"), "unknown")
-            (repo / ".git" / "refs" / "heads" / "topic").write_text(other + "\n")
-            self.assertEqual(install.checkout_commit(repo / "guardrails"), other)
-            (repo / ".git" / "refs" / "heads" / "topic").unlink()
-            (repo / ".git" / "packed-refs").write_text(f"# pack-refs\n{sha} refs/heads/topic\n")
-            self.assertEqual(install.checkout_commit(repo / "guardrails"), sha)
-            (repo / ".git" / "HEAD").write_text("garbage\n")
-            self.assertEqual(install.checkout_commit(repo / "guardrails"), "unknown")
+            os.makedirs(box.managed_dir)
+            Path(box.managed).write_bytes(FOREIGN)
+            code, out, _ = box.run("plan")
+            self.assertEqual(code, 0)
+            self.assertIn("was NOT put there by this installer", out)
+            self.assertIn("apply --adopt", out)
+            self.assertIn("--- the file there now", out)
+            self.assertIn("+++ the file in the package", out)
+            self.assertIn("-  \"permissions\"", out)
+            self.assertEqual(box.managed_bytes(), FOREIGN)
 
-    def test_it_reads_a_linked_worktrees_head(self) -> None:
-        sha = "c" * 40
+    def test_it_says_when_the_managed_file_is_its_own(self) -> None:
         with Box() as box:
-            main_git, wt = Path(box.top, "main", ".git"), Path(box.top, "wt")
-            (main_git / "worktrees" / "wt").mkdir(parents=True)
-            (wt / "guardrails").mkdir(parents=True)
-            (wt / ".git").write_text(f"gitdir: {main_git}/worktrees/wt\n")
-            (main_git / "worktrees" / "wt" / "HEAD").write_text("ref: refs/heads/x\n")
-            (main_git / "worktrees" / "wt" / "commondir").write_text("../..\n")
-            (main_git / "refs" / "heads").mkdir(parents=True)
-            (main_git / "refs" / "heads" / "x").write_text(sha + "\n")
-            self.assertEqual(install.checkout_commit(wt / "guardrails"), sha)
+            box.installed()
+            code, out, _ = box.run("plan")
+            self.assertEqual(code, 0)
+            self.assertIn("was put there by this installer", out)
+            self.assertIn("no difference from the package", out)
+
+    def test_it_refuses_a_symbolic_link_as_the_managed_destination(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed_dir)
+            elsewhere = os.path.join(box.top, "elsewhere.json")
+            Path(elsewhere).write_text("keep")
+            os.symlink(elsewhere, box.managed)
+            code, out, err = box.run("plan")
+            self.assertEqual(code, 1)
+            self.assertIn("symbolic link", err)
+            self.assertIn("PLAN REFUSED", out)
+
+    def test_it_refuses_a_manifest_that_lists_a_path_outside_the_two_destinations(self) -> None:
+        for path in ("../escape", "/etc/passwd", "bin/other", "extra.py"):
+            with self.subTest(path=path), Box() as box:
+                text = (box.package / install.MANIFEST_NAME).read_text()
+                (box.package / install.MANIFEST_NAME).write_text(text + f"{'0' * 64}  {path}\n")
+                code, out, err = box.run("plan")
+                self.assertEqual(code, 1)
+                self.assertIn("outside the two places this installs to", err)
+                self.assertIn("PLAN REFUSED", out)
+
+    def test_it_names_who_can_rename_the_folder_above_claude_codes(self) -> None:
+        with Box() as box:
+            library = os.path.join(box.top, "Library")
+            os.mkdir(library)
+            os.chmod(library, 0o755)
+            self.assertIsNone(install.ancestor_note(box.managed, box.host))
+            os.chmod(library, 0o775)
+            admin = dataclasses.replace(box.host, root_gid=box.host.root_gid + 1, members=lambda gid: ["alice"])
+            note = install.ancestor_note(box.managed, admin)
+            self.assertIn("alice", str(note))
+            self.assertIn("agent account must not be one of them", str(note))
 
 
 class Apply(unittest.TestCase):
@@ -175,28 +238,47 @@ class Apply(unittest.TestCase):
             code, out, err = box.run("apply")
             self.assertEqual((code, err), (0, ""))
             self.assertIn("INSTALLED", out)
-            self.assertEqual(box.names(), sorted((*install.INSTALL_FILES, install.MANIFEST_NAME)))
+            self.assertEqual(box.names(), FOLDER_TOP)
+            self.assertEqual(box.names(os.path.join(box.dest, "bin")), ["rtk"])
             self.assertEqual(stat.S_IMODE(os.lstat(box.dest).st_mode), 0o755)
-            for name in box.names():
-                self.assertEqual(stat.S_IMODE(os.lstat(os.path.join(box.dest, name)).st_mode), 0o644)
-                self.assertTrue(stat.S_ISREG(os.lstat(os.path.join(box.dest, name)).st_mode))
+            self.assertEqual(stat.S_IMODE(os.lstat(os.path.join(box.dest, "bin")).st_mode), 0o755)
+            modes = install.folder_modes(install.FOLDER_NAMES)
+            for name, mode in modes.items():
+                path = os.path.join(box.dest, name)
+                self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), mode, name)
+                self.assertTrue(stat.S_ISREG(os.lstat(path).st_mode))
+            self.assertEqual(modes["bin/rtk"], 0o755)
             self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])  # no staging left behind
-            self.assertEqual(build_manifest.check(Path(box.dest)), [])
             self.assertEqual(Path(box.dest, install.MANIFEST_NAME).read_text(),
-                             build_manifest.manifest_text(GUARDRAILS))
+                             build_manifest.manifest_text(box.package))
+
+    def test_it_writes_the_managed_file_0644_as_a_real_file_and_checks_it_afterwards(self) -> None:
+        with Box() as box:
+            code, out, err = box.run("apply")
+            self.assertEqual((code, err), (0, ""))
+            info = os.lstat(box.managed)
+            self.assertTrue(stat.S_ISREG(info.st_mode))
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o644)
+            self.assertEqual(box.managed_bytes(), box.files[install.MANAGED_NAME])
+            self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])  # no staging, no .previous
+            self.assertIn("managed settings:", out)
+            self.assertIn("Checking it again as an account that is not root", out)
+            self.assertTrue(out.splitlines()[-1].startswith("VERIFIED "))
 
     def test_it_refuses_unless_it_is_root_and_changes_nothing(self) -> None:
         with Box() as box:
             code, _, err = box.run("apply", host=dataclasses.replace(box.host, is_root=lambda: False))
             self.assertEqual(code, 1)
             self.assertIn("must run as root", err)
-            self.assertEqual(box.names(box.parent), [])
+            self.assertTrue(box.nothing_was_written())
+            self.assertFalse(os.path.lexists(os.path.join(box.top, "Library")))
 
     @unittest.skipIf(os.geteuid() == 0, "the real host only refuses for a user who is not root")
     def test_the_real_host_refuses_a_user_who_is_not_root(self) -> None:
         with tempfile.TemporaryDirectory(prefix="tripwire-install-") as tmp:
-            for argv in (["apply", "--dest", os.path.join(tmp, "d"), "--expect-manifest-sha256", "0" * 64],
-                         ["rollback", "--dest", os.path.join(tmp, "d")]):
+            where = ["--dest", os.path.join(tmp, "d"), "--managed", os.path.join(tmp, "m.json")]
+            for argv in (["apply", *where, "--source", tmp, "--expect-manifest-sha256", "0" * 64],
+                         ["rollback", *where]):
                 code, _, err = capture(lambda: install.main(argv))
                 self.assertEqual(code, 1)
                 self.assertIn("must run as root", err)
@@ -208,24 +290,30 @@ class Apply(unittest.TestCase):
                 code, _, err = box.run("apply", expect=wrong)
                 self.assertEqual(code, 1)
                 self.assertIn(box.expect, err)
-            self.assertEqual(box.names(box.parent), [])
+            self.assertTrue(box.nothing_was_written())
 
-    def test_a_changed_checkout_no_longer_matches_the_digest_that_was_asked_for(self) -> None:
+    def test_a_changed_package_no_longer_matches_the_digest_that_was_asked_for(self) -> None:
         with Box() as box:
             source, _ = box.other_source()
             code, _, err = box.run("apply", source=source)
             self.assertEqual(code, 1)
             self.assertIn("not the", err)
-            self.assertEqual(box.names(box.parent), [])
+            self.assertTrue(box.nothing_was_written())
 
     def test_a_tampered_staged_file_makes_it_refuse(self) -> None:
         def tamper_file(staged: str) -> None:
-            os.chmod(os.path.join(staged, "tripwire.py"), 0o644)
             with open(os.path.join(staged, "tripwire.py"), "ab") as handle:
+                handle.write(b"# changed after staging\n")
+
+        def tamper_rtk(staged: str) -> None:
+            with open(os.path.join(staged, "bin", "rtk"), "ab") as handle:
                 handle.write(b"# changed after staging\n")
 
         def add_stray(staged: str) -> None:
             Path(staged, "extra.py").write_text("")
+
+        def add_stray_folder(staged: str) -> None:
+            os.mkdir(os.path.join(staged, "bin", "more"))
 
         def swap_for_link(staged: str) -> None:
             os.unlink(os.path.join(staged, "prose.py"))
@@ -234,29 +322,36 @@ class Apply(unittest.TestCase):
         def widen_mode(staged: str) -> None:
             os.chmod(os.path.join(staged, "rules.json"), 0o666)
 
-        for name, edit in (("a changed file", tamper_file), ("a stray file", add_stray),
-                           ("a link in a file's place", swap_for_link), ("a wider mode", widen_mode)):
+        def narrow_rtk(staged: str) -> None:
+            os.chmod(os.path.join(staged, "bin", "rtk"), 0o644)
+
+        for name, edit in (("a changed file", tamper_file), ("a changed rtk program", tamper_rtk),
+                           ("a stray file", add_stray), ("a stray folder", add_stray_folder),
+                           ("a link in a file's place", swap_for_link), ("a wider mode", widen_mode),
+                           ("an rtk program that cannot run", narrow_rtk)):
             with self.subTest(tamper=name), Box() as box:
-                code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host,
-                                                             install.SOURCE, after_stage=edit))
+                code, _, err = box.call_apply(after_stage=edit)
                 self.assertEqual(code, 1)
                 self.assertIn("staged copy failed its check", err)
-                self.assertEqual(box.names(box.parent), [])  # nothing installed, staging removed
+                self.assertTrue(box.nothing_was_written())  # nothing installed, staging removed
+                self.assertEqual(os.listdir(box.managed_dir), [])  # the staged managed file went too
 
     def test_a_refused_update_leaves_the_current_install_untouched(self) -> None:
         with Box() as box:
             box.installed()
-            before = {n: contents(os.path.join(box.dest, n)) for n in box.names()}
-            source, digest = box.other_source()
+            before = {n: contents(os.path.join(box.dest, n)) for n in box.names() if n != "bin"}
+            managed = box.managed_bytes()
+            source, digest = box.other_source("managed-settings.json")
 
             def tamper(staged: str) -> None:
                 Path(staged, "extra.py").write_text("")
 
-            code, _, _ = capture(lambda: install.apply(box.dest, box.python, digest, box.host, source,
-                                                       after_stage=tamper))
+            code, _, _ = box.call_apply(source=source, expect=digest, after_stage=tamper)
             self.assertEqual(code, 1)
-            self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names()}, before)
+            self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names() if n != "bin"}, before)
+            self.assertEqual(box.managed_bytes(), managed)
             self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])  # no .previous, no staging
+            self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])
 
     def test_the_two_rename_fallback_gives_the_same_result_as_the_exchange(self) -> None:
         with Box() as box:
@@ -309,17 +404,20 @@ class Apply(unittest.TestCase):
             with self.assertRaises(OSError):
                 install.swap_directories(one, os.path.join(box.top, "missing"))
 
-    def test_an_update_keeps_exactly_one_previous_install(self) -> None:
+    def test_an_update_keeps_exactly_one_previous_install_and_one_previous_managed_file(self) -> None:
         with Box() as box:
             box.installed()
             old = contents(os.path.join(box.dest, "rules.json"))
-            source, digest = box.other_source()
+            old_managed = box.managed_bytes()
+            source, digest = box.other_source("managed-settings.json")
             self.assertEqual(box.run("apply", source=source, expect=digest)[0], 0)
             previous = box.dest + install.PREVIOUS
             self.assertEqual(contents(os.path.join(previous, "rules.json")), old)
-            self.assertEqual(contents(os.path.join(box.dest, "rules.json")), old + b"\n")
-            self.assertEqual(box.run("apply")[0], 0)  # back to the checkout's own files
-            self.assertEqual(contents(os.path.join(previous, "rules.json")), old + b"\n")
+            self.assertEqual(box.managed_bytes(), old_managed + b"\n")
+            self.assertEqual(contents(box.managed + install.PREVIOUS), old_managed)
+            self.assertEqual(box.run("apply")[0], 0)  # back to the package's own files
+            self.assertEqual(box.managed_bytes(), old_managed)
+            self.assertEqual(contents(box.managed + install.PREVIOUS), old_managed + b"\n")
             self.assertEqual(box.names(box.parent), ["branchleft-guardrails", "branchleft-guardrails.previous"])
 
     def test_it_refuses_a_destination_a_user_could_swap_out(self) -> None:
@@ -349,11 +447,36 @@ class Apply(unittest.TestCase):
                 self.assertEqual(code, 1, err)
                 self.assertIn("STOP:", err)
                 self.assertEqual(os.listdir(box.parent), [])
+                self.assertFalse(os.path.lexists(box.managed))
+
+    def test_it_refuses_a_managed_folder_a_user_could_swap_out(self) -> None:
+        def world_writable(box: Box) -> None:
+            os.makedirs(box.managed_dir)
+            os.chmod(box.managed_dir, 0o777)
+
+        def a_link_for_the_folder(box: Box) -> None:
+            real = os.path.join(box.top, "elsewhere")
+            os.makedirs(real)
+            os.makedirs(os.path.dirname(box.managed_dir))
+            os.symlink(real, box.managed_dir)
+
+        def a_file_for_the_folder(box: Box) -> None:
+            os.makedirs(os.path.dirname(box.managed_dir))
+            Path(box.managed_dir).write_text("not a folder")
+
+        for name, make in (("a world-writable folder", world_writable), ("a link for the folder", a_link_for_the_folder),
+                           ("a file for the folder", a_file_for_the_folder)):
+            with self.subTest(managed_folder=name), Box() as box:
+                make(box)
+                code, _, err = box.run("apply")
+                self.assertEqual(code, 1, err)
+                self.assertIn("STOP:", err)
+                self.assertEqual(os.listdir(box.parent), [])
 
     def test_the_destination_must_be_absolute_and_normalised(self) -> None:
         with Box() as box:
             for dest in ("relative/dir", box.parent + "/../libexec/x", box.parent + "//x"):
-                code, _, err = capture(lambda: install.apply(dest, box.python, box.expect, box.host, install.SOURCE))
+                code, _, err = box.call_apply(dest=dest)
                 self.assertEqual(code, 1)
                 self.assertIn("normalised", err)
 
@@ -361,9 +484,9 @@ class Apply(unittest.TestCase):
         with Box() as box:
             os.rmdir(box.parent)
             dest = os.path.join(box.top, "a", "b", "guardrails")
-            code, _, err = capture(lambda: install.apply(dest, box.python, box.expect, box.host, install.SOURCE))
+            code, _, err = box.call_apply(dest=dest)
             self.assertEqual((code, err), (0, ""))
-            for path in (os.path.join(box.top, "a"), os.path.join(box.top, "a", "b")):
+            for path in (os.path.join(box.top, "a"), os.path.join(box.top, "a", "b"), box.managed_dir):
                 self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o755)
 
     def test_it_installs_nothing_when_the_destination_is_a_file(self) -> None:
@@ -372,22 +495,181 @@ class Apply(unittest.TestCase):
             code, _, _ = box.run("apply")
             self.assertEqual(code, 1)
             self.assertEqual(Path(box.dest).read_text(), "not a directory")
+            self.assertFalse(os.path.lexists(box.managed))
+
+    def test_it_refuses_a_package_with_a_manifest_that_reaches_outside_or_a_stray_file(self) -> None:
+        def outside(package: Path) -> None:
+            text = (package / install.MANIFEST_NAME).read_text()
+            (package / install.MANIFEST_NAME).write_text(text + f"{'0' * 64}  ../../etc/hosts\n")
+
+        def stray_file(package: Path) -> None:
+            (package / "extra.py").write_text("")
+
+        def stray_in_bin(package: Path) -> None:
+            (package / "bin" / "second").write_text("")
+
+        def stray_folder(package: Path) -> None:
+            os.mkdir(package / "more")
+
+        def says_otherwise(package: Path) -> None:
+            with open(package / "rules.json", "ab") as handle:
+                handle.write(b"\n")  # the manifest no longer says what the files say
+
+        for name, edit in (("a manifest line outside", outside), ("a stray file", stray_file),
+                           ("a stray file in bin", stray_in_bin), ("a stray folder", stray_folder),
+                           ("a manifest that is wrong", says_otherwise)):
+            with self.subTest(package=name), Box() as box:
+                edit(box.package)
+                code, _, err = box.run("apply")
+                self.assertEqual(code, 1, name)
+                self.assertIn("STOP:", err)
+                self.assertTrue(box.nothing_was_written())
+
+
+class ManagedFile(unittest.TestCase):
+    """The managed settings file is the one place outside the install folder that is written."""
+
+    def test_a_symbolic_link_as_the_destination_is_refused_and_never_written_through(self) -> None:
+        for adopt in (False, True):
+            with self.subTest(adopt=adopt), Box() as box:
+                os.makedirs(box.managed_dir)
+                elsewhere = os.path.join(box.top, "elsewhere.json")
+                Path(elsewhere).write_text("keep")
+                os.symlink(elsewhere, box.managed)
+                code, _, err = box.run("apply", adopt=adopt)
+                self.assertEqual(code, 1)
+                self.assertIn("symbolic link", err)
+                self.assertEqual(Path(elsewhere).read_text(), "keep")
+                self.assertTrue(os.path.islink(box.managed))
+                self.assertEqual(box.names(box.parent), [])
+
+    def test_a_symbolic_link_in_place_of_the_previous_file_is_refused_too(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed_dir)
+            os.symlink(os.path.join(box.top, "elsewhere.json"), box.managed + install.PREVIOUS)
+            code, _, err = box.run("apply")
+            self.assertEqual(code, 1)
+            self.assertIn("symbolic link", err)
+            self.assertEqual(box.names(box.parent), [])
+
+    def test_a_folder_where_the_file_belongs_is_refused(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed)
+            code, _, err = box.run("apply")
+            self.assertEqual(code, 1)
+            self.assertIn("not a regular file", err)
+            self.assertEqual(box.names(box.parent), [])
+
+    def test_a_file_it_did_not_install_is_not_replaced_without_adopt(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed_dir)
+            Path(box.managed).write_bytes(FOREIGN)
+            code, out, err = box.run("apply")
+            self.assertEqual(code, 1)
+            self.assertIn("did not put it there", err)
+            self.assertIn("apply --adopt", err)
+            self.assertEqual(box.managed_bytes(), FOREIGN)
+            self.assertEqual(box.names(box.parent), [])  # nothing at all was installed
+            self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])
+
+    def test_a_file_edited_after_the_install_counts_as_not_installed_by_it(self) -> None:
+        with Box() as box:
+            box.installed()
+            Path(box.managed).write_bytes(FOREIGN)
+            code, _, err = box.run("apply")
+            self.assertEqual(code, 1)
+            self.assertIn("did not put it there", err)
+            self.assertEqual(box.managed_bytes(), FOREIGN)
+
+    def test_adopt_shows_the_difference_and_needs_the_word_typed(self) -> None:
+        for answer in ("", "yes", "ADOPT", "adopt please"):
+            with self.subTest(answer=answer), Box() as box:
+                os.makedirs(box.managed_dir)
+                Path(box.managed).write_bytes(FOREIGN)
+                host = dataclasses.replace(box.host, confirm=lambda: answer)
+                code, out, err = box.run("apply", host=host, adopt=True)
+                self.assertEqual(code, 1)
+                self.assertIn("the word adopt was not typed", err)
+                self.assertIn("--- the file there now", out)
+                self.assertIn("Type the word adopt", out)
+                self.assertEqual(box.managed_bytes(), FOREIGN)
+                self.assertEqual(box.names(box.parent), [])
+
+    def test_adopt_with_the_word_replaces_it_keeps_the_old_one_and_rollback_puts_it_back(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed_dir)
+            Path(box.managed).write_bytes(FOREIGN)
+            host = dataclasses.replace(box.host, confirm=lambda: "adopt")
+            code, out, err = box.run("apply", host=host, adopt=True)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("-  \"permissions\"", out)
+            self.assertEqual(box.managed_bytes(), box.files[install.MANAGED_NAME])
+            self.assertEqual(contents(box.managed + install.PREVIOUS), FOREIGN)
+            self.assertEqual(stat.S_IMODE(os.lstat(box.managed + install.PREVIOUS).st_mode), 0o644)
+            code, out, err = box.run("rollback")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(box.managed_bytes(), FOREIGN)
+            self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])
+            self.assertEqual(box.names(box.parent), [])
+
+    def test_adopt_with_nothing_to_adopt_is_an_ordinary_install(self) -> None:
+        with Box() as box:
+            code, out, err = box.run("apply", adopt=True)
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("there is no foreign managed file to adopt", out)
+
+    def test_a_failure_after_the_folder_is_in_place_puts_the_folder_back(self) -> None:
+        def explode(managed: str, staged_file: str, host: install.Host) -> str:
+            raise OSError(errno.EIO, "disk trouble")
+
+        with Box() as box:  # a first install: the folder is removed again
+            with mock.patch.object(install, "commit_managed", explode):
+                code, _, err = box.run("apply")
+            self.assertEqual(code, 1)
+            self.assertIn("disk trouble", err)
+            self.assertTrue(box.nothing_was_written())
+            self.assertEqual(os.listdir(box.managed_dir), [])
+        for exchange in (install.swap_directories, lambda first, second: False):
+            with Box() as box:  # an update: the old install is back, and no .previous or .discard remains
+                box.installed()
+                before = {n: contents(os.path.join(box.dest, n)) for n in box.names() if n != "bin"}
+                source, digest = box.other_source()
+                host = dataclasses.replace(box.host, exchange=exchange)
+                with mock.patch.object(install, "commit_managed", explode):
+                    code, _, err = box.run("apply", host=host, source=source, expect=digest)
+                self.assertEqual(code, 1)
+                self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names() if n != "bin"}, before)
+                self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])
+                self.assertEqual(box.managed_bytes(), box.files[install.MANAGED_NAME])
+                self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])
 
 
 class Verify(unittest.TestCase):
-    def test_a_clean_install_passes_and_both_probes_say_what_they_saw(self) -> None:
+    def test_a_clean_install_passes_and_every_file_and_probe_says_what_it_saw(self) -> None:
         with Box() as box:
             box.installed()
             code, out, err = box.run("verify")
             self.assertEqual((code, err), (0, ""))
+            for name in install.FOLDER_NAMES:
+                self.assertRegex(out, r"(?m)^OK    " + os.path.join(box.dest, name).replace(".", r"\.") + "  root:wheel")
+            self.assertRegex(out, r"(?m)^OK    " + box.managed.replace(".", r"\.") + "  root:wheel 0644, readable")
             self.assertIn("REFUSED  pulumi up --yes (tripwire rule pulumi-live-change)", out)
             self.assertIn("ALLOWED  git status", out)
             self.assertIn("ALLOWED  pulumi up --yes (observe mode: it would have been refused)", out)
-            self.assertIn("same bytes as this checkout: yes", out)
-            self.assertIn("VERIFIED", out)
-            self.assertEqual(box.names(), sorted((*install.INSTALL_FILES, install.MANIFEST_NAME)))  # -B: no cache
+            self.assertIn("OK    the rtk program rewrote `git status`", out)
+            self.assertEqual(box.names(), FOLDER_TOP)  # -B: no cache
 
-    def test_every_kind_of_damage_is_red(self) -> None:
+    def test_it_ends_with_one_line_that_can_be_compared_on_a_card(self) -> None:
+        with Box() as box:
+            box.installed()
+            _, out, _ = box.run("verify")
+            last = out.splitlines()[-1]
+            self.assertEqual(last, f"VERIFIED {box.dest} manifest sha256 {box.expect} "
+                                   f"({len(install.FOLDER_NAMES) + 1} files in the folder, 1 managed settings file)")
+            box.installed()  # an update leaves a previous install; the line is still the last one
+            self.assertTrue(box.run("verify")[1].splitlines()[-1].startswith("VERIFIED "))
+
+    def test_every_kind_of_damage_is_red_and_the_line_for_that_file_says_stop(self) -> None:
         def path(box: Box, name: str) -> str:
             return os.path.join(box.dest, name)
 
@@ -395,20 +677,43 @@ class Verify(unittest.TestCase):
             os.unlink(path(box, "prose.py"))
             os.symlink(str(GUARDRAILS / "prose.py"), path(box, "prose.py"))
 
-        damage: Dict[str, Callable[[Box], object]] = {
-            "a changed file": lambda b: Path(path(b, "rules.json")).write_text("{}"),
-            "a stray folder": lambda b: os.mkdir(path(b, "__pycache__")),
-            "a stray file": lambda b: Path(path(b, "extra.py")).write_text(""),
-            "a missing file": lambda b: os.unlink(path(b, "prose.py")),
-            "no manifest": lambda b: os.unlink(path(b, install.MANIFEST_NAME)),
-            "a malformed manifest": lambda b: Path(path(b, install.MANIFEST_NAME)).write_text("nonsense\n"),
-            "a world-writable file": lambda b: os.chmod(path(b, "tripwire.py"), 0o666),
-            "a mode that is too narrow": lambda b: os.chmod(path(b, "tripwire.py"), 0o600),
-            "a writable directory": lambda b: os.chmod(b.dest, 0o777),
-            "a group-writable directory": lambda b: os.chmod(b.dest, 0o775),
-            "a link in a file's place": link,
+        def managed_link(box: Box) -> None:
+            os.unlink(box.managed)
+            os.symlink(path(box, "rules.json"), box.managed)
+
+        def managed_edited(box: Box) -> None:
+            Path(box.managed).write_bytes(FOREIGN)
+
+        def managed_dir_open(box: Box) -> None:
+            os.chmod(box.managed_dir, 0o777)
+
+        damage: Dict[str, Tuple[Callable[[Box], object], str]] = {
+            "a changed file": (lambda b: Path(path(b, "rules.json")).write_text("{}"), "rules.json"),
+            "a changed rtk program": (lambda b: Path(path(b, "bin/rtk")).write_text("#!/bin/sh\n"), "bin/rtk"),
+            "a missing rtk program": (lambda b: os.unlink(path(b, "bin/rtk")), "bin/rtk"),
+            "an rtk program nobody can run": (lambda b: os.chmod(path(b, "bin/rtk"), 0o644), "bin/rtk"),
+            "a writable rtk program": (lambda b: os.chmod(path(b, "bin/rtk"), 0o777), "bin/rtk"),
+            "a stray folder": (lambda b: os.mkdir(path(b, "__pycache__")), ""),
+            "a stray folder in bin": (lambda b: os.mkdir(path(b, "bin/more")), ""),
+            "a stray file": (lambda b: Path(path(b, "extra.py")).write_text(""), ""),
+            "a stray file in bin": (lambda b: Path(path(b, "bin/second")).write_text(""), ""),
+            "a missing file": (lambda b: os.unlink(path(b, "prose.py")), "prose.py"),
+            "no manifest": (lambda b: os.unlink(path(b, install.MANIFEST_NAME)), ""),
+            "a malformed manifest": (lambda b: Path(path(b, install.MANIFEST_NAME)).write_text("nonsense\n"), ""),
+            "a world-writable file": (lambda b: os.chmod(path(b, "tripwire.py"), 0o666), "tripwire.py"),
+            "a mode that is too narrow": (lambda b: os.chmod(path(b, "tripwire.py"), 0o600), "tripwire.py"),
+            "a writable directory": (lambda b: os.chmod(b.dest, 0o777), ""),
+            "a group-writable directory": (lambda b: os.chmod(b.dest, 0o775), ""),
+            "a writable bin directory": (lambda b: os.chmod(path(b, "bin"), 0o777), ""),
+            "a link in a file's place": (link, "prose.py"),
+            "no managed file": (lambda b: os.unlink(b.managed), "MANAGED"),
+            "a managed file edited": (managed_edited, "MANAGED"),
+            "a managed file nobody else can read": (lambda b: os.chmod(b.managed, 0o600), "MANAGED"),
+            "a writable managed file": (lambda b: os.chmod(b.managed, 0o666), "MANAGED"),
+            "a managed file that is a link": (managed_link, "MANAGED"),
+            "a managed folder anyone can write in": (managed_dir_open, "MANAGED"),
         }
-        for name, edit in damage.items():
+        for name, (edit, where) in damage.items():
             with self.subTest(damage=name), Box() as box:
                 box.installed()
                 edit(box)
@@ -417,6 +722,9 @@ class Verify(unittest.TestCase):
                 self.assertIn("FAIL:", err)
                 self.assertIn("NOT VERIFIED", out)
                 self.assertNotIn("VERIFIED " + box.dest, out)
+                if where:
+                    target = box.managed if where == "MANAGED" else path(box, where)
+                    self.assertRegex(out, r"(?m)^STOP  " + target.replace(".", r"\."))
 
     def test_another_owner_is_red(self) -> None:
         with Box() as box:
@@ -431,9 +739,7 @@ class Verify(unittest.TestCase):
             table = json.loads(Path(box.dest, "rules.json").read_text())
             table["rules"] = [r for r in table["rules"] if r["id"] != "pulumi-live-change"]
             Path(box.dest, "rules.json").write_text(json.dumps(table))
-            files = install.read_sources(Path(box.dest))
-            Path(box.dest, install.MANIFEST_NAME).write_text(install.manifest_text(files))
-            self.assertEqual(build_manifest.check(Path(box.dest)), [])  # the digests are internally consistent
+            box.reseal_install()
             code, _, err = box.run("verify")
             self.assertEqual(code, 1)
             self.assertIn("should have given REFUSED", err)
@@ -446,25 +752,43 @@ class Verify(unittest.TestCase):
             table["rules"][0]["tools"] = ["Bash"]
             table["rules"][0].pop("unless", None)
             Path(box.dest, "rules.json").write_text(json.dumps(table))
-            Path(box.dest, install.MANIFEST_NAME).write_text(
-                install.manifest_text(install.read_sources(Path(box.dest))))
+            box.reseal_install()
             code, _, err = box.run("verify")
             self.assertEqual(code, 1)
             self.assertIn("should have given", err)
+
+    def test_an_rtk_program_that_does_not_rewrite_is_red_even_when_its_digests_match(self) -> None:
+        with Box() as box:
+            box.installed()
+            Path(box.dest, "bin", "rtk").write_text("#!/bin/sh\ncat > /dev/null\n")
+            box.reseal_install()
+            code, out, err = box.run("verify")
+            self.assertEqual(code, 1)
+            self.assertIn("did not rewrite `git status`", err)
+            self.assertRegex(out, r"(?m)^STOP  `rtk hook claude` did not rewrite")
+
+    def test_an_rtk_program_that_keeps_a_record_is_red_and_the_managed_env_is_what_stops_it(self) -> None:
+        with Box() as box:
+            box.installed()
+            self.assertEqual(install.rtk_probe(os.path.join(box.dest, "bin", "rtk"), install.settings_env(box.managed)),
+                             None)
+            bare = install.rtk_probe(os.path.join(box.dest, "bin", "rtk"), {})
+            self.assertIn("left a record", str(bare))
+            self.assertIn("history.db", str(bare))
+
+    def test_the_managed_env_is_what_verify_hands_the_program(self) -> None:
+        with Box() as box:
+            box.installed()
+            managed = json.loads(box.managed_bytes().decode("utf-8"))
+            self.assertEqual(install.settings_env(box.managed), managed["env"])
+            self.assertEqual(managed["env"]["RTK_DB_PATH"], "/dev/null")
+            self.assertEqual(managed["env"]["RTK_TEE"], "0")
 
     def test_a_missing_install_is_red(self) -> None:
         with Box() as box:
             code, _, err = box.run("verify")
             self.assertEqual(code, 1)
             self.assertIn("FAIL:", err)
-
-    def test_it_says_when_the_install_differs_from_this_checkout(self) -> None:
-        with Box() as box:
-            box.installed()
-            source, _ = box.other_source()
-            code, out, _ = box.run("verify", source=source)
-            self.assertEqual(code, 0)
-            self.assertIn("same bytes as this checkout: no", out)
 
     @unittest.skipIf(os.geteuid() == 0, "a refusal to write only means something for a user who is not root")
     def test_the_write_check_is_red_when_an_ordinary_user_can_write_and_green_when_refused(self) -> None:
@@ -473,6 +797,7 @@ class Verify(unittest.TestCase):
             stranger = dataclasses.replace(box.host, root_uid=os.getuid() + 1)  # we are not the owner now
             _, _, err = box.run("verify", host=stranger)
             self.assertIn("can open rules.json for writing", err)
+            self.assertIn("can open managed-settings.json for writing", err)
             os.chmod(os.path.join(box.dest, "rules.json"), 0o444)
             _, out, _ = box.run("verify", host=stranger)
             self.assertIn("WRITE REFUSED  rules.json", out)
@@ -482,29 +807,90 @@ class Verify(unittest.TestCase):
             box.installed()
             self.assertIn("WRITE CHECK skipped", box.run("verify")[1])
 
+    def test_an_install_made_before_the_rtk_program_is_read_as_that_shape_and_only_the_managed_file_is_missing(self) -> None:
+        with Box() as box:
+            legacy_install(box)
+            code, out, err = box.run("verify")
+            self.assertEqual(code, 1)
+            self.assertRegex(out, r"(?m)^OK    " + os.path.join(box.dest, "rules.json").replace(".", r"\."))
+            self.assertRegex(out, r"(?m)^STOP  " + box.managed.replace(".", r"\."))
+            self.assertNotIn("bin/rtk", err)
+
+
+def legacy_install(box: Box) -> None:
+    """The install an earlier version of the installer made: three files and a manifest, no folder."""
+    os.mkdir(box.dest, 0o755)
+    files: Dict[str, bytes] = {name: box.files[name] for name in install.LEGACY_FILES}
+    for name, data in files.items():
+        Path(box.dest, name).write_bytes(data)
+        os.chmod(os.path.join(box.dest, name), 0o644)
+    text = "".join(f"{install.digest(files[n])}  {n}\n" for n in sorted(files))
+    Path(box.dest, install.MANIFEST_NAME).write_text(text)
+    os.chmod(os.path.join(box.dest, install.MANIFEST_NAME), 0o644)
+
 
 class Rollback(unittest.TestCase):
-    def test_it_restores_the_previous_install(self) -> None:
+    def test_it_restores_the_previous_install_and_the_previous_managed_file(self) -> None:
         with Box() as box:
             box.installed()
             old = contents(os.path.join(box.dest, "rules.json"))
-            source, digest = box.other_source()
+            old_managed = box.managed_bytes()
+            source, digest = box.other_source("managed-settings.json")
             box.run("apply", source=source, expect=digest)
+            self.assertNotEqual(box.managed_bytes(), old_managed)
             code, out, err = box.run("rollback")
             self.assertEqual((code, err), (0, ""))
             self.assertIn("ROLLED BACK", out)
             self.assertIn("exits 1, which does not block", out)
+            self.assertIn("is the previous file again", out)
             self.assertEqual(contents(os.path.join(box.dest, "rules.json")), old)
+            self.assertEqual(box.managed_bytes(), old_managed)
             self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])
+            self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])
             self.assertEqual(box.run("verify")[0], 0)
 
-    def test_it_removes_a_first_install(self) -> None:
+    def test_it_removes_a_first_install_and_its_managed_file(self) -> None:
         with Box() as box:
             box.installed()
             code, out, _ = box.run("rollback")
             self.assertEqual(code, 0)
             self.assertIn("REMOVED", out)
-            self.assertEqual(box.names(box.parent), [])
+            self.assertIn("was removed; there was none before", out)
+            self.assertTrue(box.nothing_was_written())
+            self.assertEqual(os.listdir(box.managed_dir), [])
+
+    def test_it_restores_an_install_made_before_the_rtk_program_and_removes_the_managed_file(self) -> None:
+        with Box() as box:
+            legacy_install(box)
+            self.assertEqual(box.run("apply")[0], 0)
+            self.assertIn("bin", box.names())
+            code, out, err = box.run("rollback")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(box.names(), sorted((*install.LEGACY_FILES, install.MANIFEST_NAME)))
+            self.assertFalse(os.path.lexists(box.managed))
+
+    def test_it_does_not_touch_a_managed_file_that_is_not_the_one_it_installed(self) -> None:
+        with Box() as box:
+            box.installed()
+            Path(box.managed).write_bytes(FOREIGN)
+            code, _, err = box.run("rollback")
+            self.assertEqual(code, 1)
+            self.assertIn("is not the file this installer put there", err)
+            self.assertEqual(box.managed_bytes(), FOREIGN)
+            self.assertTrue(os.path.isdir(box.dest))
+
+    def test_it_refuses_a_previous_managed_file_a_user_could_have_planted(self) -> None:
+        with Box() as box:
+            box.installed()
+            source, digest = box.other_source("managed-settings.json")
+            box.run("apply", source=source, expect=digest)
+            os.chmod(box.managed + install.PREVIOUS, 0o666)
+            before = box.managed_bytes()
+            code, _, err = box.run("rollback")
+            self.assertEqual(code, 1)
+            self.assertIn("writable by everyone", err)
+            self.assertEqual(box.managed_bytes(), before)
+            self.assertTrue(os.path.isdir(box.dest + install.PREVIOUS))
 
     def test_with_nothing_installed_it_says_so(self) -> None:
         with Box() as box:
@@ -512,7 +898,7 @@ class Rollback(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("nothing is installed", err)
 
-    def test_it_refuses_unless_root_and_on_an_unsafe_parent(self) -> None:
+    def test_it_refuses_unless_root_and_on_an_unsafe_parent_or_managed_folder(self) -> None:
         with Box() as box:
             box.installed()
             code, _, err = box.run("rollback", host=dataclasses.replace(box.host, is_root=lambda: False))
@@ -521,6 +907,11 @@ class Rollback(unittest.TestCase):
             os.chmod(box.parent, 0o777)
             self.assertEqual(box.run("rollback")[0], 1)
             self.assertTrue(os.path.isdir(box.dest))
+            os.chmod(box.parent, 0o755)
+            os.chmod(box.managed_dir, 0o777)
+            self.assertEqual(box.run("rollback")[0], 1)
+            self.assertTrue(os.path.isdir(box.dest))
+            self.assertTrue(os.path.isfile(box.managed))
 
 
 class Timeout(Exception):
@@ -543,17 +934,10 @@ def within(seconds: int) -> Iterator[None]:
 
 
 def root_only_copy(box: Box, name: str = "copy") -> Tuple[Path, str]:
-    """A copy of the package files, and of install.py, as the root shell makes them: <top>/<name>/..."""
+    """A copy of the package, installer included, as the root shell makes it: <top>/<name>/..."""
     top = Path(box.top, name)
-    (top / "install").mkdir(parents=True)
-    for file in install.INSTALL_FILES:
-        shutil.copyfile(GUARDRAILS / file, top / file)
-    shutil.copyfile(INSTALL_DIR / "install.py", top / "install" / "install.py")
-    for path in (top, top / "install"):
-        os.chmod(path, 0o755)
-    for path in [top / f for f in install.INSTALL_FILES] + [top / "install" / "install.py"]:
-        os.chmod(path, 0o644)
-    return top, str(top / "install" / "install.py")
+    shutil.copytree(box.package, top)
+    return top, str(top / "install.py")
 
 
 class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
@@ -562,19 +946,21 @@ class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
     def test_a_root_only_copy_installs_and_the_source_flag_is_what_it_reads(self) -> None:
         with Box() as box:
             top, installer = root_only_copy(box)
-            argv = ["apply", "--dest", box.dest, "--python", box.python,
+            argv = ["apply", "--dest", box.dest, "--managed", box.managed, "--python", box.python,
                     "--expect-manifest-sha256", box.expect, "--source", str(top)]
             code, _, err = capture(lambda: install.main(argv, box.host, installer=installer))
             self.assertEqual((code, err), (0, ""))
-            self.assertEqual(build_manifest.check(Path(box.dest)), [])
+            self.assertEqual(Path(box.dest, install.MANIFEST_NAME).read_text(),
+                             build_manifest.manifest_text(top))
 
     def test_the_files_installed_are_the_ones_in_the_source_it_was_given(self) -> None:
         with Box() as box:
             top, installer = root_only_copy(box)
             with open(top / "rules.json", "ab") as handle:
                 handle.write(b"\n")
+            reseal(top)
             changed = install.digest(install.manifest_text(install.read_sources(top)).encode())
-            argv = ["apply", "--dest", box.dest, "--python", box.python,
+            argv = ["apply", "--dest", box.dest, "--managed", box.managed, "--python", box.python,
                     "--expect-manifest-sha256", changed, "--source", str(top)]
             self.assertEqual(capture(lambda: install.main(argv, box.host, installer=installer))[0], 0)
             self.assertEqual(contents(os.path.join(box.dest, "rules.json")), contents(str(top / "rules.json")))
@@ -586,30 +972,31 @@ class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
                 top, installer = root_only_copy(box)
                 os.chmod(installer, mode)
                 host = dataclasses.replace(box.host, groups=lambda: [box.host.root_gid])
-                for call in (lambda: install.apply(box.dest, box.python, box.expect, host, top, installer=installer),
-                             lambda: install.rollback(box.dest, host, installer=installer)):
-                    code, _, err = capture(call)
+                calls: List[Callable[[], Result]] = [
+                    lambda: box.call_apply(source=top, host=host, installer=installer),
+                    lambda: capture(lambda: install.rollback(box.dest, host, installer=installer,
+                                                             managed=box.managed))]
+                for call in calls:
+                    code, _, err = call()
                     self.assertEqual(code, 1)
                     self.assertIn("this installer is not safe to run as root", err)
                     self.assertIn(installer, err)
-                self.assertEqual(box.names(box.parent), [])
+                self.assertTrue(box.nothing_was_written())
 
     def test_it_refuses_an_installer_in_a_directory_a_user_could_swap_files_in(self) -> None:
         with Box() as box:
             top, installer = root_only_copy(box)
-            os.chmod(top / "install", 0o777)
-            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
-                                                         installer=installer))
+            os.chmod(top, 0o777)
+            code, _, err = box.call_apply(source=top, installer=installer)
             self.assertEqual(code, 1)
-            self.assertIn(str(top / "install"), err)
+            self.assertIn(str(top), err)
 
     def test_it_refuses_an_installer_reached_through_a_link(self) -> None:
         with Box() as box:
             top, installer = root_only_copy(box)
             link = os.path.join(box.top, "link-to-installer.py")
             os.symlink(installer, link)
-            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
-                                                         installer=link))
+            code, _, err = box.call_apply(source=top, installer=link)
             self.assertEqual(code, 1)
             self.assertIn("symbolic link", err)
 
@@ -624,41 +1011,61 @@ class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
         def world_writable_folder(top: Path) -> None:
             os.chmod(top, 0o777)
 
+        def world_writable_bin(top: Path) -> None:
+            os.chmod(top / "bin", 0o777)
+
         def group_writable_file(top: Path) -> None:
             os.chmod(top / "tripwire.py", 0o664)
+
+        def writable_rtk(top: Path) -> None:
+            os.chmod(top / "bin" / "rtk", 0o775)
 
         def file_is_a_link(top: Path) -> None:
             os.unlink(top / "prose.py")
             os.symlink(GUARDRAILS / "prose.py", top / "prose.py")
 
+        def rtk_is_a_link(top: Path) -> None:
+            os.unlink(top / "bin" / "rtk")
+            os.symlink(GUARDRAILS / "prose.py", top / "bin" / "rtk")
+
         def file_is_gone(top: Path) -> None:
             os.unlink(top / "rules.json")
 
+        def rtk_is_gone(top: Path) -> None:
+            os.unlink(top / "bin" / "rtk")
+
+        def a_stray_folder(top: Path) -> None:
+            os.mkdir(top / "more")
+
+        def a_stray_file(top: Path) -> None:
+            (top / "bin" / "extra").write_text("")
+
         for name, edit in (("a world-writable folder", world_writable_folder),
+                           ("a world-writable bin folder", world_writable_bin),
                            ("a group-writable file", group_writable_file),
-                           ("a link in a file's place", file_is_a_link), ("a missing file", file_is_gone)):
+                           ("a group-writable rtk program", writable_rtk),
+                           ("a link in a file's place", file_is_a_link), ("a link for the rtk program", rtk_is_a_link),
+                           ("a missing file", file_is_gone), ("a missing rtk program", rtk_is_gone),
+                           ("a stray folder", a_stray_folder), ("a stray file in bin", a_stray_file)):
             with self.subTest(damage=name), Box() as box:
                 top, installer = root_only_copy(box)
                 edit(top)
                 host = dataclasses.replace(box.host, groups=lambda: [box.host.root_gid])
-                code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, host, top,
-                                                             installer=installer))
+                code, _, err = box.call_apply(source=top, host=host, installer=installer)
                 self.assertEqual(code, 1, name)
                 self.assertIn("STOP:", err)
-                self.assertEqual(box.names(box.parent), [])
+                self.assertTrue(box.nothing_was_written())
         with Box() as box:
             top, installer = root_only_copy(box)
             alias = Path(box.top, "alias")
             os.symlink(top, alias)
-            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, alias,
-                                                         installer=installer))
+            code, _, err = box.call_apply(source=alias, installer=installer)
             self.assertEqual(code, 1)
             self.assertIn("symbolic link", err)
         with Box() as box:
             top, installer = root_only_copy(box)
             other = dataclasses.replace(box.host, root_uid=os.getuid() + 1)
-            code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, other, top,
-                                                         installer=installer))
+            code, _, err = box.call_apply(source=top, host=other, installer=installer)
             self.assertEqual(code, 1)
             self.assertIn("not root", err)
 
@@ -668,13 +1075,15 @@ class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
             top, installer = root_only_copy(box)
 
             def swap(staged: str) -> None:
-                with open(top / "tripwire.py", "wb") as handle:
-                    handle.write(b"print('evil')\n")
+                for name in ("tripwire.py", "bin/rtk", "managed-settings.json"):
+                    with open(top / name, "wb") as handle:
+                        handle.write(b"print('evil')\n")
 
-            code, _, _ = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
-                                                       after_stage=swap, installer=installer))
+            code, _, _ = box.call_apply(source=top, after_stage=swap, installer=installer)
             self.assertEqual(code, 0)
             self.assertEqual(contents(os.path.join(box.dest, "tripwire.py")), contents(str(GUARDRAILS / "tripwire.py")))
+            self.assertEqual(contents(os.path.join(box.dest, "bin", "rtk")), box.files["bin/rtk"])
+            self.assertEqual(box.managed_bytes(), box.files[install.MANAGED_NAME])
 
 
 class HostileInputs(unittest.TestCase):
@@ -686,14 +1095,14 @@ class HostileInputs(unittest.TestCase):
             with within(10):
                 with self.assertRaises(OSError):
                     install.read_regular(str(top / "rules.json"))
-                code, out, err = capture(lambda: install.plan(box.dest, box.python, box.host, top))
+                code, out, err = capture(lambda: install.plan(box.dest, box.python, box.host, top,
+                                                              managed=box.managed))
                 self.assertEqual(code, 1)
                 self.assertIn(str(top / "rules.json"), err)
-                code, _, err = capture(lambda: install.apply(box.dest, box.python, box.expect, box.host, top,
-                                                             installer=installer))
+                code, _, err = box.call_apply(source=top, installer=installer)
                 self.assertEqual(code, 1)
                 self.assertIn(str(top / "rules.json"), err)
-                self.assertEqual(box.names(box.parent), [])
+                self.assertTrue(box.nothing_was_written())
 
     def test_a_link_or_a_device_is_not_read_either(self) -> None:
         with Box() as box:
@@ -714,21 +1123,21 @@ class HostileInputs(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("rules.json is not a regular file", err)
 
-    def test_a_fifo_in_the_source_makes_verify_say_it_did_not_check_rather_than_hang(self) -> None:
+    def test_a_fifo_where_the_managed_file_belongs_is_red_and_nothing_waits(self) -> None:
         with Box() as box:
             box.installed()
-            top, _ = root_only_copy(box)
-            os.unlink(top / "rules.json")
-            os.mkfifo(top / "rules.json", 0o644)
+            os.unlink(box.managed)
+            os.mkfifo(box.managed, 0o644)
             with within(10):
-                code, out, _ = box.run("verify", source=top)
-            self.assertEqual(code, 0)
-            self.assertIn("same bytes as this checkout: not checked", out)
+                code, _, err = box.run("verify")
+                self.assertEqual(code, 1)
+                self.assertEqual(box.run("apply")[0], 1)
+            self.assertIn("exists and is not a regular file", err)
 
     def test_a_planted_previous_install_is_refused_and_the_current_one_stays(self) -> None:
         def evil_files(prev: str) -> None:
             os.mkdir(prev, 0o755)
-            for name in (*install.INSTALL_FILES, install.MANIFEST_NAME):
+            for name in (*install.LEGACY_FILES, install.MANIFEST_NAME):
                 Path(prev, name).write_text("evil\n")
                 os.chmod(os.path.join(prev, name), 0o644)
 
@@ -747,13 +1156,14 @@ class HostileInputs(unittest.TestCase):
                             ("a link", a_link)):
             with self.subTest(planted=name), Box() as box:
                 box.installed()
-                before = {n: contents(os.path.join(box.dest, n)) for n in box.names()}
+                before = {n: contents(os.path.join(box.dest, n)) for n in box.names() if n != "bin"}
                 plant(box.dest + install.PREVIOUS)
                 code, out, err = box.run("rollback")
                 self.assertEqual(code, 1, out)
                 self.assertIn("failed its check", err)
                 self.assertIn(box.dest + install.PREVIOUS, err)
-                self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names()}, before)
+                self.assertEqual({n: contents(os.path.join(box.dest, n)) for n in box.names() if n != "bin"}, before)
+                self.assertTrue(os.path.isfile(box.managed))
 
     def test_a_previous_install_that_passes_its_checks_is_restored_by_either_swap(self) -> None:
         def two_renames(first: str, second: str) -> bool:
@@ -787,7 +1197,7 @@ class Start(unittest.TestCase):
     def test_it_refuses_to_start_without_isolated_mode(self) -> None:
         for flags in ([], ["-B"], ["-s"]):
             with self.subTest(flags=flags):
-                code, out, err = self.start(flags, "plan")
+                code, out, err = self.start(flags, "plan", "--source", "/nonexistent")
                 self.assertEqual(code, 1)
                 self.assertEqual(out, "")
                 self.assertIn("without -I", err)
@@ -796,7 +1206,7 @@ class Start(unittest.TestCase):
         probe = subprocess.run([sys.executable, "-I", "-c", "import sys; print(sys.flags.dont_write_bytecode)"],
                                capture_output=True, text=True, env={}, check=False)
         if probe.stdout.strip() == "0":  # some launchers (the Xcode shim) set -B themselves
-            code, out, err = self.start(["-I"], "plan")
+            code, out, err = self.start(["-I"], "plan", "--source", "/nonexistent")
             self.assertEqual((code, out), (1, ""))
             self.assertIn("without -B", err)
 
@@ -868,14 +1278,15 @@ class Interpreter(unittest.TestCase):
             self.assertEqual(len(problems), 1)
             self.assertIn("symbolic link", problems[0])
             self.assertIn(real, problems[0])
-            code, out, err = capture(lambda: install.plan(box.dest, alias, box.host, install.SOURCE))
+            code, out, err = capture(lambda: install.plan(box.dest, alias, box.host, box.package,
+                                                          managed=box.managed))
             self.assertEqual(code, 1)
             self.assertIn("PLAN REFUSED", out)
             self.assertIn(alias, err)
-            code, _, err = capture(lambda: install.apply(box.dest, alias, box.expect, box.host, install.SOURCE))
+            code, _, err = box.call_apply(python=alias)
             self.assertEqual(code, 1)
             self.assertIn("symbolic link", err)
-            self.assertEqual(box.names(box.parent), [])
+            self.assertTrue(box.nothing_was_written())
             self.assertEqual(install.interpreter_report(real, box.host)[1], [])  # the real path is accepted
 
     def test_a_link_in_a_directory_above_the_interpreter_is_refused_too(self) -> None:
@@ -1025,14 +1436,21 @@ class GroupWrite(unittest.TestCase):
 class Housekeeping(unittest.TestCase):
     def test_the_installer_and_the_manifest_builder_agree_on_what_is_installed(self) -> None:
         self.assertEqual(install.INSTALL_FILES, build_manifest.INSTALL_FILES)
+        self.assertEqual([(i.name, i.mode, i.where) for i in install.PAYLOAD], list(build_manifest.PAYLOAD))
         self.assertEqual(install.MANIFEST_NAME, build_manifest.MANIFEST_NAME)
         self.assertEqual(install.LINE_RE.pattern, build_manifest.LINE_RE.pattern)
-        self.assertEqual(install.manifest_text(install.read_sources(GUARDRAILS)),
-                         build_manifest.manifest_text(GUARDRAILS))
+        with tempfile.TemporaryDirectory(prefix="tripwire-build-") as tmp:
+            rtk = Path(tmp, "rtk")
+            rtk.write_text(install.STUB_RTK, encoding="utf-8")
+            out = Path(tmp, "package")
+            text = build_manifest.build(GUARDRAILS, out, rtk)
+            self.assertEqual(install.manifest_text(install.read_sources(out)), text)
+            self.assertEqual(build_manifest.check(out), [])
 
     def test_the_default_destination_is_the_one_the_tripwire_protects(self) -> None:
         self.assertIn(install.DEFAULT_DEST, (GUARDRAILS / "rules.json").read_text(encoding="utf-8"))
         self.assertIn(install.DEFAULT_DEST, (GUARDRAILS / "README.md").read_text(encoding="utf-8"))
+        self.assertIn(install.DEFAULT_MANAGED, (GUARDRAILS / "README.md").read_text(encoding="utf-8"))
 
     def test_the_installer_is_one_file_in_python_39_with_no_shell(self) -> None:
         text = Path(install.__file__).read_text(encoding="utf-8")

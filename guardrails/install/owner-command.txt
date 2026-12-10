@@ -1,0 +1,17 @@
+set -eu
+umask 022
+tag=$1
+sum=$2
+extra=${3:-}
+py=/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
+shaped() { printf "%s\n" "$2" | /usr/bin/grep -Eqx "$1" || { echo "STOP: $3 is not in the expected shape" >&2; exit 1; }; }
+shaped "guardrails-[0-9a-f]{12}" "$tag" "the release tag"
+shaped "[0-9a-f]{64}" "$sum" "the digest"
+case "$extra" in "" | --adopt) ;; *) echo "STOP: only --adopt may follow the digest" >&2; exit 1 ;; esac
+t=$(/usr/bin/mktemp -d /private/var/root/branchleft-guardrails-install.XXXXXX)
+trap "/bin/rm -rf \"$t\"" EXIT INT TERM HUP
+/usr/bin/curl --proto =https --proto-redir =https --tlsv1.2 --fail --silent --show-error --location --max-filesize 60000000 --output "$t/package.zip" "https://github.com/branchLeft/standards/releases/download/$tag/branchleft-guardrails.zip"
+printf "%s  %s\n" "$sum" "$t/package.zip" | /usr/bin/shasum -a 256 -c -
+/usr/bin/unzip -q "$t/package.zip" -d "$t/package"
+"$py" -I -B "$t/package/install.py" plan --source "$t/package"
+"$py" -I -B "$t/package/install.py" apply --source "$t/package" --expect-manifest-sha256 "$(/usr/bin/shasum -a 256 < "$t/package/MANIFEST.sha256" | /usr/bin/cut -d " " -f 1)" $extra

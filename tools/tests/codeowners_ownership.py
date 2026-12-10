@@ -176,6 +176,10 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("guardrails/rules.json", True, "8 guardrails rule table"),
     Sample("guardrails/README.md", True, "8 guardrails document, not released by a markdown line"),
     Sample("guardrails/tests/test_tripwire.py", True, "8 guardrails test"),
+    Sample("guardrails/managed-settings.json", True, "8 guardrails managed settings, installed root-owned"),
+    Sample("guardrails/rtk.lock", True, "8 guardrails pin of the rtk program that is installed"),
+    Sample("guardrails/install/owner-command.txt", True, "8 guardrails command the owner runs as root"),
+    Sample(".github/workflows/guardrails-package.yml", True, "8 guardrails package workflow, publishes the release"),
     # dropped: gate code, floors and their tests, which CI runs
     Sample("tools/thresholds.tsv", False, "dropped: floor"),
     Sample("tools/ts-promoted.tsv", False, "dropped: which gates fail a build"),
@@ -223,10 +227,14 @@ SAMPLES: tuple[Sample, ...] = (
 # cannot pass the self-test.
 RED_ON_OLD: frozenset[str] = frozenset(
     {
+        ".github/workflows/guardrails-package.yml",
         ".github/workflows/pr-hygiene.yml",
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "guardrails/README.md",
+        "guardrails/install/owner-command.txt",
+        "guardrails/managed-settings.json",
+        "guardrails/rtk.lock",
         "guardrails/rules.json",
         "guardrails/tests/test_tripwire.py",
         "guardrails/tripwire.py",
