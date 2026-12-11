@@ -258,32 +258,7 @@ jobs:
             test ! -e "$MANAGED_DIR"
           done
 
-      - name: diagnostic, to be removed, where curl looks for its configuration as root
-        continue-on-error: true
-        run: |
-          set -ux
-          H=$(mktemp -d)
-          printf 'write-out = "CURLRC-READ %%{http_code}\\n"\n' > "$H/.curlrc"
-          ls -la "$H"
-          echo "--- as the runner user"
-          env HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
-          echo "--- as root, HOME passed through env"
-          sudo env HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
-          echo "--- as root, CURL_HOME as well"
-          sudo env HOME="$H" CURL_HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
-          echo "--- as root, XDG"
-          sudo env HOME="$H" XDG_CONFIG_HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
-          echo "--- as root, what HOME the shell sees"
-          sudo env HOME="$H" /bin/sh -c 'echo "HOME=$HOME"; id -un'
-          echo "--- root's own file, a copy in /var/root"
-          sudo cp "$H/.curlrc" /var/root/.curlrc
-          sudo env HOME=/var/root /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
-          sudo rm -f /var/root/.curlrc
-          echo "--- as root, a config in the current folder"
-          cd "$H" && sudo env HOME="$H" /usr/bin/curl -K "$H/.curlrc" -s -o /dev/null https://github.com/robots.txt
-
       - name: root's curl does not read the invoking user's ~/.curlrc, and a planted one writes nothing (red without it, green with it)
-        continue-on-error: true
         run: |
           set -euxo pipefail
           # A .curlrc in the account that runs sudo, which keeps HOME: its `url` and `output` form a transfer
@@ -293,6 +268,12 @@ jobs:
           printf 'url = "https://github.com/robots.txt"\noutput = "%s"\nwrite-out = "CURLRC-READ %%{url_effective} %%{http_code}\\n"\n' "$PLANT" > "$H/.curlrc"
           cat "$H/.curlrc"
           /usr/bin/curl --version | head -n 1
+          # A fact about this curl, recorded and not asserted: does root read a .curlrc that another account owns?
+          # (Here it does not; an older curl, such as the owner's, may, which is why the command does not rely on it.)
+          sudo env HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt | tee "$RUNNER_TEMP/observed.txt" || true
+          if grep -q CURLRC-READ "$RUNNER_TEMP/observed.txt"; then echo "OBSERVED: this curl, as root, reads a .curlrc owned by another account"; else echo "OBSERVED: this curl, as root, ignores a .curlrc owned by another account"; fi
+          # The mechanism, with a file root owns: it is read from HOME unless -q comes first.
+          sudo chown root:wheel "$H/.curlrc"
           ORIG=guardrails/install/owner-command.txt
           ZERO=$(printf '%064d' 0)
           trial() {
@@ -344,14 +325,14 @@ jobs:
           if grep -q '/usr/bin/\|/bin/rm' "$RUNNER_TEMP/body-bare.sh"; then echo "UNEXPECTED: the sabotage left a full path"; exit 1; fi
           sudo env ZIP="$ZIP" PATH="$EVIL:$PATH" /bin/sh "$RUNNER_TEMP/body-bare.sh" "$TAGV" "$ZERO" > "$RUNNER_TEMP/path-red.txt" 2>&1 || true
           cat "$RUNNER_TEMP/path-red.txt"
-          test -s "$MARK"
-          cat "$MARK"
+          sudo test -s "$MARK"
+          sudo cat "$MARK"
           # Green: the text as it ships (its curl line swapped for a copy), the same hostile PATH, a wrong digest so it stops early.
-          rm -f "$MARK"
+          sudo rm -f "$MARK"
           HOSTILE_PATH="$EVIL:$PATH" "$OWNER" "$ZIP" "$TAGV" "$ZERO" > "$RUNNER_TEMP/path-green.txt" 2>&1 || true
           cat "$RUNNER_TEMP/path-green.txt"
           grep -q ': FAILED' "$RUNNER_TEMP/path-green.txt"
-          test ! -e "$MARK"
+          sudo test ! -e "$MARK"
           echo "$EVIL" > "$RUNNER_TEMP/evil-dir.txt"
 
       - name: a digest that does not match stops the root side before anything is unpacked or run
@@ -587,9 +568,9 @@ jobs:
       - name: apply as root, the way the owner's command runs it
         run: |
           set -euxo pipefail
-          rm -f "$RUNNER_TEMP/evil-ran.txt"
+          sudo rm -f "$RUNNER_TEMP/evil-ran.txt"
           HOSTILE_PATH="$(cat "$RUNNER_TEMP/evil-dir.txt"):$PATH" "$OWNER" "$ZIP" "$TAGV" "$SUM" | tee "$RUNNER_TEMP/apply.txt"
-          test ! -e "$RUNNER_TEMP/evil-ran.txt"
+          sudo test ! -e "$RUNNER_TEMP/evil-ran.txt"
           grep -q '^INSTALLED ' "$RUNNER_TEMP/apply.txt"
           grep -q "^manifest sha256 for apply: $MANIFEST\$" "$RUNNER_TEMP/apply.txt"
           grep -q 'Checking it again as an account that is not root' "$RUNNER_TEMP/apply.txt"
