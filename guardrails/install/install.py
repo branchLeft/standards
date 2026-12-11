@@ -79,7 +79,7 @@ MAX_TREE = 100_000  # entries under the interpreter's prefix; more than this is 
 MODE_ENV = "BRANCHLEFT_TRIPWIRE_MODE"
 RTK_RECORDS = ("history.db", "tee")  # what rtk writes when it keeps a record of a command
 # A command that prints a lot and then fails: `rtk err` keeps its full output in a tee log unless told not to.
-NOISY = 'i=0; while [ "$i" -lt 200 ]; do echo "error: line $i of output that goes wrong"; i=$((i+1)); done; exit 1'
+NOISY = ('i=0\nwhile [ "$i" -lt 200 ]; do\n  echo "error: line $i of output that goes wrong"\n  i=$((i+1))\ndone\nexit 1\n')
 # (expected, command, extra environment, rule the refusal must name): run through the INSTALLED copy.
 PROBES: Tuple[Tuple[str, str, Dict[str, str], str], ...] = (
     ("REFUSED", "pulumi up --yes", {}, "pulumi-live-change"),
@@ -932,7 +932,10 @@ def rtk_probe(program: str, env: Dict[str, str]) -> Optional[str]:
                              timeout=20, check=False)
         if ran.returncode != 0:
             return f"`rtk ls` exited {ran.returncode}: {ran.stderr[:120]!r}"
-        subprocess.run([program, "err", "sh", "-c", NOISY], capture_output=True, text=True, env=run_env,
+        script = os.path.join(scratch, "noisy.sh")
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write(NOISY)
+        subprocess.run([program, "err", "sh", script], capture_output=True, text=True, env=run_env,
                        cwd=scratch, timeout=20, check=False)  # it fails on purpose: only what it leaves matters
         kept = sorted({n for _, dirs, names in os.walk(scratch) for n in dirs + names
                        if any(n == record or n.startswith(record + "-") for record in RTK_RECORDS)})
