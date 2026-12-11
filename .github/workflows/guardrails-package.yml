@@ -514,7 +514,7 @@ jobs:
           grep -qF "Run: sudo /bin/chmod go-w \"$AS\"" "$RUNNER_TEMP/anc.txt"
           if grep -q 'INSTALLED' "$RUNNER_TEMP/anc.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
           test ! -e "$DEST"
-          test ! -e "$MANAGED_DIR"
+          test ! -e "$MANAGED"
           sudo /bin/chmod go-w "$AS"
           test "$(stat -f '%Su:%Sg %Sp' "$AS")" = "root:admin drwxr-xr-x"
           sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" > /dev/null
