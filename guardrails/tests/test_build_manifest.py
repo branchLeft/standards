@@ -29,6 +29,8 @@ def package() -> Iterator[Tuple[Path, Path]]:
     with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
         rtk = Path(tmp) / "rtk-in"
         rtk.write_bytes(RTK_BYTES)
+        (Path(tmp) / "LICENSE-rtk").write_bytes(b"Apache License\nVersion 2.0\n")  # fetch_rtk.py writes these beside rtk
+        (Path(tmp) / "rtk-source.txt").write_bytes(b"rtk 0.0.0\n")
         out = Path(tmp) / "pkg"
         build_manifest.build(build_manifest.SOURCE, out, rtk)
         yield out, rtk
@@ -37,6 +39,25 @@ def package() -> Iterator[Tuple[Path, Path]]:
 def link_in_place(out: Path) -> None:
     (out / "prose.py").unlink()
     os.symlink(out / "rules.json", out / "prose.py")
+
+
+class Licence(unittest.TestCase):
+    def test_the_licence_and_source_note_are_in_the_package_beside_the_program(self) -> None:
+        with package() as (out, _):
+            self.assertEqual((out / "bin" / "LICENSE-rtk").read_bytes(), b"Apache License\nVersion 2.0\n")
+            self.assertEqual((out / "bin" / "rtk-source.txt").read_bytes(), b"rtk 0.0.0\n")
+
+    def test_a_build_without_the_licence_or_the_note_fails(self) -> None:
+        for gone in ("LICENSE-rtk", "rtk-source.txt"):
+            with self.subTest(missing=gone), package() as (out, rtk):
+                (rtk.parent / gone).unlink()
+                with self.assertRaises(FileNotFoundError):
+                    build_manifest.build(build_manifest.SOURCE, out.parent / "second", rtk)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = build_manifest.main(["--out", str(out.parent / "third"), "--rtk", str(rtk)])
+                self.assertEqual(code, 1)
+                self.assertIn(gone, err.getvalue())
 
 
 class Manifest(unittest.TestCase):
@@ -54,15 +75,18 @@ class Manifest(unittest.TestCase):
             sources: Dict[str, Path] = {name: build_manifest.SOURCE / name for name in build_manifest.INSTALL_FILES}
             sources["install.py"] = build_manifest.SOURCE / "install" / "install.py"
             sources["bin/rtk"] = rtk
+            sources["bin/LICENSE-rtk"] = rtk.parent / "LICENSE-rtk"
+            sources["bin/rtk-source.txt"] = rtk.parent / "rtk-source.txt"
             for line in (out / build_manifest.MANIFEST_NAME).read_text(encoding="utf-8").splitlines():
                 digest, name = line.split("  ", 1)
                 self.assertEqual(digest, hashlib.sha256(sources[name].read_bytes()).hexdigest(), name)
 
     def test_the_package_is_the_program_its_table_the_settings_the_installer_and_the_rtk_program(self) -> None:
         self.assertEqual(sorted(build_manifest.INSTALL_FILES),
-                         ["bin/rtk", "install.py", "managed-settings.json", "prose.py", "rules.json", "tripwire.py"])
+                         ["bin/LICENSE-rtk", "bin/rtk", "bin/rtk-source.txt", "install.py", "managed-settings.json",
+                          "prose.py", "rules.json", "tripwire.py"])
         for name in build_manifest.INSTALL_FILES:
-            if name not in ("bin/rtk", "install.py"):
+            if not name.startswith("bin/") and name != "install.py":
                 self.assertTrue((build_manifest.SOURCE / name).is_file(), name)
         self.assertTrue((build_manifest.SOURCE / "install" / "install.py").is_file())
 
@@ -138,6 +162,8 @@ class Zip(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
             rtk = Path(tmp, "rtk-in")
             rtk.write_bytes(RTK_BYTES)
+            Path(tmp, "LICENSE-rtk").write_bytes(b"Apache License\nVersion 2.0\n")
+            Path(tmp, "rtk-source.txt").write_bytes(b"rtk 0.0.0\n")
             target = Path(tmp, "branchleft-guardrails.zip")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):

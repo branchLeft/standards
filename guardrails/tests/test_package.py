@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Dict, List
@@ -95,21 +97,49 @@ class OwnerCommand(unittest.TestCase):
     def test_the_script_can_sit_inside_single_quotes(self) -> None:
         self.assertNotIn("'", self.body())
 
+    def test_the_script_starts_from_a_fixed_environment_before_it_reads_either_value(self) -> None:
+        lines = self.body().splitlines()
+        want = ["set -eu", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/var/root", "LC_ALL=C",
+                "export PATH HOME LC_ALL",
+                "unset IFS CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR ENV BASH_ENV CDPATH", "umask 077"]
+        self.assertEqual(lines[:len(want)], want)
+        self.assertEqual(lines[len(want)], "tag=$1")
+
     def test_both_values_are_checked_for_shape_before_anything_is_made_or_fetched(self) -> None:
         lines = self.body().splitlines()
         first_work = min(i for i, line in enumerate(lines) if line.startswith(("t=$(", "/usr/bin/curl")))
-        shaped = [i for i, line in enumerate(lines) if line.startswith("shaped ")]
-        self.assertEqual(len(shaped), 2)
-        self.assertTrue(all(i < first_work for i in shaped))
-        self.assertIn("guardrails-[0-9a-f]{12}", self.body())
-        self.assertIn('"[0-9a-f]{64}"', self.body())
+        checks = [i for i, line in enumerate(lines) if line.startswith("case $") or line.startswith("[ \"${#")]
+        self.assertEqual(len(checks), 5)
+        self.assertTrue(all(i < first_work for i in checks))
         self.assertIn("set -eu", lines[0])
+
+    def test_the_shape_checks_refuse_every_other_value_and_accept_the_real_shape(self) -> None:
+        good_tag, good_sum = "guardrails-0123456789ab", "0123456789abcdef" * 4
+        refused = [
+            ("latest", good_sum, "the release tag"), ("guardrails-0123456789a", good_sum, "the release tag"),
+            ("guardrails-0123456789abc", good_sum, "the release tag"), ("guardrails-0123456789aB", good_sum, "the release tag"),
+            ("GUARDRAILS-0123456789ab", good_sum, "the release tag"), ("guardrails-", good_sum, "the release tag"),
+            (good_tag + "\nguardrails-0123456789ab", good_sum, "the release tag"),
+            (good_tag, "123", "the digest"), (good_tag, good_sum[:-1], "the digest"), (good_tag, good_sum + "0", "the digest"),
+            (good_tag, good_sum.upper(), "the digest"), (good_tag, good_sum[:60] + "\n" + good_sum[:3], "the digest"),
+            (good_tag, "", "the digest"),
+        ]
+        for tag, digest, what in refused:
+            with self.subTest(tag=tag, digest=digest):
+                done = subprocess.run(["/bin/sh", str(OWNER_COMMAND), tag, digest], capture_output=True, text=True,
+                                      check=False, cwd=tempfile.gettempdir())
+                self.assertEqual(done.returncode, 1)
+                self.assertEqual(done.stderr.strip(), f"STOP: {what} is not in the expected shape")
+        done = subprocess.run(["/bin/sh", str(OWNER_COMMAND), good_tag, good_sum, "--force"], capture_output=True,
+                              text=True, check=False, cwd=tempfile.gettempdir())
+        self.assertEqual(done.stderr.strip(), "STOP: only --adopt may follow the digest")
 
     def test_the_download_goes_to_a_root_only_folder_and_is_removed(self) -> None:
         body = self.body()
         self.assertIn("/usr/bin/mktemp -d /private/var/root/", body)
         self.assertIn("trap ", body)
-        self.assertIn("umask 022", body)
+        self.assertIn("\numask 077\n", body)
+        self.assertNotIn("umask 022", body)
 
     def test_nothing_is_unpacked_or_run_before_the_digest_matches(self) -> None:
         lines = self.body().splitlines()
@@ -129,10 +159,13 @@ class OwnerCommand(unittest.TestCase):
         self.assertIn("/usr/bin/shasum -a 256 -c -", lines[check])
         self.assertEqual([i for i, line in enumerate(lines) if "$py" in line and i < unzip and "py=" not in line], [])
 
-    def test_the_download_is_https_only_from_this_repositorys_release_and_size_capped(self) -> None:
+    def test_the_download_ignores_curl_configuration_is_https_only_and_capped(self) -> None:
         curl = [line for line in self.body().splitlines() if line.startswith("/usr/bin/curl ")][0]
-        for flag in ("--proto =https", "--proto-redir =https", "--tlsv1.2", "--fail", "--max-filesize"):
+        self.assertTrue(curl.startswith("/usr/bin/curl -q --proto =https "), "-q must be curl's first argument")
+        for flag in ("--proto =https", "--proto-redir =https", "--tlsv1.2", "--fail", "--max-filesize", "--max-redirs 5",
+                     "--max-time 300"):
             self.assertIn(flag, curl)
+        self.assertEqual(curl.count(" -q "), 1)
         self.assertIn('"https://github.com/branchLeft/standards/releases/download/$tag/branchleft-guardrails.zip"', curl)
 
     def test_it_uses_no_gh_no_secret_and_names_every_program_by_its_full_path(self) -> None:
@@ -143,6 +176,8 @@ class OwnerCommand(unittest.TestCase):
         self.assertIn(install.CLT_PYTHON, body)
         for program in re.findall(r"(?:^|[|(;&] *|\$\()(/[\w/.-]+)", body, re.M):
             self.assertTrue(program.startswith(("/usr/bin/", "/bin/", "/Library/Developer/")), program)
+        bare = re.findall(r"(?<![/\w.$-])(curl|shasum|unzip|mktemp|rm|cut|grep|cp|ditto|python3?(?:\.\d+)?|sh|bash)\b", body)
+        self.assertEqual(bare, [], "every program is called by its absolute path")
 
     def test_only_the_adopt_flag_may_follow_the_digest(self) -> None:
         self.assertIn('case "$extra" in "" | --adopt) ;;', self.body())
@@ -189,9 +224,32 @@ class Workflow(unittest.TestCase):
         publish = self.jobs()["publish"]
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", publish)
         self.assertRegex(publish, r"needs: \[build, rehearse\]")
-        for name in ("build", "rehearse"):
-            self.assertNotIn("gh release", self.jobs()[name])
-        self.assertEqual(WORKFLOW.read_text(encoding="utf-8").count("gh release create"), 1)
+        text = WORKFLOW.read_text(encoding="utf-8")
+        for name in ("build", "rehearse", "publish"):
+            self.assertNotIn("gh " + "release", self.jobs()[name])  # the publisher script is the only caller
+        # The real publisher runs once, in publish; the build job runs it only against the pretend gh.
+        runs = re.findall(r"(?m)^\s*(?:python3 -I -B )?guardrails/install/publish_release\.py.*$", text)
+        self.assertEqual(len([r for r in runs if "--gh" not in r]), 1)
+        self.assertIn("publish_release.py --repo", self.jobs()["publish"])
+        self.assertNotIn("publish_release.py", self.jobs()["rehearse"])
+        for line in re.findall(r"(?m)^.*publish_release\.py.*$", self.jobs()["build"]):
+            self.assertIn("--gh guardrails/tests/fake_gh.py", line)
+
+    def test_the_rehearsal_has_a_red_and_a_green_for_each_thing_the_review_found(self) -> None:
+        rehearse = self.jobs()["rehearse"]
+        for words in ("curl does not read the invoking user's ~/.curlrc", "runs nothing it finds through the invoking user's PATH",
+                      "folder above Claude Code's that a group can write", "drop-in file beside the managed file",
+                      "Claude Code folder at 0700", "drop-in that appears after the install",
+                      "no history and no tee log"):
+            self.assertIn(words, rehearse)
+        build = self.jobs()["build"]
+        for words in ("A licence that does not match its pinned digest", "without the licence or the source note",
+                      "cannot replace the asset"):
+            self.assertIn(words, build)
+
+    def test_the_curl_in_the_publish_job_also_ignores_curl_configuration(self) -> None:
+        for line in re.findall(r"(?m)^\s*curl .*$", WORKFLOW.read_text(encoding="utf-8")):
+            self.assertTrue(line.strip().startswith("curl -q "), line)
 
     def test_no_secret_beyond_the_workflow_token_and_no_pull_request_target(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")

@@ -3,8 +3,9 @@
 
     build_manifest.py --out DIR --rtk FILE [--zip ZIP]
                                     lay the package out in DIR (the files below, the program
-                                    at bin/rtk) and write DIR/MANIFEST.sha256 over them;
-                                    with --zip also write one reproducible zip of DIR
+                                    at bin/rtk, and beside FILE its LICENSE-rtk and rtk-source.txt,
+                                    which fetch_rtk.py writes there) and write DIR/MANIFEST.sha256
+                                    over them; with --zip also write one reproducible zip of DIR
     build_manifest.py --check DIR   verify a package directory against its manifest
 
 The package is laid out as it is installed: the tripwire, its text reader, its rule table, this
@@ -29,7 +30,9 @@ from typing import Dict, List, Optional, Tuple
 
 # (name inside the package, mode, where it lands): a test holds this equal to install.PAYLOAD.
 PAYLOAD: Tuple[Tuple[str, int, str], ...] = (
+    ("bin/LICENSE-rtk", 0o644, "folder"),
     ("bin/rtk", 0o755, "folder"),
+    ("bin/rtk-source.txt", 0o644, "folder"),
     ("install.py", 0o644, "folder"),
     ("managed-settings.json", 0o644, "managed"),
     ("prose.py", 0o644, "folder"),
@@ -59,6 +62,11 @@ def build(source: Path, out: Path, rtk: Path) -> str:
     sources: Dict[str, Path] = {name: source / name for name in INSTALL_FILES}
     sources["install.py"] = source / "install" / "install.py"
     sources["bin/rtk"] = rtk
+    sources["bin/LICENSE-rtk"] = rtk.parent / "LICENSE-rtk"
+    sources["bin/rtk-source.txt"] = rtk.parent / "rtk-source.txt"
+    missing = [str(path) for path in sources.values() if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(f"missing from the package: {', '.join(missing)}")
     for name, mode, _ in PAYLOAD:
         shutil.copyfile(sources[name], out / name)
         os.chmod(out / name, mode)
@@ -125,7 +133,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.out is not None:
         if args.rtk is None:
             parser.error("--out needs --rtk")
-        sys.stdout.write(build(SOURCE, args.out, args.rtk))
+        try:
+            sys.stdout.write(build(SOURCE, args.out, args.rtk))
+        except OSError as err:
+            sys.stderr.write(f"STOP: {err}\n")
+            return 1
         if args.zip is not None:
             problems = check(args.out)
             for problem in problems:

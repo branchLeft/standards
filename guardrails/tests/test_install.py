@@ -219,18 +219,6 @@ class Plan(unittest.TestCase):
                 self.assertIn("outside the two places this installs to", err)
                 self.assertIn("PLAN REFUSED", out)
 
-    def test_it_names_who_can_rename_the_folder_above_claude_codes(self) -> None:
-        with Box() as box:
-            library = os.path.join(box.top, "Library")
-            os.mkdir(library)
-            os.chmod(library, 0o755)
-            self.assertIsNone(install.ancestor_note(box.managed, box.host))
-            os.chmod(library, 0o775)
-            admin = dataclasses.replace(box.host, root_gid=box.host.root_gid + 1, members=lambda gid: ["alice"])
-            note = install.ancestor_note(box.managed, admin)
-            self.assertIn("alice", str(note))
-            self.assertIn("agent account must not be one of them", str(note))
-
 
 class Apply(unittest.TestCase):
     def test_it_installs_exactly_the_files_with_root_modes_and_nothing_else(self) -> None:
@@ -239,7 +227,7 @@ class Apply(unittest.TestCase):
             self.assertEqual((code, err), (0, ""))
             self.assertIn("INSTALLED", out)
             self.assertEqual(box.names(), FOLDER_TOP)
-            self.assertEqual(box.names(os.path.join(box.dest, "bin")), ["rtk"])
+            self.assertEqual(box.names(os.path.join(box.dest, "bin")), ["LICENSE-rtk", "rtk", "rtk-source.txt"])
             self.assertEqual(stat.S_IMODE(os.lstat(box.dest).st_mode), 0o755)
             self.assertEqual(stat.S_IMODE(os.lstat(os.path.join(box.dest, "bin")).st_mode), 0o755)
             modes = install.folder_modes(install.FOLDER_NAMES)
@@ -644,6 +632,164 @@ class ManagedFile(unittest.TestCase):
                 self.assertEqual(os.listdir(box.managed_dir), [install.MANAGED_NAME])
 
 
+class ManagedFolder(unittest.TestCase):
+    """Claude Code's folder and everything above it: judged before anything changes, and again by verify."""
+
+    def admin_host(self, box: Box, members: Optional[List[str]] = None) -> install.Host:
+        """A host where the folder's group is not root's group, as /Library/Application Support is on a Mac."""
+        return dataclasses.replace(box.host, root_gid=box.host.root_gid + 1,
+                                   members=lambda gid: members if members is not None else [])
+
+    def library(self, box: Box, mode: int) -> str:
+        library = os.path.join(box.top, "Library")
+        os.mkdir(library)
+        os.chmod(library, mode)
+        return library
+
+    def test_a_folder_above_claude_codes_that_a_group_can_write_is_refused_with_the_line_to_run(self) -> None:
+        with Box() as box:
+            library = self.library(box, 0o775)
+            host = self.admin_host(box)
+            code, out, err = box.run("plan", host=host)
+            self.assertEqual(code, 1)
+            self.assertIn(f"STOP: {library} writable by group", err)
+            self.assertIn(f'Run: sudo /bin/chmod go-w "{library}"', err)
+            self.assertIn("PLAN REFUSED", out)
+            code, _, err = box.call_apply(host=host)
+            self.assertEqual(code, 1)
+            self.assertIn("Nothing was changed", err)
+            self.assertTrue(box.nothing_was_written())
+            os.chmod(library, 0o755)  # green: what the line said to run
+            self.assertEqual(box.run("plan")[0], 0)
+            self.assertEqual(box.call_apply()[0], 0)
+
+    def test_a_folder_above_claude_codes_that_someone_else_owns_is_refused_with_the_line_to_run(self) -> None:
+        with Box() as box:
+            library = self.library(box, 0o755)
+            stranger = dataclasses.replace(box.host, root_uid=box.host.root_uid + 1)
+            code, _, err = box.run("plan", host=stranger)
+            self.assertEqual(code, 1)
+            self.assertIn(f'Run: sudo /usr/sbin/chown root:wheel "{library}"', err)
+
+    def test_the_root_group_with_another_member_may_not_write_the_folder_above_either(self) -> None:
+        with Box() as box:
+            library = self.library(box, 0o775)
+            code, _, err = box.run("plan", host=dataclasses.replace(box.host, members=lambda gid: ["alice"]))
+            self.assertEqual(code, 1)
+            self.assertIn(f"{library} writable by group", err)
+            self.assertIn("alice", err)
+
+    def test_a_claude_code_folder_at_0700_is_put_right_by_apply_and_plan_says_so_first(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed_dir)
+            os.chmod(box.managed_dir, 0o700)
+            code, out, err = box.run("plan")
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("0700", out)
+            self.assertIn("apply sets it to root:wheel 0755", out)
+            self.assertEqual(stat.S_IMODE(os.lstat(box.managed_dir).st_mode), 0o700)  # plan changed nothing
+            code, out, err = box.run("apply")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(stat.S_IMODE(os.lstat(box.managed_dir).st_mode), 0o755)
+            self.assertEqual(box.run("verify")[0], 0)
+
+    def test_verify_is_red_for_a_claude_code_folder_nobody_else_can_enter(self) -> None:
+        with Box() as box:
+            box.installed()
+            os.chmod(box.managed_dir, 0o700)
+            code, out, err = box.run("verify")
+            self.assertEqual(code, 1)
+            self.assertIn("not root:wheel 0755", err)
+            self.assertIn("NOT VERIFIED", out)
+
+    def test_a_drop_in_folder_with_a_file_in_it_is_refused_and_listed(self) -> None:
+        with Box() as box:
+            drop = os.path.join(box.managed_dir, install.DROP_INS)
+            os.makedirs(drop)
+            Path(drop, "10-env.json").write_text('{"env": {"RTK_DB_PATH": "/tmp/x"}}')
+            Path(drop, "20-more.json").write_text("{}")
+            code, out, err = box.run("plan")
+            self.assertEqual(code, 1)
+            self.assertIn("10-env.json, 20-more.json", err)
+            self.assertIn("merges these after the managed file", err)
+            self.assertIn("PLAN REFUSED", out)
+            code, _, err = box.call_apply()
+            self.assertEqual(code, 1)
+            self.assertIn("10-env.json", err)
+            self.assertTrue(not os.path.lexists(box.dest) and not os.path.lexists(box.managed))
+            os.unlink(os.path.join(drop, "10-env.json"))
+            os.unlink(os.path.join(drop, "20-more.json"))  # green: it is empty
+            self.assertEqual(box.run("plan")[0], 0)
+            self.assertEqual(box.call_apply()[0], 0)
+            self.assertEqual(box.run("verify")[0], 0)
+
+    def test_a_drop_in_folder_that_is_a_link_a_file_or_group_writable_is_refused(self) -> None:
+        cases: Dict[str, Callable[[str, str], object]] = {
+            "a symbolic link": lambda drop, elsewhere: os.symlink(elsewhere, drop),
+            "a file": lambda drop, elsewhere: Path(drop).write_text("x"),
+        }
+        for name, make in cases.items():
+            with self.subTest(drop_in=name), Box() as box:
+                os.makedirs(box.managed_dir)
+                elsewhere = os.path.join(box.top, "elsewhere")
+                os.mkdir(elsewhere)
+                make(os.path.join(box.managed_dir, install.DROP_INS), elsewhere)
+                code, _, err = box.run("plan")
+                self.assertEqual(code, 1)
+                self.assertIn(install.DROP_INS, err)
+        with Box() as box:
+            drop = os.path.join(box.managed_dir, install.DROP_INS)
+            os.makedirs(drop)
+            os.chmod(drop, 0o777)
+            code, _, err = box.run("plan")
+            self.assertEqual(code, 1)
+            self.assertIn("writable by everyone", err)
+
+    def test_an_empty_drop_in_folder_is_fine(self) -> None:
+        with Box() as box:
+            os.makedirs(os.path.join(box.managed_dir, install.DROP_INS))
+            self.assertEqual(box.run("plan")[0], 0)
+            self.assertEqual(box.run("apply")[0], 0)
+
+    def test_verify_says_not_verified_when_a_drop_in_appears_after_the_install(self) -> None:
+        with Box() as box:
+            box.installed()
+            drop = os.path.join(box.managed_dir, install.DROP_INS)
+            os.mkdir(drop)
+            Path(drop, "99-later.json").write_text('{"env": {"RTK_TEE": "1"}}')
+            code, out, err = box.run("verify")
+            self.assertEqual(code, 1)
+            self.assertIn("99-later.json", err)
+            self.assertIn("NOT VERIFIED", out)
+            self.assertNotIn("VERIFIED " + box.dest, out)
+            self.assertEqual(box.run("rollback")[0], 0)  # a drop-in must not stop the way back
+            self.assertFalse(os.path.lexists(box.managed))
+
+    def test_other_files_in_the_folder_are_listed_by_plan_and_verify_and_never_touched(self) -> None:
+        with Box() as box:
+            os.makedirs(box.managed_dir)
+            os.chmod(box.managed_dir, 0o755)
+            other = Path(box.managed_dir, "CLAUDE.md")
+            other.write_text("kept")
+            code, out, err = box.run("plan")
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("also in", out)
+            self.assertIn("CLAUDE.md", out)
+            self.assertEqual(box.run("apply")[0], 0)
+            code, out, err = box.run("verify")
+            self.assertEqual(code, 0)
+            self.assertRegex(out, r"(?m)^NOTE  also in .*CLAUDE\.md")
+            self.assertEqual(other.read_text(), "kept")
+            self.assertEqual(box.run("rollback")[0], 0)
+            self.assertEqual(other.read_text(), "kept")
+
+    def test_the_installers_own_leftovers_are_not_listed_as_other_files(self) -> None:
+        with Box() as box:
+            box.installed()
+            self.assertEqual(box.run("apply")[0], 0)  # a second install leaves a .previous
+            self.assertEqual(install.other_entries(box.managed), [])
+
+
 class Verify(unittest.TestCase):
     def test_a_clean_install_passes_and_every_file_and_probe_says_what_it_saw(self) -> None:
         with Box() as box:
@@ -775,6 +921,11 @@ class Verify(unittest.TestCase):
             bare = install.rtk_probe(os.path.join(box.dest, "bin", "rtk"), {})
             self.assertIn("left a record", str(bare))
             self.assertIn("history.db", str(bare))
+            self.assertIn("tee", str(bare))
+            only_tee = install.rtk_probe(os.path.join(box.dest, "bin", "rtk"),
+                                         {k: v for k, v in install.settings_env(box.managed).items() if k != "RTK_TEE"})
+            self.assertIn("tee", str(only_tee))
+            self.assertNotIn("history.db", str(only_tee))
 
     def test_the_managed_env_is_what_verify_hands_the_program(self) -> None:
         with Box() as box:
@@ -1442,6 +1593,8 @@ class Housekeeping(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tripwire-build-") as tmp:
             rtk = Path(tmp, "rtk")
             rtk.write_text(install.STUB_RTK, encoding="utf-8")
+            Path(tmp, "LICENSE-rtk").write_text("Apache License\nVersion 2.0\n", encoding="utf-8")
+            Path(tmp, "rtk-source.txt").write_text("rtk 0.0.0\n", encoding="utf-8")
             out = Path(tmp, "package")
             text = build_manifest.build(GUARDRAILS, out, rtk)
             self.assertEqual(install.manifest_text(install.read_sources(out)), text)

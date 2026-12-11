@@ -110,9 +110,9 @@ Neither kind of row ever holds the command, the path or any file content: only t
 
 ## Packaging
 
-One package holds everything that is installed, as one zip, `branchleft-guardrails.zip`: the tripwire (`tripwire.py`, `prose.py`, `rules.json`), the rtk program at `bin/rtk`, the managed settings file `managed-settings.json`, this installer (`install.py`), and `MANIFEST.sha256`, the `sha256sum` lines of the files. `install/build_manifest.py --out DIR --rtk FILE [--zip ZIP]` lays the package out and writes the manifest; `--check DIR` verifies one. `install/fetch_rtk.py` fetches the rtk release that `rtk.lock` pins and checks its digest before opening it (see "The rtk program" below).
+One package holds everything that is installed, as one zip, `branchleft-guardrails.zip`: the tripwire (`tripwire.py`, `prose.py`, `rules.json`), the rtk program at `bin/rtk` with its licence (`bin/LICENSE-rtk`) and a note naming its source and version (`bin/rtk-source.txt`), the managed settings file `managed-settings.json`, this installer (`install.py`), and `MANIFEST.sha256`, the `sha256sum` lines of the files. `install/build_manifest.py --out DIR --rtk FILE [--zip ZIP]` lays the package out and writes the manifest; `--check DIR` verifies one. `install/fetch_rtk.py` fetches the rtk release that `rtk.lock` pins and checks its digest before opening it (see "The rtk program" below).
 
-The workflow `.github/workflows/guardrails-package.yml` builds the package on every pull request and rehearses the install on a real macOS machine as real root. Only a push to `main` publishes: a release named `guardrails-<first 12 hex digits of the commit>` with the zip as its one asset. GitHub shows the asset's sha256 on the release page, and the release notes repeat it. No secret is used beyond the workflow's own token.
+The workflow `.github/workflows/guardrails-package.yml` builds the package on every pull request and rehearses the install on a real macOS machine as real root. Only a push to `main` publishes: a release named `guardrails-<first 12 hex digits of the commit>` with the zip as its one asset. The job computes the zip's sha256, writes it into the release notes on a fixed line (`sha256: <hex>`), and fails if GitHub's own digest for the asset is missing or differs; the owner copies it from that page. A release that already exists is checked and never replaced. No secret is used beyond the workflow's own token.
 
 ## The managed settings file
 
@@ -124,22 +124,31 @@ The file is installed as a real copy, `root:wheel`, mode `0644`, never a link. C
 
 ## Install
 
-The owner runs one fixed command (`install/owner-command.txt`, which holds the script; the command below wraps it) as the administrator account, which has no `gh`. It reads two values, the release tag and the sha256 shown on the release page, and passes them to a root shell that checks both for their shape and stops on any other, downloads the zip into a folder inside `/private/var/root` (`root:wheel`, `0700`), checks the digest with `shasum`, and only then unzips it. Nothing runs from the zip before the digest matches. It then runs `plan`, and `apply` with the manifest digest it computes from the verified files.
+The owner runs one fixed command (`install/owner-command.txt`, which holds the script; the command below wraps it) as the administrator account, which has no `gh`. It reads two values, the release tag and the sha256 shown on the release page, and passes them to a root shell. That shell inherits nothing that changes what it does: it sets its own `PATH`, `HOME` (root's, so the invoking account's `~/.curlrc` is not found), `LC_ALL` and `umask`, unsets `IFS`, `CURL_HOME`, `ENV`, `BASH_ENV`, `CDPATH` and the certificate-location variables, starts `curl` with `-q` (so no curl configuration file is read, whatever `HOME` is), and calls every program by its absolute path. It checks both values for their shape and stops on any other, downloads the zip into a folder inside `/private/var/root` (`root:wheel`, `0700`) over https only, with a cap on redirects, time and size, checks the digest with `shasum`, and only then unzips it. Nothing runs from the zip before the digest matches. It then runs `plan`, and `apply` with the manifest digest it computes from the verified files; that second digest is computed in the same shell from the same unpacked file, so it guards the step from `plan` to `apply`, not the download (the first digest, the one the owner reads off the release page, does that).
 
 ```bash
 read -r TAG; read -r SUM; sudo /bin/sh -c 'set -eu
-umask 022
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+HOME=/var/root
+LC_ALL=C
+export PATH HOME LC_ALL
+unset IFS CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR ENV BASH_ENV CDPATH
+umask 077
 tag=$1
 sum=$2
 extra=${3:-}
 py=/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
-shaped() { printf "%s\n" "$2" | /usr/bin/grep -Eqx "$1" || { echo "STOP: $3 is not in the expected shape" >&2; exit 1; }; }
-shaped "guardrails-[0-9a-f]{12}" "$tag" "the release tag"
-shaped "[0-9a-f]{64}" "$sum" "the digest"
+bad() { echo "STOP: $1 is not in the expected shape" >&2; exit 1; }
+case $tag in guardrails-*) ;; *) bad "the release tag" ;; esac
+hex=${tag#guardrails-}
+case $hex in "" | *[!0-9a-f]*) bad "the release tag" ;; esac
+[ "${#hex}" -eq 12 ] || bad "the release tag"
+case $sum in "" | *[!0-9a-f]*) bad "the digest" ;; esac
+[ "${#sum}" -eq 64 ] || bad "the digest"
 case "$extra" in "" | --adopt) ;; *) echo "STOP: only --adopt may follow the digest" >&2; exit 1 ;; esac
 t=$(/usr/bin/mktemp -d /private/var/root/branchleft-guardrails-install.XXXXXX)
 trap "/bin/rm -rf \"$t\"" EXIT INT TERM HUP
-/usr/bin/curl --proto =https --proto-redir =https --tlsv1.2 --fail --silent --show-error --location --max-filesize 60000000 --output "$t/package.zip" "https://github.com/branchLeft/standards/releases/download/$tag/branchleft-guardrails.zip"
+/usr/bin/curl -q --proto =https --proto-redir =https --tlsv1.2 --fail --silent --show-error --location --max-redirs 5 --max-time 300 --max-filesize 60000000 --output "$t/package.zip" "https://github.com/branchLeft/standards/releases/download/$tag/branchleft-guardrails.zip"
 printf "%s  %s\n" "$sum" "$t/package.zip" | /usr/bin/shasum -a 256 -c -
 /usr/bin/unzip -q "$t/package.zip" -d "$t/package"
 "$py" -I -B "$t/package/install.py" plan --source "$t/package"
@@ -154,14 +163,15 @@ The script is also kept as `install/owner-command.txt`; a test holds this README
 Two places are written, and nothing else: `/usr/local/libexec/branchleft-guardrails` (the files above, owned by `root:wheel`, directories `0755`, files `0644`, `bin/rtk` `0755`, and nothing else in the folder) and the managed settings file. `apply`, as root:
 
 - refuses unless the installer file, every folder above it, the `--source` folder and each file in it are root's alone and hold only the package's files, so running it from a checkout is refused with the offending path named;
-- refuses a manifest that lists any path other than the package's six, a folder or file the package does not hold, a link, and a manifest that does not say what the files say;
-- refuses unless the manifest of the files it reads has the digest given with `--expect-manifest-sha256` (a second, independent binding), reading each file once through a descriptor that refuses links, devices and FIFOs;
-- refuses if any existing component of the destination path is a link, is not owned by root, or is writable by anyone else, and likewise the managed settings folder (the folders above `/Library/Application Support/ClaudeCode` are not judged, since macOS ships `/Library/Application Support` writable by the `admin` group; `plan` names that group's members);
+- refuses a manifest that lists any path other than the package's eight, a folder or file the package does not hold, a link, and a manifest that does not say what the files say;
+- refuses unless the manifest of the files it reads has the digest given with `--expect-manifest-sha256` (a binding of `apply` to the files `plan` showed, computed in the same root shell from the same unpacked file; the download is bound by the digest on the release page), reading each file once through a descriptor that refuses links, devices and FIFOs;
+- refuses if any existing component of the destination path is a link, is not owned by root, or is writable by anyone else, and likewise every folder above the managed settings file up to `/`: each must be root's and not writable by a group or by everyone. macOS ships `/Library/Application Support` as `root:admin` mode `0755`, which passes; a Mac that has it at `0775` is refused with the line to run (`sudo /bin/chmod go-w "/Library/Application Support"`), because the admin group could otherwise rename `ClaudeCode` away and put its own folder there;
+- sets Claude Code's own folder, `/Library/Application Support/ClaudeCode`, to `root:wheel` `0755` (`plan` says so when it is anything else; a folder owned by anyone but root is refused), and refuses a `managed-settings.d` folder inside it that holds any file, is a link or a file, or is writable by anyone but root, listing what is there: Claude Code merges those files after the managed file, so a value in one replaces ours. Other files in that folder are listed by `plan` and `verify` and never touched;
 - refuses a managed settings path that is a symbolic link (it is never written through, and `--adopt` does not change that), and a managed settings file the installer did not put there unless `--adopt` is given, the diff shown and the word typed;
 - writes the install folder and a staged managed file beside their destinations, checks owners, modes, names and digests of both, renames the folder into place (an atomic exchange where the system has one, so no call ever finds no folder), keeps the old folder as `<dest>.previous` and the old managed file as `managed-settings.json.previous`, and puts the new managed file in place; if that last step fails the folder is put back; and
 - finishes by running `verify` as `nobody`, so the read and write checks mean something.
 
-`verify` needs no privileges and prints one line per file, `OK` or `STOP`, then the probes: the installed tripwire refuses `pulumi up --yes`, allows `git status`, and in observe mode allows `pulumi up --yes`; the installed rtk program rewrites `git status` to `rtk git status` and leaves no history record when given the managed `env`. A clean run ends with one line, `VERIFIED <folder> manifest sha256 <hex>`, whose digest is the one `plan` printed as `manifest sha256 for apply`, comparable by eye on the owner's card. Run as a user other than root it also tries to open the files for writing and expects permission denied. It reads the installed copy of `install.py`, so it runs from the install folder: `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/branchleft-guardrails/install.py verify`.
+`verify` needs no privileges and prints one line per file, `OK` or `STOP`, re-checks everything above about the managed folder (a drop-in that appears later makes it say `NOT VERIFIED`), then runs the probes: the installed tripwire refuses `pulumi up --yes`, allows `git status`, and in observe mode allows `pulumi up --yes`; the installed rtk program rewrites `git status` to `rtk git status`, and, given the managed `env`, leaves neither a history record nor, after a noisy failing command run through `rtk err`, a tee log. A clean run ends with one line, `VERIFIED <folder> manifest sha256 <hex>`, whose digest is the one `plan` printed as `manifest sha256 for apply`, comparable by eye on the owner's card. Run as a user other than root it also tries to open the files for writing and expects permission denied. It reads the installed copy of `install.py`, so it runs from the install folder: `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/branchleft-guardrails/install.py verify`.
 
 `rollback`, as root, runs from the installed copy: `sudo <interpreter> -I -B /usr/local/libexec/branchleft-guardrails/install.py rollback`. It first runs the installer's own checks on `<dest>.previous` and refuses, changing nothing, if any fails, because a folder anyone planted there would otherwise be put under the hook. It refuses to touch a managed file that is not the one the installer put there. If the checks pass it swaps the previous folder in and restores `managed-settings.json.previous`; with no previous install it removes the folder and the managed file. A session wired to a missing folder prints one error line per checked call and runs unchecked, because the hook exits 1, which does not block.
 
@@ -169,7 +179,7 @@ To update, build or download the newer package and run the same command. An inst
 
 ## The rtk program
 
-`rtk.lock` pins the upstream release asset (`rtk-aarch64-apple-darwin.tar.gz` of the version it names) and the sha256 GitHub publishes for it. `fetch_rtk.py` downloads it over https, refuses unless the digest matches, and only then opens the archive, which must hold exactly one regular file named `rtk`. The asset has no upstream attestation and its release is not immutable, so the pinned digest is what binds the program, and moving to a newer release is a change to the lock in a pull request that the owner merges. The program is built into the zip as-is; there is no build from source.
+`rtk.lock` pins the upstream release asset (`rtk-aarch64-apple-darwin.tar.gz` of the version it names) and the sha256 GitHub publishes for it. `fetch_rtk.py` downloads it over https, refuses unless the digest matches, and only then opens the archive, which must hold exactly one regular file named `rtk`. The asset has no upstream attestation and its release is not immutable, so the pinned digest is what binds the program, and moving to a newer release is a change to the lock in a pull request that the owner merges. The program is built into the zip as-is; there is no build from source. rtk is Apache-2.0 and its archive holds only the program, so `fetch_rtk.py` also fetches the licence text from the same tag, checks it against `licence_sha256` in the lock (and that it reads as the Apache License, Version 2.0) and writes it beside the program as `LICENSE-rtk`, with `rtk-source.txt` naming the repository, version and digests; the build stops if either is missing. Upstream ships no NOTICE file at this version.
 
 ## What CI cannot prove
 

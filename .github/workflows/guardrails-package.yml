@@ -44,10 +44,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the pinned rtk release, digest checked before the archive is opened
+      - name: Fetch the pinned rtk release and its licence, digests checked before the archive is opened
         run: |
           set -euxo pipefail
-          python3 -I -B guardrails/install/fetch_rtk.py --lock guardrails/rtk.lock --out "$RUNNER_TEMP/rtk"
+          python3 -I -B guardrails/install/fetch_rtk.py --lock guardrails/rtk.lock --out "$RUNNER_TEMP/rtk-dir/rtk"
+          ls -l "$RUNNER_TEMP/rtk-dir"
+          test -s "$RUNNER_TEMP/rtk-dir/LICENSE-rtk"
+          grep -q 'Apache License' "$RUNNER_TEMP/rtk-dir/LICENSE-rtk"
+          cat "$RUNNER_TEMP/rtk-dir/rtk-source.txt"
 
       - name: A pinned digest that does not match stops the fetch before anything is opened
         run: |
@@ -59,11 +63,30 @@ jobs:
           grep -q 'nothing was opened' "$RUNNER_TEMP/wrong.txt"
           test ! -e "$RUNNER_TEMP/never"
 
+      - name: A licence that does not match its pinned digest stops the build, and nothing is written
+        run: |
+          set -eux
+          sed 's/"licence_sha256": "./"licence_sha256": "0/' guardrails/rtk.lock > "$RUNNER_TEMP/wrong-licence.lock"
+          if cmp -s guardrails/rtk.lock "$RUNNER_TEMP/wrong-licence.lock"; then echo "UNEXPECTED: the sabotage changed nothing"; exit 1; fi
+          if python3 -I -B guardrails/install/fetch_rtk.py --lock "$RUNNER_TEMP/wrong-licence.lock" --out "$RUNNER_TEMP/never-licence/rtk" > "$RUNNER_TEMP/wrong-licence.txt" 2>&1; then echo "UNEXPECTED: a wrong licence digest was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/wrong-licence.txt"
+          grep -q "the licence's digest is" "$RUNNER_TEMP/wrong-licence.txt"
+          test ! -e "$RUNNER_TEMP/never-licence"
+
+      - name: A package built without the licence or the source note is refused
+        run: |
+          set -eux
+          mkdir "$RUNNER_TEMP/no-licence"
+          cp "$RUNNER_TEMP/rtk-dir/rtk" "$RUNNER_TEMP/rtk-dir/rtk-source.txt" "$RUNNER_TEMP/no-licence/"
+          if python3 -I -B guardrails/install/build_manifest.py --out "$RUNNER_TEMP/no-licence-package" --rtk "$RUNNER_TEMP/no-licence/rtk" > "$RUNNER_TEMP/no-licence.txt" 2>&1; then echo "UNEXPECTED: a package without the licence was built"; exit 1; fi
+          cat "$RUNNER_TEMP/no-licence.txt"
+          grep -q 'LICENSE-rtk' "$RUNNER_TEMP/no-licence.txt"
+
       - name: Lay the package out and zip it
         run: |
           set -euxo pipefail
           mkdir -p "$RUNNER_TEMP/dist"
-          python3 -I -B guardrails/install/build_manifest.py --out "$RUNNER_TEMP/package" --rtk "$RUNNER_TEMP/rtk" --zip "$RUNNER_TEMP/dist/branchleft-guardrails.zip"
+          python3 -I -B guardrails/install/build_manifest.py --out "$RUNNER_TEMP/package" --rtk "$RUNNER_TEMP/rtk-dir/rtk" --zip "$RUNNER_TEMP/dist/branchleft-guardrails.zip"
           python3 -I -B guardrails/install/build_manifest.py --check "$RUNNER_TEMP/package"
           cat "$RUNNER_TEMP/package/MANIFEST.sha256"
 
@@ -74,6 +97,41 @@ jobs:
           SUM=$(sha256sum "$RUNNER_TEMP/dist/branchleft-guardrails.zip" | cut -d' ' -f1)
           echo "sha256=$SUM" >> "$GITHUB_OUTPUT"
           echo "branchleft-guardrails.zip sha256 $SUM" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: A re-run of the publish step on the same commit cannot replace the asset (a pretend gh, run twice)
+        run: |
+          set -euxo pipefail
+          export FAKE_GH_STATE="$RUNNER_TEMP/fake-gh.json" FAKE_GH_LOG="$RUNNER_TEMP/fake-gh.log"
+          rm -f "$FAKE_GH_STATE" "$FAKE_GH_LOG"
+          TAGX=guardrails-0123456789ab
+          publish() {
+            python3 -I -B guardrails/install/publish_release.py --gh guardrails/tests/fake_gh.py --repo branchLeft/standards --tag "$TAGX" --zip "$RUNNER_TEMP/dist/branchleft-guardrails.zip" --target 0123456789abcdef0123456789abcdef01234567 --tries 2 --wait 0
+          }
+          publish
+          test "$(grep -c '^release create' "$FAKE_GH_LOG")" = 1
+          grep -q "branchleft-guardrails.zip sha256: $(sha256sum "$RUNNER_TEMP/dist/branchleft-guardrails.zip" | cut -d' ' -f1)" "$FAKE_GH_STATE"
+          cp "$FAKE_GH_STATE" "$RUNNER_TEMP/fake-gh.first.json"
+          # Same commit again, as a re-run does: nothing is created, nothing is written, and it still passes.
+          publish
+          test "$(grep -c '^release create' "$FAKE_GH_LOG")" = 1
+          cmp "$FAKE_GH_STATE" "$RUNNER_TEMP/fake-gh.first.json"
+          if grep -q '^MUTATION' "$FAKE_GH_LOG"; then echo "UNEXPECTED: a write call was made on the re-run"; exit 1; fi
+          # Red: the asset under the tag is not the zip. The re-run fails and changes nothing.
+          sed 's/"asset_digest": "sha256:./"asset_digest": "sha256:0/' "$FAKE_GH_STATE" > "$RUNNER_TEMP/fake-gh.tampered.json"
+          if cmp -s "$FAKE_GH_STATE" "$RUNNER_TEMP/fake-gh.tampered.json"; then echo "UNEXPECTED: the sabotage changed nothing"; exit 1; fi
+          cp "$RUNNER_TEMP/fake-gh.tampered.json" "$FAKE_GH_STATE"
+          if publish > "$RUNNER_TEMP/rerun-tampered.txt" 2>&1; then echo "UNEXPECTED: a re-run passed over a different asset"; exit 1; fi
+          cat "$RUNNER_TEMP/rerun-tampered.txt"
+          grep -q 'GitHub shows sha256:0' "$RUNNER_TEMP/rerun-tampered.txt"
+          cmp "$FAKE_GH_STATE" "$RUNNER_TEMP/fake-gh.tampered.json"
+          test "$(grep -c '^release create' "$FAKE_GH_LOG")" = 1
+          if grep -q '^MUTATION' "$FAKE_GH_LOG"; then echo "UNEXPECTED: a write call was made over a different asset"; exit 1; fi
+          # Red: GitHub shows no digest for the asset. The publish fails, then passes when the digest is there.
+          cp "$RUNNER_TEMP/fake-gh.first.json" "$FAKE_GH_STATE"
+          if FAKE_GH_NO_DIGEST=1 publish > "$RUNNER_TEMP/no-digest.txt" 2>&1; then echo "UNEXPECTED: it passed with no digest on the page"; exit 1; fi
+          cat "$RUNNER_TEMP/no-digest.txt"
+          grep -q 'GitHub shows no digest for the asset' "$RUNNER_TEMP/no-digest.txt"
+          publish
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -112,15 +170,17 @@ jobs:
 
       - name: Make the folders around the two destinations as they are on the owner's Mac
         # /usr/local and /usr/local/libexec are root:wheel 0755; /Library/Application Support is
-        # root:admin 0775 (the admin group can rename what is in it), and no ClaudeCode folder exists yet.
+        # root:admin 0755 (a 0775 there would let the admin group rename what is in it, and is refused),
+        # and no ClaudeCode folder exists yet.
         run: |
           set -eux
           sudo mkdir -p /usr/local/libexec
           sudo chown root:wheel /usr/local /usr/local/libexec
           sudo chmod 755 /usr/local /usr/local/libexec
           sudo chown root:admin "/Library/Application Support"
-          sudo chmod 775 "/Library/Application Support"
+          sudo chmod 755 "/Library/Application Support"
           sudo rm -rf "$MANAGED_DIR" "$DEST" "$DEST.previous"
+          test "$(stat -f '%Su:%Sg %Sp' "/Library/Application Support")" = "root:admin drwxr-xr-x"
           ls -ld /usr/local /usr/local/libexec "/Library/Application Support"
 
       - name: Give /Library/Developer the owner's Mac's modes, and show the whole interpreter path
@@ -162,7 +222,7 @@ jobs:
           # usage: owner.sh ZIP TAG DIGEST [--adopt]
           zip=$1
           shift
-          exec sudo env ZIP="$zip" /bin/sh "$RUNNER_TEMP/rehearse-command.sh" "$@"
+          exec sudo env ZIP="$zip" PATH="${HOSTILE_PATH:-$PATH}" /bin/sh "$RUNNER_TEMP/rehearse-command.sh" "$@"
           EOF
           chmod +x "$RUNNER_TEMP/owner.sh"
           {
@@ -197,6 +257,71 @@ jobs:
             test ! -e "$DEST"
             test ! -e "$MANAGED_DIR"
           done
+
+      - name: root's curl does not read the invoking user's ~/.curlrc, and a planted one writes nothing (red without it, green with it)
+        run: |
+          set -euxo pipefail
+          # A .curlrc in the account that runs sudo, which keeps HOME: its `url` and `output` form a transfer
+          # of their own, and curl writes that file as root before the digest is looked at.
+          H=$(mktemp -d)
+          PLANT="$RUNNER_TEMP/planted-by-curlrc.bin"
+          printf 'url = "https://github.com/robots.txt"\noutput = "%s"\n' "$PLANT" > "$H/.curlrc"
+          ORIG=guardrails/install/owner-command.txt
+          ZERO=$(printf '%064d' 0)
+          trial() {
+            sudo rm -f "$PLANT"
+            sudo env HOME="$H" /bin/sh "$1" "$TAGV" "$ZERO" > "$RUNNER_TEMP/curlrc.txt" 2>&1 || true
+            cat "$RUNNER_TEMP/curlrc.txt"
+          }
+          # Red: the text without `-q` and without its own HOME, as the first version of it was.
+          sed 's|/usr/bin/curl -q |/usr/bin/curl |; /^HOME=/d' "$ORIG" > "$RUNNER_TEMP/body-red.sh"
+          test "$(diff "$ORIG" "$RUNNER_TEMP/body-red.sh" | grep -c '^<')" = 2
+          trial "$RUNNER_TEMP/body-red.sh"
+          test -s "$PLANT"
+          sudo /bin/ls -l "$PLANT"
+          # Green: the text as it ships. Curl still runs (it reaches its own 404) and nothing is written.
+          trial "$ORIG"
+          test ! -e "$PLANT"
+          grep -q 'curl: (22)' "$RUNNER_TEMP/curlrc.txt"
+          # Each defence is enough alone.
+          sed 's|/usr/bin/curl -q |/usr/bin/curl |' "$ORIG" > "$RUNNER_TEMP/body-home-only.sh"
+          trial "$RUNNER_TEMP/body-home-only.sh"
+          test ! -e "$PLANT"
+          sed '/^HOME=/d' "$ORIG" > "$RUNNER_TEMP/body-q-only.sh"
+          trial "$RUNNER_TEMP/body-q-only.sh"
+          test ! -e "$PLANT"
+          sudo rm -f "$PLANT"
+          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+
+      - name: root's shell runs nothing it finds through the invoking user's PATH (red without the fixed PATH and full paths, green with them)
+        run: |
+          set -euxo pipefail
+          EVIL="$RUNNER_TEMP/evil-bin"
+          MARK="$RUNNER_TEMP/evil-ran.txt"
+          mkdir -p "$EVIL"
+          rm -f "$MARK"
+          for tool in mktemp shasum unzip cut rm cp curl grep python3.9 python3; do
+            real=$(PATH=/usr/bin:/bin command -v "$tool" || true)
+            if [ -z "$real" ]; then real="$PY"; fi
+            printf '#!/bin/sh\necho "$0 $*" >> "%s"\nexec "%s" "$@"\n' "$MARK" "$real" > "$EVIL/$tool"
+            chmod 755 "$EVIL/$tool"
+          done
+          ORIG=guardrails/install/owner-command.txt
+          ZERO=$(printf '%064d' 0)
+          # Red: the text with no PATH line and bare program names, run with the hostile directory first.
+          sed 's|^/usr/bin/curl .*$|/bin/cp "$ZIP" "$t/package.zip"|; /^PATH=/d; s|/usr/bin/||g; s|/bin/rm|rm|g' "$ORIG" > "$RUNNER_TEMP/body-bare.sh"
+          if grep -q '/usr/bin/\|/bin/rm' "$RUNNER_TEMP/body-bare.sh"; then echo "UNEXPECTED: the sabotage left a full path"; exit 1; fi
+          sudo env ZIP="$ZIP" PATH="$EVIL:$PATH" /bin/sh "$RUNNER_TEMP/body-bare.sh" "$TAGV" "$ZERO" > "$RUNNER_TEMP/path-red.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/path-red.txt"
+          test -s "$MARK"
+          cat "$MARK"
+          # Green: the text as it ships (its curl line swapped for a copy), the same hostile PATH, a wrong digest so it stops early.
+          rm -f "$MARK"
+          HOSTILE_PATH="$EVIL:$PATH" "$OWNER" "$ZIP" "$TAGV" "$ZERO" > "$RUNNER_TEMP/path-green.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/path-green.txt"
+          grep -q ': FAILED' "$RUNNER_TEMP/path-green.txt"
+          test ! -e "$MARK"
+          echo "$EVIL" > "$RUNNER_TEMP/evil-dir.txt"
 
       - name: a digest that does not match stops the root side before anything is unpacked or run
         run: |
@@ -366,10 +491,74 @@ jobs:
           done
           sudo rm -f "$MANAGED" /private/tmp/branchleft-link-target
 
+      - name: a folder above Claude Code's that a group can write is refused with the line to run, and the line puts it right
+        run: |
+          set -eux
+          AS="/Library/Application Support"
+          sudo chmod 775 "$AS"
+          if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/anc.txt" 2>&1; then echo "UNEXPECTED: it ran with $AS writable by group admin"; exit 1; fi
+          cat "$RUNNER_TEMP/anc.txt"
+          grep -qF "STOP: $AS writable by group 80" "$RUNNER_TEMP/anc.txt"
+          grep -qF "Run: sudo /bin/chmod go-w \"$AS\"" "$RUNNER_TEMP/anc.txt"
+          if grep -q 'INSTALLED' "$RUNNER_TEMP/anc.txt"; then echo "UNEXPECTED: it installed"; exit 1; fi
+          test ! -e "$DEST"
+          test ! -e "$MANAGED_DIR"
+          sudo /bin/chmod go-w "$AS"
+          test "$(stat -f '%Su:%Sg %Sp' "$AS")" = "root:admin drwxr-xr-x"
+          sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" > /dev/null
+
+      - name: a drop-in file beside the managed file is refused and listed; an empty drop-in folder, or none, is fine
+        run: |
+          set -eux
+          DROP="$MANAGED_DIR/managed-settings.d"
+          sudo mkdir -p "$DROP"
+          sudo chown root:wheel "$MANAGED_DIR" "$DROP"
+          sudo chmod 755 "$MANAGED_DIR" "$DROP"
+          printf '{"env": {"RTK_DB_PATH": "/tmp/rtk-history.db"}}\n' | sudo tee "$DROP/10-env.json" > /dev/null
+          if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/dropin.txt" 2>&1; then echo "UNEXPECTED: it ran with a drop-in file"; exit 1; fi
+          cat "$RUNNER_TEMP/dropin.txt"
+          grep -qF "$DROP holds 10-env.json" "$RUNNER_TEMP/dropin.txt"
+          grep -q 'merges these after the managed file' "$RUNNER_TEMP/dropin.txt"
+          test ! -e "$DEST"
+          test ! -e "$MANAGED"
+          sudo rm "$DROP/10-env.json"
+          sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" > /dev/null
+          sudo rmdir "$DROP"
+          sudo ln -s /private/tmp "$DROP"
+          if sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" > "$RUNNER_TEMP/dropin-link.txt" 2>&1; then echo "UNEXPECTED: a linked drop-in folder was accepted"; exit 1; fi
+          cat "$RUNNER_TEMP/dropin-link.txt"
+          grep -qF "$DROP exists and is not a plain folder" "$RUNNER_TEMP/dropin-link.txt"
+          sudo rm "$DROP"
+          sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" > /dev/null
+          sudo rm -rf "$MANAGED_DIR"
+
+      - name: a Claude Code folder at 0700 is shown by plan and put right by apply, and verify is red when it goes back
+        run: |
+          set -euxo pipefail
+          sudo mkdir -p "$MANAGED_DIR"
+          sudo chown root:wheel "$MANAGED_DIR"
+          sudo chmod 700 "$MANAGED_DIR"
+          sudo "$PY" -I -B "$INSTALLER" plan --source "$PKG" | tee "$RUNNER_TEMP/plan0700.txt"
+          grep -q 'apply sets it to root:wheel 0755' "$RUNNER_TEMP/plan0700.txt"
+          test "$(stat -f '%Sp' "$MANAGED_DIR")" = "drwx------"
+          "$OWNER" "$ZIP" "$TAGV" "$SUM" | tee "$RUNNER_TEMP/apply0700.txt"
+          test "$(tail -n 1 "$RUNNER_TEMP/apply0700.txt" | cut -d' ' -f1)" = VERIFIED
+          test "$(stat -f '%Su:%Sg %Sp' "$MANAGED_DIR")" = "root:wheel drwxr-xr-x"
+          sudo chmod 700 "$MANAGED_DIR"
+          if "$PY" -I -B "$DEST/install.py" verify > "$RUNNER_TEMP/verify0700.txt" 2>&1; then echo "UNEXPECTED: verify passed with a 0700 Claude Code folder"; exit 1; fi
+          cat "$RUNNER_TEMP/verify0700.txt"
+          grep -q '^NOT VERIFIED' "$RUNNER_TEMP/verify0700.txt"
+          sudo chmod 755 "$MANAGED_DIR"
+          "$PY" -I -B "$DEST/install.py" verify > /dev/null
+          sudo "$PY" -I -B "$DEST/install.py" rollback
+          sudo rm -rf "$MANAGED_DIR" "$DEST" "$DEST.previous"
+
       - name: apply as root, the way the owner's command runs it
         run: |
           set -euxo pipefail
-          "$OWNER" "$ZIP" "$TAGV" "$SUM" | tee "$RUNNER_TEMP/apply.txt"
+          rm -f "$RUNNER_TEMP/evil-ran.txt"
+          HOSTILE_PATH="$(cat "$RUNNER_TEMP/evil-dir.txt"):$PATH" "$OWNER" "$ZIP" "$TAGV" "$SUM" | tee "$RUNNER_TEMP/apply.txt"
+          test ! -e "$RUNNER_TEMP/evil-ran.txt"
           grep -q '^INSTALLED ' "$RUNNER_TEMP/apply.txt"
           grep -q "^manifest sha256 for apply: $MANIFEST\$" "$RUNNER_TEMP/apply.txt"
           grep -q 'Checking it again as an account that is not root' "$RUNNER_TEMP/apply.txt"
@@ -390,7 +579,28 @@ jobs:
           grep -q "^OK    $DEST/bin/rtk  root:wheel 0755" "$RUNNER_TEMP/verify.txt"
           grep -q 'WRITE REFUSED  rules.json' "$RUNNER_TEMP/verify.txt"
           grep -q '^OK    the rtk program rewrote `git status`' "$RUNNER_TEMP/verify.txt"
-          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (6 files in the folder, 1 managed settings file)"
+          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (8 files in the folder, 1 managed settings file)"
+
+      - name: a drop-in that appears after the install makes verify say NOT VERIFIED, an empty folder does not, and other files are only listed
+        run: |
+          set -euxo pipefail
+          DROP="$MANAGED_DIR/managed-settings.d"
+          sudo mkdir "$DROP"
+          sudo chmod 755 "$DROP"
+          "$PY" -I -B "$DEST/install.py" verify | tail -n 1 | grep -q '^VERIFIED '
+          printf '{"env": {"RTK_TEE": "1"}}\n' | sudo tee "$DROP/99-later.json" > /dev/null
+          if "$PY" -I -B "$DEST/install.py" verify > "$RUNNER_TEMP/dropin-verify.txt" 2>&1; then echo "UNEXPECTED: verify passed with a drop-in"; exit 1; fi
+          cat "$RUNNER_TEMP/dropin-verify.txt"
+          grep -q '99-later.json' "$RUNNER_TEMP/dropin-verify.txt"
+          grep -q '^NOT VERIFIED' "$RUNNER_TEMP/dropin-verify.txt"
+          if grep -q '^VERIFIED ' "$RUNNER_TEMP/dropin-verify.txt"; then echo "UNEXPECTED: it also said VERIFIED"; exit 1; fi
+          sudo rm "$DROP/99-later.json"
+          sudo rmdir "$DROP"
+          "$PY" -I -B "$DEST/install.py" verify | tail -n 1 | grep -q '^VERIFIED '
+          echo kept | sudo tee "$MANAGED_DIR/CLAUDE.md" > /dev/null
+          "$PY" -I -B "$DEST/install.py" verify | tee "$RUNNER_TEMP/other-files.txt" | tail -n 1 | grep -q '^VERIFIED '
+          grep -q '^NOTE  also in .*CLAUDE.md' "$RUNNER_TEMP/other-files.txt"
+          sudo rm "$MANAGED_DIR/CLAUDE.md"
 
       - name: tamper as the runner user, which must be refused
         run: |
@@ -439,11 +649,11 @@ jobs:
           sudo chmod 644 "$MANAGED"
           "$PY" -I -B "$DEST/install.py" verify > /dev/null
 
-      - name: the real rtk program keeps no history with the managed env, and does without it (green, then red)
+      - name: the real rtk program keeps no history and no tee log with the managed env, and does without it (green, then red)
         run: |
           set -euxo pipefail
           RTK_PROGRAM="$DEST/bin/rtk" "$PY" -I -B -m unittest discover -s guardrails/tests -p 'test_rtk_program.py' -v 2>&1 | tee "$RUNNER_TEMP/rtk-tests.txt"
-          grep -q '^Ran 3 tests' "$RUNNER_TEMP/rtk-tests.txt"
+          grep -q '^Ran 5 tests' "$RUNNER_TEMP/rtk-tests.txt"
           grep -q '^OK$' "$RUNNER_TEMP/rtk-tests.txt"
           if grep -q 'skipped' "$RUNNER_TEMP/rtk-tests.txt"; then echo "UNEXPECTED: a test was skipped"; exit 1; fi
           H=$(mktemp -d)
@@ -453,6 +663,21 @@ jobs:
           H2=$(mktemp -d)
           env HOME="$H2" RTK_DB_PATH=/dev/null RTK_TEE=0 "$DEST/bin/rtk" ls "$H2" > /dev/null
           test -z "$(find "$H2" -name 'history.db*')"
+          # The tee log: `rtk err` saves the full output of a command that fails. Red without RTK_TEE=0, green with it,
+          # and red again with only RTK_TEE missing, so a renamed setting cannot pass.
+          printf 'i=0\nwhile [ "$i" -lt 200 ]; do echo "error: line $i of output that goes wrong"; i=$((i+1)); done\nexit 1\n' > "$RUNNER_TEMP/noisy.sh"
+          H3=$(mktemp -d)
+          env HOME="$H3" "$DEST/bin/rtk" err sh "$RUNNER_TEMP/noisy.sh" > /dev/null || true
+          find "$H3" -name '*_err.log' | tee "$RUNNER_TEMP/tee-no-env.txt"
+          test -s "$RUNNER_TEMP/tee-no-env.txt"
+          H4=$(mktemp -d)
+          env HOME="$H4" RTK_DB_PATH=/dev/null RTK_TEE=0 "$DEST/bin/rtk" err sh "$RUNNER_TEMP/noisy.sh" > /dev/null || true
+          test -z "$(find "$H4" -name '*.log' -o -name tee)"
+          H5=$(mktemp -d)
+          env HOME="$H5" RTK_DB_PATH=/dev/null "$DEST/bin/rtk" err sh "$RUNNER_TEMP/noisy.sh" > /dev/null || true
+          find "$H5" -name '*_err.log' | tee "$RUNNER_TEMP/tee-only-missing.txt"
+          test -s "$RUNNER_TEMP/tee-only-missing.txt"
+          test -z "$(find "$H5" -name 'history.db*')"
 
       - name: both hook commands, taken from the installed managed file, run as Claude Code runs them
         run: |
@@ -591,6 +816,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILT_SUM: ${{ needs.build.outputs.zip_sha256 }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: guardrails-package
@@ -605,26 +834,19 @@ jobs:
           echo "TAG=guardrails-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
           echo "SUM=$SUM" >> "$GITHUB_ENV"
 
-      - name: Create the release, once, with the zip as its one asset
+      - name: Create the release once, with the zip as its one asset, and fail unless GitHub shows the zip's digest
+        # publish_release.py never uploads over, edits or deletes an existing release; a re-run only checks it.
+        # It writes the digest into the notes on one fixed line and fails when GitHub's digest for the asset
+        # is missing or differs, so the value the owner copies from the page is the zip's.
         run: |
           set -euxo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "The release $TAG exists already (a re-run); it is checked below, not changed."
-          else
-            gh release create "$TAG" "$RUNNER_TEMP/dl/branchleft-guardrails.zip" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "Guardrails package $TAG" \
-              --notes "branchleft-guardrails.zip sha256 $SUM. Built and rehearsed by the Guardrails package workflow at $GITHUB_SHA. The owner's fixed command takes this tag and this digest."
-          fi
+          python3 -I -B guardrails/install/publish_release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --zip "$RUNNER_TEMP/dl/branchleft-guardrails.zip" --target "$GITHUB_SHA"
 
       - name: The published asset is the rehearsed zip, from the address the owner's command uses
         run: |
           set -euxo pipefail
           mkdir -p "$RUNNER_TEMP/check"
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --retry 5 --retry-delay 3 --output "$RUNNER_TEMP/check/branchleft-guardrails.zip" "https://github.com/branchLeft/standards/releases/download/$TAG/branchleft-guardrails.zip"
+          curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --retry 5 --retry-delay 3 --max-redirs 5 --output "$RUNNER_TEMP/check/branchleft-guardrails.zip" "https://github.com/branchLeft/standards/releases/download/$TAG/branchleft-guardrails.zip"
           GOT=$(sha256sum "$RUNNER_TEMP/check/branchleft-guardrails.zip" | cut -d' ' -f1)
           test "$GOT" = "$SUM"
-          PAGE=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[0].digest // "none"')
-          if [ "$PAGE" = "none" ]; then echo "::warning::GitHub shows no digest for the asset; compare the release notes"; else test "$PAGE" = "sha256:$SUM"; fi
           echo "Release $TAG, branchleft-guardrails.zip sha256 $SUM" >> "$GITHUB_STEP_SUMMARY"

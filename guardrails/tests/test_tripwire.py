@@ -958,10 +958,11 @@ class TypeCheck(unittest.TestCase):
             [python, "-m", "mypy", "--strict", "--disallow-any-explicit", "--python-version", "3.10",
              "--explicit-package-bases", str(TRIPWIRE), str(PROSE),
              str(GUARDRAILS / "install" / "build_manifest.py"), str(GUARDRAILS / "install" / "install.py"),
-             str(GUARDRAILS / "install" / "fetch_rtk.py"),
+             str(GUARDRAILS / "install" / "fetch_rtk.py"), str(GUARDRAILS / "install" / "publish_release.py"),
              str(Path(__file__)), str(Path(__file__).with_name("test_build_manifest.py")),
              str(Path(__file__).with_name("test_install.py")), str(Path(__file__).with_name("test_fetch_rtk.py")),
-             str(Path(__file__).with_name("test_package.py")), str(Path(__file__).with_name("test_rtk_program.py"))],
+             str(Path(__file__).with_name("test_package.py")), str(Path(__file__).with_name("test_rtk_program.py")),
+             str(Path(__file__).with_name("test_publish_release.py")), str(Path(__file__).with_name("fake_gh.py"))],
             capture_output=True, text=True, env=env, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 

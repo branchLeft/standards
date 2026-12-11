@@ -49,7 +49,9 @@ class Item:
 
 # The package. A test holds this equal to build_manifest's. Nothing else may be in a package.
 PAYLOAD: Tuple[Item, ...] = (
+    Item("bin/LICENSE-rtk", 0o644, "folder"),
     Item("bin/rtk", 0o755, "folder"),
+    Item("bin/rtk-source.txt", 0o644, "folder"),
     Item("install.py", 0o644, "folder"),
     Item("managed-settings.json", 0o644, "managed"),
     Item("prose.py", 0o644, "folder"),
@@ -68,6 +70,7 @@ CLT_PYTHON = ("/Library/Developer/CommandLineTools/Library/Frameworks/Python3.fr
               "/Versions/3.9/bin/python3.9")
 PREVIOUS, DISCARD, STAGING = ".previous", ".discard", ".branchleft-guardrails-staging-"
 MANAGED_STAGING = ".managed-settings-staging-"
+DROP_INS = "managed-settings.d"  # Claude Code merges its *.json after the managed file: it can replace values
 DIR_MODE, FILE_MODE = 0o755, 0o644
 MAX_DIFF = 120  # lines of difference shown for a managed file that is not ours
 INSTALLER = os.path.abspath(__file__)  # this file, as it was started
@@ -75,6 +78,8 @@ SOURCE = Path(__file__).resolve().parent.parent  # guardrails/, the checkout thi
 MAX_TREE = 100_000  # entries under the interpreter's prefix; more than this is not an interpreter
 MODE_ENV = "BRANCHLEFT_TRIPWIRE_MODE"
 RTK_RECORDS = ("history.db", "tee")  # what rtk writes when it keeps a record of a command
+# A command that prints a lot and then fails: `rtk err` keeps its full output in a tee log unless told not to.
+NOISY = 'i=0; while [ "$i" -lt 200 ]; do echo "error: line $i of output that goes wrong"; i=$((i+1)); done; exit 1'
 # (expected, command, extra environment, rule the refusal must name): run through the INSTALLED copy.
 PROBES: Tuple[Tuple[str, str, Dict[str, str], str], ...] = (
     ("REFUSED", "pulumi up --yes", {}, "pulumi-live-change"),
@@ -218,10 +223,19 @@ def hole(st: os.stat_result, host: Host) -> Optional[str]:
     return None
 
 
-def chain_problems(path: str, host: Host) -> List[str]:
+def remedy(path: str, why: str) -> str:
+    """The one line root can run to put right a folder `hole` named, or nothing."""
+    if why.startswith("owned by"):
+        return f' Run: sudo /usr/sbin/chown root:wheel "{path}"'
+    if "writable" in why:
+        return f' Run: sudo /bin/chmod go-w "{path}"'
+    return ""
+
+
+def chain_problems(path: str, host: Host, advice: bool = False) -> List[str]:
     """Every existing component of `path` (from the trust boundary down) must be a real directory
     or file that only root can write. Components that do not exist yet end the walk: apply makes
-    them."""
+    them. With `advice`, each problem that has a one-line fix says what to run."""
     if not os.path.isabs(path) or os.path.normpath(path) != path:
         return [f"{path} is not an absolute, normalised path"]
     base = host.trusted_from.rstrip("/")
@@ -236,7 +250,7 @@ def chain_problems(path: str, host: Host) -> List[str]:
             break
         why = "is a symbolic link" if stat.S_ISLNK(st.st_mode) else hole(st, host)
         if why:
-            problems.append(f"{here} {why}")
+            problems.append(f"{here} {why}" + (remedy(here, why) if advice else ""))
     return problems
 
 
@@ -468,22 +482,79 @@ def checks(dest: str, python: str, host: Host, tree: bool) -> Tuple[str, List[st
     return real, list(dict.fromkeys(problems)), seen  # the path and tree checks overlap: say each once
 
 
-def managed_problems(managed: str, host: Host) -> List[str]:
+def dropin_problems(directory: str, host: Host) -> List[str]:
+    """Claude Code merges `managed-settings.d/*.json` after the managed file, so a value there replaces
+    ours. The folder must not exist, or be root's and empty."""
+    folder = os.path.join(directory, DROP_INS)
+    try:
+        st = os.lstat(folder)
+    except FileNotFoundError:
+        return []
+    except OSError as err:
+        return [f"{folder} cannot be read: {err.strerror}"]
+    if not stat.S_ISDIR(st.st_mode):
+        return [f"{folder} exists and is not a plain folder; Claude Code merges what is in it after the managed file"]
+    problems: List[str] = []
+    why = hole(st, host)
+    if why:
+        problems.append(f"{folder} {why}" + remedy(folder, why))
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError as err:
+        return problems + [f"{folder} cannot be listed by this account: {err.strerror}"]
+    if names:
+        shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+        problems.append(f"{folder} holds {shown}: Claude Code merges these after the managed file, so they can "
+                        "replace its values. Move them out as root, then run this again")
+    return problems
+
+
+def other_entries(managed: str) -> List[str]:
+    """What else is in Claude Code's folder: not this installer's, so it is listed and never touched."""
+    directory, base = os.path.dirname(managed), os.path.basename(managed)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    mine = (base, base + PREVIOUS, DROP_INS)
+    return sorted(n for n in names if n not in mine and not n.startswith(MANAGED_STAGING))
+
+
+def folder_fix(directory: str, host: Host) -> str:
+    """What apply will change about an existing Claude Code folder that root owns, or ''."""
+    try:
+        st = os.lstat(directory)
+    except OSError:
+        return ""
+    if not stat.S_ISDIR(st.st_mode):
+        return ""
+    now = f"{stat.S_IMODE(st.st_mode):04o}"
+    if stat.S_IMODE(st.st_mode) != DIR_MODE or st.st_gid != host.root_gid:
+        return f"{directory} is {now} (group {st.st_gid}) now; apply sets it to root:wheel {DIR_MODE:04o}"
+    return ""
+
+
+def managed_problems(managed: str, host: Host, contents: bool = True) -> List[str]:
     """Why root must not write the managed settings file at `managed`, found before anything changes.
-    The folders above Claude Code's folder are not judged: macOS ships /Library/Application Support
-    group-writable by admin, and plan names who is in that group."""
+    Every folder above Claude Code's folder, up to /, must be root's and not writable by a group or
+    others: a group that can write /Library/Application Support can rename Claude Code's folder away
+    and put its own there. With `contents`, Claude Code's own folder is read too, for drop-ins."""
     if not os.path.isabs(managed) or os.path.normpath(managed) != managed:
         return [f"{managed} is not an absolute, normalised path"]
-    problems: List[str] = []
     directory = os.path.dirname(managed)
+    problems: List[str] = chain_problems(os.path.dirname(directory), host, advice=True)
     if os.path.realpath(directory) != directory:
         problems.append(f"{directory} is or passes through a symbolic link")
     try:
         st = os.lstat(directory)
         if not stat.S_ISDIR(st.st_mode):
             problems.append(f"{directory} is not a directory")
-        elif hole(st, host):
-            problems.append(f"{directory} {hole(st, host)}")
+        else:
+            why = hole(st, host)
+            if why:
+                problems.append(f"{directory} {why}" + remedy(directory, why))
+            elif contents:
+                problems += dropin_problems(directory, host)
     except FileNotFoundError:
         pass
     except OSError as err:
@@ -493,7 +564,7 @@ def managed_problems(managed: str, host: Host) -> List[str]:
             problems.append(f"{path} is a symbolic link; it will not be written through or removed")
         elif os.path.lexists(path) and not os.path.isfile(path):
             problems.append(f"{path} exists and is not a regular file")
-    return problems
+    return list(dict.fromkeys(problems))
 
 
 def managed_state(dest: str, managed: str) -> Tuple[str, bytes]:
@@ -515,20 +586,6 @@ def managed_diff(current: bytes, new: bytes) -> List[str]:
     lines = list(difflib.unified_diff(old_lines, new_lines, "the file there now", "the file in the package",
                                       lineterm="", n=3))
     return lines[:MAX_DIFF] + ([f"... and {len(lines) - MAX_DIFF} more lines"] if len(lines) > MAX_DIFF else [])
-
-
-def ancestor_note(managed: str, host: Host) -> Optional[str]:
-    """macOS lets the admin group write /Library/Application Support: say who is in it."""
-    parent = os.path.dirname(os.path.dirname(managed))
-    try:
-        st = os.lstat(parent)
-    except OSError:
-        return None
-    if st.st_mode & stat.S_IWGRP and st.st_gid != host.root_gid:
-        who = host.members(st.st_gid) or ["nobody but root"]
-        return (f"note: {parent} is writable by group {st.st_gid} ({', '.join(who)}). That group can rename the "
-                "folder below it, so the agent account must not be one of them.")
-    return None
 
 
 def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True,
@@ -566,9 +623,13 @@ def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True,
         say("  no difference from the package" if not difference else "  difference from the package:")
         for line in difference:
             say("    " + line)
-    note = ancestor_note(managed, host)
-    if note:
-        say(note)
+    directory = os.path.dirname(managed)
+    fix = folder_fix(directory, host)
+    if fix:
+        say("  " + fix)
+    also = other_entries(managed)
+    if also:
+        say(f"  also in {directory}, which this does not touch: {', '.join(also)}")
     for name in sorted(INSTALL_FILES, key=lambda n: n.encode()):
         say(f"{digest(files[name])}  {name}")
     say(f"{digest(manifest.encode())}  {MANIFEST_NAME} (the manifest of the lines above)")
@@ -762,6 +823,9 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     try:
         make_dirs(parent, host)
         make_dirs(os.path.dirname(managed), host)
+        if folder_fix(os.path.dirname(managed), host):  # root's own folder, wrong mode or group: put right first
+            host.chown(os.path.dirname(managed), host.root_uid, host.root_gid)
+            os.chmod(os.path.dirname(managed), DIR_MODE)
         staged = stage(parent, dict(folder_files, **{MANIFEST_NAME: manifest.encode()}), host)
         staged_managed = write_beside(os.path.dirname(managed), files[MANAGED_NAME], host, MANAGED_STAGING)
         if after_stage is not None:
@@ -868,6 +932,8 @@ def rtk_probe(program: str, env: Dict[str, str]) -> Optional[str]:
                              timeout=20, check=False)
         if ran.returncode != 0:
             return f"`rtk ls` exited {ran.returncode}: {ran.stderr[:120]!r}"
+        subprocess.run([program, "err", "sh", "-c", NOISY], capture_output=True, text=True, env=run_env,
+                       cwd=scratch, timeout=20, check=False)  # it fails on purpose: only what it leaves matters
         kept = sorted({n for _, dirs, names in os.walk(scratch) for n in dirs + names
                        if any(n == record or n.startswith(record + "-") for record in RTK_RECORDS)})
         if kept:
@@ -906,8 +972,10 @@ def managed_report(managed: str, manifest: Dict[str, str], host: Host) -> List[s
     except ValueError:
         problems.append(f"{MANAGED_NAME} is not valid JSON; Claude Code would refuse to start")
     directory = os.path.dirname(managed)
-    if os.lstat(directory).st_mode & 0o005 != 0o005:
-        problems.append(f"{directory} cannot be entered and listed by an ordinary user")
+    here = os.lstat(directory)
+    if (here.st_uid, here.st_gid) != (host.root_uid, host.root_gid) or stat.S_IMODE(here.st_mode) != DIR_MODE:
+        problems.append(f"{directory} is {stat.S_IMODE(here.st_mode):04o} owned by {here.st_uid}:{here.st_gid}, "
+                        f"not root:wheel {DIR_MODE:04o}")
     if os.geteuid() not in (0, host.root_uid):
         try:
             os.close(os.open(managed, os.O_WRONLY | os.O_APPEND))
@@ -941,6 +1009,9 @@ def verify(dest: str, python: str, host: Host, tree: bool = True, managed: str =
     say(f"{'STOP' if mine else 'OK  '}  {managed}  "
         + ("; ".join(mine) if mine else f"root:wheel {FILE_MODE:04o}, readable by an ordinary user, "
            f"sha256 {manifest.get(MANAGED_NAME, '')[:16]}"))
+    also = other_entries(managed)
+    if also:
+        say(f"NOTE  also in {os.path.dirname(managed)}, which this does not judge: {', '.join(also)}")
     if not problems:
         for expected, command, env, rule in PROBES:
             note = " (observe mode: it would have been refused)" if env else (f" (tripwire rule {rule})" if rule else "")
@@ -982,7 +1053,7 @@ def rollback(dest: str, host: Host, installer: str = INSTALLER, managed: str = D
         return stop("rollback must run as root. Run it through /usr/bin/sudo (README, Install).")
     prev, discard = dest + PREVIOUS, dest + DISCARD
     problems = (installer_problems(installer, host) + chain_problems(os.path.dirname(dest), host)
-                + managed_problems(managed, host))
+                + managed_problems(managed, host, contents=False))
     if problems:
         return stop("; ".join(problems) + ". Nothing was changed.")
     if not os.path.lexists(dest) and not os.path.lexists(prev):
@@ -1043,7 +1114,7 @@ def wrapper_interpreter(directory: Path) -> str:
 
 
 # A stand-in for the real program in tests and the self-test: it rewrites as a hook does, and it keeps a
-# history record exactly when its settings do not turn the record off.
+# history record, and a tee log when a command fails, exactly when its settings do not turn them off.
 STUB_RTK = (
     "#!/bin/sh\n"
     "if [ \"$1\" = hook ]; then\n"
@@ -1052,6 +1123,7 @@ STUB_RTK = (
     "\"updatedInput\":{\"command\":\"rtk git status\"}}}'\n"
     "else\n"
     "  [ -n \"$RTK_DB_PATH\" ] || : > \"$HOME/history.db\"\n"
+    "  if [ \"$1\" = err ] && [ \"$RTK_TEE\" != 0 ]; then mkdir -p \"$HOME/tee\"; : > \"$HOME/tee/1_err.log\"; fi\n"
     "fi\n"
 )
 
@@ -1070,6 +1142,8 @@ def make_package(top: Path, rtk: Optional[str] = None) -> Path:
     for item in PAYLOAD:
         if item.name == "bin/rtk":
             (package / item.name).write_text(rtk if rtk is not None else STUB_RTK, encoding="utf-8")
+        elif item.name in ("bin/LICENSE-rtk", "bin/rtk-source.txt"):
+            (package / item.name).write_text(f"stand-in for {item.name}\n", encoding="utf-8")
         elif item.name == "install.py":
             shutil.copyfile(INSTALLER, package / item.name)
         else:  # in a checkout these sit one folder up from install/; in a package, beside this file
@@ -1174,4 +1248,5 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
 
 if __name__ == "__main__":
     BAD_START = start_problem()
+    os.umask(0o022)  # every mode this installer sets is explicit; the mask only keeps the rest tidy
     sys.exit(stop(BAD_START) if BAD_START else main())

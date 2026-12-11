@@ -22,6 +22,13 @@ sys.path.insert(0, str(GUARDRAILS / "install"))
 import fetch_rtk  # noqa: E402
 
 PROGRAM = b"\xcf\xfa\xed\xfe a stand-in for the rtk program\n"
+LICENCE = b"                                 Apache License\n                           Version 2.0, January 2004\n"
+
+
+def licence_at(tmp: str, data: bytes = LICENCE) -> Path:
+    path = Path(tmp, "LICENSE")
+    path.write_bytes(data)
+    return path
 
 
 def tarball(members: List[Tuple[str, bytes, Optional[bytes]]]) -> bytes:
@@ -48,6 +55,7 @@ def lock_for(data: bytes, **changes: str) -> Dict[str, str]:
     lock = {"version": "0.44.2", "repository": "rtk-ai/rtk", "licence": "Apache-2.0",
             "asset": "rtk-aarch64-apple-darwin.tar.gz",
             "url": "https://github.com/rtk-ai/rtk/releases/download/v0.44.2/rtk-aarch64-apple-darwin.tar.gz",
+            "licence_sha256": hashlib.sha256(LICENCE).hexdigest(),
             "sha256": hashlib.sha256(data).hexdigest()}
     lock.update(changes)
     return lock
@@ -60,18 +68,41 @@ class Fetch(unittest.TestCase):
             tar = Path(tmp, "a.tar.gz")
             tar.write_bytes(data)
             out = Path(tmp, "out", "rtk")
-            digest = fetch_rtk.fetch(lock_for(data), out, tar)
+            digest = fetch_rtk.fetch(lock_for(data), out, tar, licence_at(tmp))
             self.assertEqual(out.read_bytes(), PROGRAM)
             self.assertEqual(digest, hashlib.sha256(PROGRAM).hexdigest())
             self.assertEqual(stat.S_IMODE(os.lstat(out).st_mode), 0o755)
-            self.assertEqual(os.listdir(out.parent), ["rtk"])
+            self.assertEqual(sorted(os.listdir(out.parent)), ["LICENSE-rtk", "rtk", "rtk-source.txt"])
+            self.assertEqual(Path(out.parent, "LICENSE-rtk").read_bytes(), LICENCE)
+            self.assertEqual(stat.S_IMODE(os.lstat(out.parent / "LICENSE-rtk").st_mode), 0o644)
+            note = Path(out.parent, "rtk-source.txt").read_text(encoding="utf-8")
+            for fact in ("rtk 0.44.2", "https://github.com/rtk-ai/rtk (tag v0.44.2)", "Apache-2.0",
+                         hashlib.sha256(PROGRAM).hexdigest(), lock_for(data)["sha256"]):
+                self.assertIn(fact, note)
+
+    def test_a_licence_that_is_missing_changed_or_not_apache_stops_the_build_and_nothing_is_written(self) -> None:
+        data = tarball([("rtk", PROGRAM, None)])
+        cases: Dict[str, Tuple[Optional[bytes], Dict[str, str]]] = {
+            "a missing licence": (None, {}),
+            "a changed licence": (LICENCE + b"extra\n", {}),
+            "a licence that is not the one named": (b"MIT License\n", {"licence_sha256": hashlib.sha256(b"MIT License\n").hexdigest()}),
+        }
+        for name, (text, changes) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory(prefix="fetch-") as tmp:
+                tar = Path(tmp, "a.tar.gz")
+                tar.write_bytes(data)
+                out = Path(tmp, "out", "rtk")
+                where = licence_at(tmp, text) if text is not None else Path(tmp, "nothing-here")
+                with self.assertRaises(ValueError):
+                    fetch_rtk.fetch(lock_for(data, **changes), out, tar, where)
+                self.assertFalse(out.parent.exists())
 
     def test_a_dot_slash_name_is_the_same_program(self) -> None:
         data = tarball([("./rtk", PROGRAM, None)])
         with tempfile.TemporaryDirectory(prefix="fetch-") as tmp:
             tar = Path(tmp, "a.tar.gz")
             tar.write_bytes(data)
-            fetch_rtk.fetch(lock_for(data), Path(tmp, "rtk"), tar)
+            fetch_rtk.fetch(lock_for(data), Path(tmp, "rtk"), tar, licence_at(tmp))
             self.assertEqual(Path(tmp, "rtk").read_bytes(), PROGRAM)
 
     def test_a_digest_that_does_not_match_stops_before_the_archive_is_opened(self) -> None:
@@ -82,7 +113,7 @@ class Fetch(unittest.TestCase):
             out = Path(tmp, "out", "rtk")
             with mock.patch.object(fetch_rtk, "program_from", side_effect=AssertionError("opened")):
                 with self.assertRaises(ValueError) as caught:
-                    fetch_rtk.fetch(lock_for(data, sha256="0" * 64), out, tar)
+                    fetch_rtk.fetch(lock_for(data, sha256="0" * 64), out, tar, licence_at(tmp))
             self.assertIn("nothing was opened", str(caught.exception))
             self.assertFalse(out.exists())
             self.assertFalse(out.parent.exists())
@@ -105,7 +136,7 @@ class Fetch(unittest.TestCase):
                 tar.write_bytes(data)
                 out = Path(tmp, "out", "rtk")
                 with self.assertRaises(ValueError):
-                    fetch_rtk.fetch(lock_for(data), out, tar)
+                    fetch_rtk.fetch(lock_for(data), out, tar, licence_at(tmp))
                 self.assertFalse(out.exists())
 
     def test_an_oversize_program_is_refused(self) -> None:
@@ -115,7 +146,7 @@ class Fetch(unittest.TestCase):
             tar.write_bytes(data)
             with mock.patch.object(fetch_rtk, "MAX_PROGRAM", 4):
                 with self.assertRaises(ValueError):
-                    fetch_rtk.fetch(lock_for(data), Path(tmp, "rtk"), tar)
+                    fetch_rtk.fetch(lock_for(data), Path(tmp, "rtk"), tar, licence_at(tmp))
 
     def test_a_download_must_be_https_and_small(self) -> None:
         with self.assertRaises(ValueError):
@@ -141,12 +172,16 @@ class Lock(unittest.TestCase):
         self.assertEqual(lock["version"], "0.44.2")
         self.assertEqual(lock["asset"], "rtk-aarch64-apple-darwin.tar.gz")
         self.assertRegex(lock["sha256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(lock["licence_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(lock["licence"], "Apache-2.0")
         self.assertTrue(lock["url"].startswith("https://github.com/rtk-ai/rtk/releases/download/v0.44.2/"))
 
     def test_each_kind_of_bad_lock_is_refused(self) -> None:
         good = lock_for(b"x")
         broken: Dict[str, Callable[[Dict[str, object]], object]] = {
             "a short digest": lambda d: d.update(sha256="abc"),
+            "a short licence digest": lambda d: d.update(licence_sha256="abc"),
+            "a missing licence digest": lambda d: d.pop("licence_sha256"),
             "an upper-case digest": lambda d: d.update(sha256="A" * 64),
             "an extra key": lambda d: d.update(extra="x"),
             "a missing key": lambda d: d.pop("licence"),
@@ -182,7 +217,7 @@ class Command(unittest.TestCase):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = fetch_rtk.main(["--lock", str(lock_path), "--out", str(Path(tmp, "o", "rtk")),
-                                           "--from-file", str(tar)])
+                                           "--from-file", str(tar), "--licence-from-file", str(licence_at(tmp))])
                 self.assertEqual(code, want_code)
                 if want_code == 0:
                     self.assertIn("rtk 0.44.2 from rtk-ai/rtk (Apache-2.0)", out.getvalue())
