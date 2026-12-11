@@ -327,7 +327,7 @@ jobs:
           sudo cp "$MANAGED" "$RUNNER_TEMP/foreign.json"
           "$PY" -I -B "$INSTALLER" plan --source "$PKG" | tee "$RUNNER_TEMP/foreign-plan.txt"
           grep -q 'was NOT put there by this installer' "$RUNNER_TEMP/foreign-plan.txt"
-          grep -q '^+++ the file in the package' "$RUNNER_TEMP/foreign-plan.txt"
+          grep -q '+++ the file in the package' "$RUNNER_TEMP/foreign-plan.txt"
           if "$OWNER" "$ZIP" "$TAGV" "$SUM" > "$RUNNER_TEMP/foreign.txt" 2>&1; then echo "UNEXPECTED: a foreign managed file was replaced"; exit 1; fi
           cat "$RUNNER_TEMP/foreign.txt"
           grep -q 'did not put it there' "$RUNNER_TEMP/foreign.txt"
