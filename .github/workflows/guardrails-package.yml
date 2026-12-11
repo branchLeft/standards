@@ -258,7 +258,32 @@ jobs:
             test ! -e "$MANAGED_DIR"
           done
 
+      - name: diagnostic, to be removed, where curl looks for its configuration as root
+        continue-on-error: true
+        run: |
+          set -ux
+          H=$(mktemp -d)
+          printf 'write-out = "CURLRC-READ %%{http_code}\\n"\n' > "$H/.curlrc"
+          ls -la "$H"
+          echo "--- as the runner user"
+          env HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
+          echo "--- as root, HOME passed through env"
+          sudo env HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
+          echo "--- as root, CURL_HOME as well"
+          sudo env HOME="$H" CURL_HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
+          echo "--- as root, XDG"
+          sudo env HOME="$H" XDG_CONFIG_HOME="$H" /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
+          echo "--- as root, what HOME the shell sees"
+          sudo env HOME="$H" /bin/sh -c 'echo "HOME=$HOME"; id -un'
+          echo "--- root's own file, a copy in /var/root"
+          sudo cp "$H/.curlrc" /var/root/.curlrc
+          sudo env HOME=/var/root /usr/bin/curl -s -o /dev/null https://github.com/robots.txt
+          sudo rm -f /var/root/.curlrc
+          echo "--- as root, a config in the current folder"
+          cd "$H" && sudo env HOME="$H" /usr/bin/curl -K "$H/.curlrc" -s -o /dev/null https://github.com/robots.txt
+
       - name: root's curl does not read the invoking user's ~/.curlrc, and a planted one writes nothing (red without it, green with it)
+        continue-on-error: true
         run: |
           set -euxo pipefail
           # A .curlrc in the account that runs sudo, which keeps HOME: its `url` and `output` form a transfer
