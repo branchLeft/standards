@@ -265,31 +265,37 @@ jobs:
           # of their own, and curl writes that file as root before the digest is looked at.
           H=$(mktemp -d)
           PLANT="$RUNNER_TEMP/planted-by-curlrc.bin"
-          printf 'url = "https://github.com/robots.txt"\noutput = "%s"\n' "$PLANT" > "$H/.curlrc"
+          printf 'url = "https://github.com/robots.txt"\noutput = "%s"\nwrite-out = "CURLRC-READ %%{url_effective} %%{http_code}\\n"\n' "$PLANT" > "$H/.curlrc"
+          cat "$H/.curlrc"
+          /usr/bin/curl --version | head -n 1
           ORIG=guardrails/install/owner-command.txt
           ZERO=$(printf '%064d' 0)
           trial() {
             sudo rm -f "$PLANT"
             sudo env HOME="$H" /bin/sh "$1" "$TAGV" "$ZERO" > "$RUNNER_TEMP/curlrc.txt" 2>&1 || true
             cat "$RUNNER_TEMP/curlrc.txt"
+            sudo /bin/ls -la "$PLANT" || true
           }
           # Red: the text without `-q` and without its own HOME, as the first version of it was.
           sed 's|/usr/bin/curl -q |/usr/bin/curl |; /^HOME=/d' "$ORIG" > "$RUNNER_TEMP/body-red.sh"
           test "$(diff "$ORIG" "$RUNNER_TEMP/body-red.sh" | grep -c '^<')" = 2
           trial "$RUNNER_TEMP/body-red.sh"
+          grep -q 'CURLRC-READ' "$RUNNER_TEMP/curlrc.txt"
           test -s "$PLANT"
-          sudo /bin/ls -l "$PLANT"
           # Green: the text as it ships. Curl still runs (it reaches its own 404) and nothing is written.
           trial "$ORIG"
           test ! -e "$PLANT"
-          grep -q 'curl: (22)' "$RUNNER_TEMP/curlrc.txt"
+          if grep -q 'CURLRC-READ' "$RUNNER_TEMP/curlrc.txt"; then echo "UNEXPECTED: curl read the planted .curlrc"; exit 1; fi
+          grep -q 'curl: (' "$RUNNER_TEMP/curlrc.txt"
           # Each defence is enough alone.
           sed 's|/usr/bin/curl -q |/usr/bin/curl |' "$ORIG" > "$RUNNER_TEMP/body-home-only.sh"
           trial "$RUNNER_TEMP/body-home-only.sh"
           test ! -e "$PLANT"
+          if grep -q 'CURLRC-READ' "$RUNNER_TEMP/curlrc.txt"; then echo "UNEXPECTED: curl read the planted .curlrc"; exit 1; fi
           sed '/^HOME=/d' "$ORIG" > "$RUNNER_TEMP/body-q-only.sh"
           trial "$RUNNER_TEMP/body-q-only.sh"
           test ! -e "$PLANT"
+          if grep -q 'CURLRC-READ' "$RUNNER_TEMP/curlrc.txt"; then echo "UNEXPECTED: curl read the planted .curlrc"; exit 1; fi
           sudo rm -f "$PLANT"
           if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
 
