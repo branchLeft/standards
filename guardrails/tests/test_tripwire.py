@@ -953,7 +953,7 @@ class TypeCheck(unittest.TestCase):
             self.skipTest("mypy is not installed here; CI runs it, see guardrails/README.md")
         # Today's mypy cannot target 3.9; the 3.9 syntax floor is held by the
         # feature_version parse in Budget, and the suite runs on /usr/bin/python3.
-        env = dict(os.environ, MYPYPATH=f"{GUARDRAILS}:{GUARDRAILS / 'install'}")
+        env = dict(os.environ, MYPYPATH=f"{GUARDRAILS}:{GUARDRAILS / 'install'}:{GUARDRAILS / 'tests'}")
         done = subprocess.run(
             [python, "-m", "mypy", "--strict", "--disallow-any-explicit", "--python-version", "3.10",
              "--explicit-package-bases", str(TRIPWIRE), str(PROSE),
