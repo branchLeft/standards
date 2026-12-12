@@ -18,7 +18,7 @@ top=standards-${ref#refs/heads/}
 /usr/bin/tar -tzf "$t/tree.tgz" > "$t/list"
 [ "$(/usr/bin/head -n 1 "$t/list")" = "$top/" ] || bad "the folder name in the download"
 /bin/mkdir "$t/tree"
-/usr/bin/tar -xzf "$t/tree.tgz" -C "$t/tree" --strip-components 1 --no-same-owner "$top/guardrails/install/install.py" "$top/guardrails/managed-settings.json" "$top/guardrails/package-serial" "$top/guardrails/prose.py" "$top/guardrails/rtk.lock" "$top/guardrails/rules.json" "$top/guardrails/tripwire.py"
+/usr/bin/tar -xzf "$t/tree.tgz" -C "$t/tree" --strip-components 1 --no-same-owner --no-same-permissions "$top/guardrails/install/install.py" "$top/guardrails/managed-settings.json" "$top/guardrails/package-serial" "$top/guardrails/prose.py" "$top/guardrails/rtk.lock" "$top/guardrails/rules.json" "$top/guardrails/tripwire.py"
 "$py" -I -B "$t/tree/guardrails/install/install.py" assemble --tree "$t/tree" --archive "$t/tree.tgz" --out "$t/package"
 "$py" -I -B "$t/package/install.py" plan --source "$t/package"
 "$py" -I -B "$t/package/install.py" apply --source "$t/package" --expect-manifest-sha256 "$(/usr/bin/shasum -a 256 < "$t/package/MANIFEST.sha256" | /usr/bin/cut -d " " -f 1)" $extra

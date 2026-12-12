@@ -133,7 +133,7 @@ class OwnerCommand(unittest.TestCase):
 
     def test_exactly_the_six_files_the_installer_reads_are_unpacked_and_nothing_else(self) -> None:
         extract = self.lines()[self.at("/usr/bin/tar -xzf")]
-        self.assertIn("--strip-components 1 --no-same-owner", extract)
+        self.assertIn("--strip-components 1 --no-same-owner --no-same-permissions", extract)
         named = re.findall(r'"\$top/([^"]+)"', extract)
         self.assertEqual(sorted(named), sorted(install.TREE_MEMBERS))
         self.assertEqual(len(re.findall(r'"\$top/', extract)), len(install.TREE_MEMBERS))

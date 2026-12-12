@@ -128,7 +128,7 @@ jobs:
           tar -tzf "$RUNNER_TEMP/tree.tgz" > "$RUNNER_TEMP/tree.list"
           test "$(head -n 1 "$RUNNER_TEMP/tree.list")" = "$TOP/"
           sudo mkdir "$R/tree"
-          sudo /bin/sh -c 'umask 077 && exec "$@"' sh tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/package-serial" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
+          sudo /bin/sh -c 'umask 077 && exec "$@"' sh tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner --no-same-permissions "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/package-serial" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
           sudo cp "$RUNNER_TEMP/tree.tgz" "$R/tree.tgz"
           sudo chmod 644 "$R/tree.tgz"
           SERIAL=$(sed -n '1s/^serial //p' guardrails/package-serial)
@@ -208,7 +208,7 @@ jobs:
           }
           mkdir "$RUNNER_TEMP/main-serial"
           if grep -qx 'standards-main/guardrails/package-serial' "$RUNNER_TEMP/main.list"; then
-            tar -xzf "$RUNNER_TEMP/main.tgz" -C "$RUNNER_TEMP/main-serial" --strip-components 1 --no-same-owner standards-main/guardrails/package-serial
+            tar -xzf "$RUNNER_TEMP/main.tgz" -C "$RUNNER_TEMP/main-serial" --strip-components 1 --no-same-owner --no-same-permissions standards-main/guardrails/package-serial
             cat "$RUNNER_TEMP/main-serial/guardrails/package-serial" guardrails/package-serial
             ok "$RUNNER_TEMP/main-serial/guardrails/package-serial" guardrails/package-serial
           else
