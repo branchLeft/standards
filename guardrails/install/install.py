@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Install the tripwire, the rtk program and the managed settings root-owned, and prove it is what was meant.
 
-    install.py assemble --tree DIR --commit SHA --out DIR
+    install.py assemble --tree DIR --archive FILE --out DIR
                                                       as root: lay the package out from an unpacked tree of one
                                                       commit, with rtk fetched from upstream and checked
+    install.py serial --repo DIR [--write]            for authors: check, or bring in step, the package serial
     install.py plan --source DIR                      read-only: what apply would do
     install.py apply --expect-manifest-sha256 HEX --source DIR [--adopt]
                                                       as root: stage, verify, rename into place
@@ -379,15 +380,16 @@ def package_problems(source: Path, files: Dict[str, bytes]) -> List[str]:
     if not problems and text != manifest_text(files):
         problems.append(f"{MANIFEST_NAME} does not say what the files in the package say")
     if parse_commit(files.get(COMMIT_NAME, b"")) is None:
-        problems.append(f"{COMMIT_NAME} does not read as `commit <40 hex digits>` and `commit-time <seconds>`")
+        problems.append(f"{COMMIT_NAME} does not read as `commit <40 hex digits>` and `serial <number>`")
     return problems
 
 
 LOCK_KEYS = ("asset", "licence", "licence_sha256", "repository", "sha256", "url", "version")
 LICENCE_NAME, RTK_NOTE_NAME, COMMIT_NAME = "bin/LICENSE-rtk", "bin/rtk-source.txt", "commit.txt"
 LOCK_PATH = "guardrails/rtk.lock"
-# Where each file of the package sits in the repository's tree. These six paths, and no others, are
-# read from the tree the owner command unpacks; the owner command names the same six when it unpacks.
+SERIAL_PATH = "guardrails/package-serial"
+# Where each file of the package sits in the repository's tree. These seven paths, and no others, are
+# read from the tree the owner command unpacks; the owner command names the same seven when it unpacks.
 TREE_PATHS: Dict[str, str] = {
     "install.py": "guardrails/install/install.py",
     "managed-settings.json": "guardrails/managed-settings.json",
@@ -395,25 +397,27 @@ TREE_PATHS: Dict[str, str] = {
     "rules.json": "guardrails/rules.json",
     "tripwire.py": "guardrails/tripwire.py",
 }
-TREE_MEMBERS = tuple(sorted([*TREE_PATHS.values(), LOCK_PATH]))
+INPUT_PATHS = tuple(sorted([*TREE_PATHS.values(), LOCK_PATH]))  # what the serial counts changes to
+TREE_MEMBERS = tuple(sorted([*INPUT_PATHS, SERIAL_PATH]))
 TREE_DIRS = ("guardrails", "guardrails/install")
 MAX_ARCHIVE = 50_000_000
 MAX_PROGRAM = 100_000_000
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
-COMMIT_RE = re.compile(r"commit ([0-9a-f]{40})\ncommit-time ([0-9]{9,11})\n\Z")
+COMMIT_RE = re.compile(r"commit ([0-9a-f]{40})\nserial ([0-9]{1,9})\n\Z")
+SERIAL_RE = re.compile(r"serial ([0-9]{1,9})\ninputs ([0-9a-f]{64})\n\Z")
 CURL = "/usr/bin/curl"
 EARLIEST_COMMIT = 1_577_836_800  # 1 January 2020: no commit of this repository is older
 Fetcher = Callable[[str, int], bytes]
 
 
-def commit_text(sha: str, when: int) -> str:
-    return f"commit {sha}\ncommit-time {when}\n"
+def commit_text(sha: str, serial: int) -> str:
+    return f"commit {sha}\nserial {serial}\n"
 
 
 def parse_commit(data: bytes) -> Optional[Tuple[str, int]]:
-    """(commit sha, commit time as seconds since 1970) from a commit.txt, or None when it is not one."""
+    """(commit sha, package serial) from a commit.txt, or None when it is not one."""
     hit = COMMIT_RE.match(data.decode("utf-8", "replace"))
     return (hit.group(1), int(hit.group(2))) if hit else None
 
@@ -422,9 +426,28 @@ def stamp(when: int) -> str:
     return datetime.datetime.fromtimestamp(when, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def inputs_digest(contents: Dict[str, bytes]) -> str:
+    """One digest over the files whose changes the package serial counts: path and sha256 of each, in order."""
+    return hashlib.sha256("".join(f"{hashlib.sha256(contents[path]).hexdigest()}  {path}\n"
+                                  for path in INPUT_PATHS).encode("utf-8")).hexdigest()
+
+
+def read_serial(tree: Path) -> int:
+    """The serial of the unpacked tree. The file says the serial and the digest of the inputs it counts, and
+    a tree whose inputs are not those it names has a serial nobody bumped: refused."""
+    hit = SERIAL_RE.match(read_regular(str(tree / SERIAL_PATH)).decode("utf-8", "replace"))
+    if hit is None:
+        raise ValueError(f"{SERIAL_PATH} does not read as `serial <number>` and `inputs <64 hex digits>`")
+    found = inputs_digest({path: read_regular(str(tree / path)) for path in INPUT_PATHS})
+    if hit.group(2) != found:
+        raise ValueError(f"{SERIAL_PATH} names inputs {hit.group(2)[:12]} but the files in the tree are "
+                         f"{found[:12]}: the serial was not bumped with them")
+    return int(hit.group(1))
+
+
 def downgrade_problem(dest: str, files: Dict[str, bytes]) -> Optional[str]:
-    """Why this package may not replace the install now at `dest`: it is built from an older commit.
-    Nothing installed, or an install that records no commit, is no reason to refuse. The same commit may be
+    """Why this package may not replace the install now at `dest`: its serial is lower than the installed one.
+    Nothing installed, or an install that records no serial, is no reason to refuse. The same serial may be
     installed again. `rollback` is the deliberate way back, and it does not come through here."""
     new = parse_commit(files.get(COMMIT_NAME, b""))
     try:
@@ -433,9 +456,9 @@ def downgrade_problem(dest: str, files: Dict[str, bytes]) -> Optional[str]:
         return None
     if new is None or old is None or new[1] >= old[1]:
         return None
-    return (f"this package is commit {new[0][:12]} from {stamp(new[1])}, which is older than the commit "
-            f"{old[0][:12]} from {stamp(old[1])} that is installed. Going back is refused here: a stale answer "
-            "from GitHub looks the same. To go back on purpose, run rollback.")
+    return (f"this package is serial {new[1]} (commit {new[0][:12]}), which is older than serial {old[1]} "
+            f"(commit {old[0][:12]}) that is installed. Going back is refused here: a stale archive from "
+            "GitHub looks the same. To go back on purpose, run rollback.")
 
 
 def read_lock(data: bytes) -> Dict[str, str]:
@@ -566,13 +589,30 @@ def checkout_problems(tree: Path, host: Host) -> List[str]:
     return problems
 
 
-def commit_time(tree: Path) -> int:
-    """When the commit was made, as the unpacked files say: the archive gives every file the commit's time."""
+def serial_in_step(repo: Path, write: bool) -> int:
+    """For whoever changes the package's inputs: say whether the serial file is in step with them, and with
+    `write` bring it in step by raising the serial by one. A test and the rehearsal job refuse a change to
+    the inputs that does not come with a higher serial than main's."""
+    current = inputs_digest({path: read_regular(str(repo / path)) for path in INPUT_PATHS})
+    hit = SERIAL_RE.match(read_regular(str(repo / SERIAL_PATH)).decode("utf-8", "replace")) \
+        if os.path.lexists(repo / SERIAL_PATH) else None
+    if hit is not None and hit.group(2) == current:
+        say(f"serial {hit.group(1)} is in step with the inputs {current[:12]}")
+        return 0
+    if not write:
+        return stop(f"{SERIAL_PATH} is not in step with the inputs {current[:12]}; "
+                    f"run `install.py serial --repo {repo} --write` and commit the result")
+    number = int(hit.group(1)) + 1 if hit is not None else 1
+    (repo / SERIAL_PATH).write_text(f"serial {number}\ninputs {current}\n", encoding="utf-8")
+    say(f"{SERIAL_PATH} is now serial {number}, inputs {current[:12]}")
+    return 0
+
+
+def made_time(tree: Path) -> Optional[int]:
+    """When the commit was made, as the unpacked files say (the archive gives every file the commit's time).
+    Information only: nothing is decided from it, and a tree unpacked without its times has none."""
     when = int(os.lstat(str(tree / LOCK_PATH)).st_mtime)
-    if when < EARLIEST_COMMIT or when > int(time.time()) + 600:
-        raise ValueError(f"the files in the tree are dated {stamp(when)}, which cannot be a commit time; "
-                         "the archive must be unpacked with its own file times")
-    return when
+    return when if EARLIEST_COMMIT <= when <= int(time.time()) + 600 else None
 
 
 def package_files(tree: Path, commit: str, fetch: Fetcher) -> Dict[str, bytes]:
@@ -580,7 +620,7 @@ def package_files(tree: Path, commit: str, fetch: Fetcher) -> Dict[str, bytes]:
     lock = read_lock(read_regular(str(tree / LOCK_PATH)))
     files = {name: read_regular(str(tree / path)) for name, path in TREE_PATHS.items()}
     files.update(rtk_files(lock, fetch))
-    files[COMMIT_NAME] = commit_text(commit, commit_time(tree)).encode("utf-8")
+    files[COMMIT_NAME] = commit_text(commit, read_serial(tree)).encode("utf-8")
     return files
 
 
@@ -600,29 +640,63 @@ def write_package(out: Path, files: Dict[str, bytes]) -> None:
     os.chmod(out, DIR_MODE)
 
 
-def assemble(tree: Path, out: Path, commit: str, python: str, host: Host, fetch: Fetcher = curl_fetch,
+def archive_problems(archive: Path, host: Host) -> List[str]:
+    """The downloaded archive must be a regular file only root can write, in a folder only root can write."""
+    path = os.path.abspath(str(archive))
+    problems = [f"the archive's folder {problem}" for problem in chain_problems(os.path.dirname(path), host)]
+    try:
+        st = os.lstat(path)
+    except OSError as err:
+        return problems + [f"{archive} cannot be read: {err.strerror}"]
+    if not stat.S_ISREG(st.st_mode):
+        problems.append(f"{archive} is not a regular file")
+    elif hole(st, host):
+        problems.append(f"{archive} {hole(st, host)}")
+    return problems
+
+
+def archive_commit(archive: Path) -> str:
+    """The commit a GitHub source archive was made from: the comment of its pax global header, which is
+    what `git get-tar-commit-id` prints. A ValueError says why there is none, or why it is not a sha."""
+    try:
+        fd = os.open(str(archive), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            with tarfile.open(fileobj=handle, mode="r:gz") as opened:
+                comment = opened.pax_headers.get("comment")
+    except (tarfile.TarError, OSError, EOFError) as err:
+        raise ValueError(f"the archive cannot be read: {err}") from err
+    if comment is None:
+        raise ValueError("the archive carries no commit id (no comment in its global header)")
+    if not HEX40.match(comment):
+        raise ValueError(f"the commit id in the archive is {comment[:60]!r}, not 40 lowercase hex digits")
+    return comment
+
+
+def assemble(tree: Path, archive: Path, out: Path, python: str, host: Host, fetch: Fetcher = curl_fetch,
              tree_check: bool = True, installer: str = INSTALLER) -> int:
     """Turn the unpacked tree of one commit into the package `plan` and `apply` read: the five files of
-    the tree, rtk and its licence fetched from upstream and checked against the lock, and the commit."""
+    the tree, rtk and its licence fetched from upstream and checked against the lock, and the commit,
+    which is the id the archive itself carries."""
     if not host.is_root():
         return stop("assemble must run as root. Run it through /usr/bin/sudo (README, Install).")
-    if not HEX40.match(commit):
-        return stop(f"{commit!r} is not a 40-digit commit sha. Nothing was changed.")
     _, problems, _ = interpreter_report(python, host, tree_check)
-    problems = installer_problems(installer, host) + checkout_problems(tree, host) + problems
+    problems = installer_problems(installer, host) + checkout_problems(tree, host) + archive_problems(archive, host) + problems
     problems += [f"{out} exists already"] if os.path.lexists(out) else []
     problems += [f"the folder for {out} {why}" for why in chain_problems(os.path.dirname(str(out)), host)]
     if problems:
         return stop("; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
                     + ". Nothing was changed.")
     try:
+        commit = archive_commit(archive)
         files = package_files(tree, commit, fetch)
         write_package(out, files)
     except (ValueError, OSError) as err:
         shutil.rmtree(out, ignore_errors=True)
         return stop(f"{err}. Nothing was installed.")
-    parsed = parse_commit(files[COMMIT_NAME])
-    say(f"commit        {commit}  made {stamp(parsed[1]) if parsed else '?'}  (information only; the sha above is what was fetched)")
+    when = made_time(tree)
+    record = parse_commit(files[COMMIT_NAME])
+    say(f"commit        {commit}  serial {record[1] if record else '?'}"
+        f"  made {stamp(when) if when else 'at an unknown time'}  (the id is the archive's own; the date is information only)")
     say(f"rtk           {digest(files['bin/rtk'])}  bin/rtk, from the upstream asset whose digest {read_lock(read_regular(str(tree / LOCK_PATH)))['sha256']} is pinned")
     say(f"package       {out}")
     return 0
@@ -889,7 +963,7 @@ def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True,
         say(f"  also in {directory}, which this does not touch: {', '.join(also)}")
     parsed = parse_commit(files.get(COMMIT_NAME, b""))
     if parsed:
-        say(f"commit        {parsed[0]}  made {stamp(parsed[1])}")
+        say(f"commit        {parsed[0]}  serial {parsed[1]}")
     for name in sorted(INSTALL_FILES, key=lambda n: n.encode()):
         say(f"{digest(files[name])}  {name}")
     say(f"{digest(manifest.encode())}  {MANIFEST_NAME} (the manifest of the lines above)")
@@ -1273,7 +1347,7 @@ def verify(dest: str, python: str, host: Host, tree: bool = True, managed: str =
     if COMMIT_NAME in found:
         installed = parse_commit(read_regular(os.path.join(dest, COMMIT_NAME)))
         if installed:
-            say(f"INFO  built from commit {installed[0]}, made {stamp(installed[1])}")
+            say(f"INFO  built from commit {installed[0]}, serial {installed[1]}")
         else:
             problems.append(f"{COMMIT_NAME} does not read as a commit record")
     mine = managed_report(managed, manifest, host)
@@ -1407,11 +1481,11 @@ def fake_root(top: str) -> Host:
                 members=lambda gid: [])
 
 
-STAND_IN_COMMIT, STAND_IN_TIME = "0123456789abcdef0123456789abcdef01234567", 1_700_000_000
+STAND_IN_COMMIT, STAND_IN_SERIAL = "0123456789abcdef0123456789abcdef01234567", 1
 
 
 def make_package(top: Path, rtk: Optional[str] = None, commit: str = STAND_IN_COMMIT,
-                 when: int = STAND_IN_TIME) -> Path:
+                 serial: int = STAND_IN_SERIAL) -> Path:
     """A package laid out as `assemble` lays it out, from the checkout this file sits in, with a stand-in rtk program."""
     package = top / "package"
     (package / "bin").mkdir(parents=True)
@@ -1421,7 +1495,7 @@ def make_package(top: Path, rtk: Optional[str] = None, commit: str = STAND_IN_CO
         elif item.name in ("bin/LICENSE-rtk", "bin/rtk-source.txt"):
             (package / item.name).write_text(f"stand-in for {item.name}\n", encoding="utf-8")
         elif item.name == COMMIT_NAME:
-            (package / item.name).write_text(commit_text(commit, when), encoding="utf-8")
+            (package / item.name).write_text(commit_text(commit, serial), encoding="utf-8")
         elif item.name == "install.py":
             shutil.copyfile(INSTALLER, package / item.name)
         else:  # in a checkout these sit one folder up from install/; in a package, beside this file
@@ -1483,12 +1557,6 @@ def self_test() -> int:
     return 0 if results and all(ok for _, ok in results) else 1
 
 
-def hex40(text: str) -> str:
-    if not HEX40.match(text):
-        raise argparse.ArgumentTypeError("must be 40 lowercase hex digits")
-    return text
-
-
 def hex64(text: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", text):
         raise argparse.ArgumentTypeError("must be 64 lowercase hex digits")
@@ -1501,10 +1569,13 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
     parser.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     sub = parser.add_subparsers(dest="command")
     built = sub.add_parser("assemble", help="lay the package out from an unpacked tree of one commit")
-    built.add_argument("--tree", required=True, help="the root-only folder the six files were unpacked into")
-    built.add_argument("--commit", required=True, type=hex40, help="the 40-digit sha of the commit the tree is")
+    built.add_argument("--tree", required=True, help="the root-only folder the seven files were unpacked into")
+    built.add_argument("--archive", required=True, help="the downloaded archive; its own commit id is the commit")
     built.add_argument("--out", required=True, help="a new folder, in a root-only place, for the package")
     built.add_argument("--python", default=CLT_PYTHON)
+    counted = sub.add_parser("serial", help="check, or with --write bring in step, the package serial file of a checkout")
+    counted.add_argument("--repo", required=True, help="the checkout (its guardrails/ folder)")
+    counted.add_argument("--write", action="store_true")
     for name in ("plan", "apply", "verify", "rollback"):
         one = sub.add_parser(name)
         one.add_argument("--dest", default=DEFAULT_DEST)
@@ -1523,8 +1594,10 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
     if args.command is None:
         parser.error("give a command: plan, apply, verify or rollback (or --self-test)")
     if args.command == "assemble":
-        return assemble(Path(args.tree), Path(args.out), args.commit, args.python, host, curl_fetch, tree,
+        return assemble(Path(args.tree), Path(args.archive), Path(args.out), args.python, host, curl_fetch, tree,
                         installer)
+    if args.command == "serial":
+        return serial_in_step(Path(args.repo), args.write)
     dest: str = args.dest
     managed: str = args.managed
     if args.command == "rollback":

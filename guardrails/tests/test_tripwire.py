@@ -960,6 +960,7 @@ class TypeCheck(unittest.TestCase):
              str(GUARDRAILS / "install" / "install.py"),
              str(Path(__file__)), str(Path(__file__).with_name("test_install.py")),
              str(Path(__file__).with_name("test_assemble.py")), str(Path(__file__).with_name("test_package.py")),
+             str(Path(__file__).with_name("make_archive.py")),
              str(Path(__file__).with_name("test_rtk_program.py"))],
             capture_output=True, text=True, env=env, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

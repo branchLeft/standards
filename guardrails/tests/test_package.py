@@ -110,27 +110,22 @@ class OwnerCommand(unittest.TestCase):
                 "http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY",
                 "umask 077"]
         self.assertEqual(self.lines()[:len(want)], want)
-        self.assertEqual(self.lines()[len(want)], "ref=main")
+        self.assertEqual(self.lines()[len(want)], "ref=refs/heads/main")
 
-    def test_the_ref_is_one_line_and_names_main(self) -> None:
-        self.assertEqual([line for line in self.lines() if line.startswith("ref=")], ["ref=main"])
-        self.assertEqual(len([line for line in self.lines() if "$ref" in line]), 2)  # the API address and the echo
+    def test_the_ref_is_one_line_and_names_the_branch_main(self) -> None:
+        self.assertEqual([line for line in self.lines() if line.startswith("ref=")], ["ref=refs/heads/main"])
+        self.assertEqual(len([line for line in self.lines() if "$ref" in line or "${ref" in line]), 2)  # the address, the folder
 
-    def test_the_commit_comes_from_the_api_over_https_without_a_login_and_is_shape_checked_before_use(self) -> None:
-        api = self.lines()[self.at("get --max-filesize 100")]
-        self.assertIn('--header "Accept: application/vnd.github.sha"', api)
-        self.assertTrue(api.endswith('"https://api.github.com/repos/branchLeft/standards/commits/$ref"'))
-        self.assertNotRegex(self.body(), r"(?i)authorization|token|password|secret|\bgh\b|netrc")
-        order = [self.at("get --max-filesize 100"), self.at("sha=$(/bin/cat"), self.at('case $sha in "" | *[!0-9a-f]*)'),
-                 self.at('[ "${#sha}" -eq 40 ]'), self.at("get --max-filesize 60000000"), self.at("top=standards-$sha")]
-        self.assertEqual(order, sorted(order))
-        self.assertIn('bad "the answer from GitHub"', self.lines()[order[2]])
-        self.assertIn('bad "the answer from GitHub"', self.lines()[order[3]])
+    def test_there_is_one_download_and_no_call_to_the_rest_api(self) -> None:
+        self.assertNotIn("api.github.com", self.body())
+        self.assertNotRegex(self.body(), r"(?i)authorization|token|password|secret|\bgh\b|netrc|vnd\.github")
+        self.assertEqual(len([line for line in self.lines() if line.startswith("get ")]), 1)
+        self.assertNotIn("$sha", self.body())  # the commit id is read from the archive by the installer, not by the shell
 
-    def test_the_tree_is_that_exact_sha_and_its_folder_must_be_named_for_it_before_anything_is_unpacked(self) -> None:
+    def test_the_folder_must_be_named_for_the_ref_before_anything_is_unpacked(self) -> None:
         tarball = self.lines()[self.at("get --max-filesize 60000000")]
-        self.assertTrue(tarball.endswith('"https://codeload.github.com/branchLeft/standards/tar.gz/$sha"'))
-        order = [self.at("get --max-filesize 60000000"), self.at("top=standards-$sha"), self.at('/usr/bin/tar -tzf'),
+        self.assertTrue(tarball.endswith('"https://codeload.github.com/branchLeft/standards/tar.gz/$ref"'))
+        order = [self.at("get --max-filesize 60000000"), self.at("top=standards-${ref#refs/heads/}"), self.at('/usr/bin/tar -tzf'),
                  self.at('[ "$(/usr/bin/head -n 1'), self.at("/usr/bin/tar -xzf")]
         self.assertEqual(order, sorted(order))
         self.assertIn('= "$top/"', self.lines()[order[3]])
@@ -151,7 +146,8 @@ class OwnerCommand(unittest.TestCase):
         self.assertLess(plan, apply)
         self.assertEqual([i for i, line in enumerate(self.lines()) if "$py" in line and "py=" not in line],
                          [assemble, plan, apply])
-        self.assertIn('--commit "$sha"', self.lines()[assemble])
+        self.assertIn('--archive "$t/tree.tgz"', self.lines()[assemble])
+        self.assertNotIn("--commit", self.lines()[assemble])
 
     def test_the_extra_word_is_checked_before_anything_is_made_or_fetched(self) -> None:
         self.assertIn('case "$extra" in "" | --adopt) ;;', self.body())
@@ -170,7 +166,7 @@ class OwnerCommand(unittest.TestCase):
         for flag in ("--proto =https", "--proto-redir =https", "--tlsv1.2", "--fail", "--max-redirs 5", "--max-time 300"):
             self.assertIn(flag, function)
         self.assertEqual([line for line in self.lines() if "/usr/bin/curl" in line], [function])
-        self.assertEqual(len([line for line in self.lines() if line.startswith("get --max-filesize ")]), 2)
+        self.assertEqual(len([line for line in self.lines() if line.startswith("get --max-filesize ")]), 1)
 
     def test_it_names_every_program_by_its_full_path(self) -> None:
         body = self.body()
@@ -198,7 +194,7 @@ class OwnerCommand(unittest.TestCase):
 
     def test_the_repository_and_host_names_are_this_repositorys_and_githubs(self) -> None:
         urls = re.findall(r"https://[^\"/ ]+/[^\" ]*", self.body())
-        self.assertEqual(sorted(u.split("/")[2] for u in urls), ["api.github.com", "codeload.github.com"])
+        self.assertEqual(sorted(u.split("/")[2] for u in urls), ["codeload.github.com"])
         for url in urls:
             self.assertIn("/branchLeft/standards/", url)
 
@@ -242,7 +238,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_rehearsal_changes_exactly_one_line_of_the_owners_command_and_it_is_the_ref(self) -> None:
         rehearse = self.jobs()["rehearse"]
-        self.assertIn('sed "s|^ref=main\\$|ref=$HEAD_SHA|" "$ORIG"', rehearse)
+        self.assertIn('sed "s|^ref=refs/heads/main\\$|ref=$HEAD_SHA|" "$ORIG"', rehearse)
         self.assertIn("grep -c '^<')\" = 1", rehearse)
         self.assertIn("grep -c '^>')\" = 1", rehearse)
         self.assertIn("github.event.pull_request.head.sha || github.sha", self.text())
@@ -259,10 +255,11 @@ class Workflow(unittest.TestCase):
 
     def test_the_rehearsal_has_a_red_for_each_thing_the_redesign_adds(self) -> None:
         rehearse = self.jobs()["rehearse"]
-        for words in ("not exactly 40 hex digits is refused", "top folder is not named for the sha",
-                      "rtk.lock pins another digest, or another licence digest", "an older commit is then refused",
+        for words in ("carries no commit id", "commit id that is not 40 hex digits",
+                      "top folder is not named for the ref",
+                      "rtk.lock pins another digest, or another licence digest", "a lower serial is then refused", "must come with a serial higher than main's",
                       "a changed commit record in the install makes verify fail",
-                      "a file, a folder or a link beyond the six"):
+                      "a file, a folder or a link beyond the seven", "the serial was not bumped with them"):
             self.assertIn(words, rehearse)
 
     def test_every_curl_in_the_workflow_ignores_curl_configuration(self) -> None:

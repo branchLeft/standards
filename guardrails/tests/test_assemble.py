@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -23,12 +24,15 @@ from unittest import mock
 GUARDRAILS = Path(__file__).resolve().parent.parent
 REPO = GUARDRAILS.parent
 sys.path.insert(0, str(GUARDRAILS / "install"))
+sys.path.insert(0, str(GUARDRAILS / "tests"))
 import install  # noqa: E402
+import make_archive  # noqa: E402
 
 PROGRAM = install.STUB_RTK.encode("utf-8")
 LICENCE = b"                                 Apache License\n                           Version 2.0, January 2004\n"
 SHA = "a" * 40
-OLDER, NEWER = 1_700_000_000, 1_700_100_000
+OLDER, NEWER = 1_700_000_000, 1_700_100_000  # file times
+SERIAL, SERIAL_NEWER = 5, 6
 Result = Tuple[int, str, str]
 
 
@@ -210,10 +214,10 @@ class Lock(unittest.TestCase):
 
 class Commit(unittest.TestCase):
     def test_a_commit_record_round_trips_and_nothing_else_reads_as_one(self) -> None:
-        self.assertEqual(install.parse_commit(install.commit_text(SHA, OLDER).encode()), (SHA, OLDER))
-        for text in ("", "commit abc\ncommit-time 1700000000\n", f"commit {SHA}\n",
-                     f"commit {SHA}\ncommit-time 17\n", f"commit {SHA}\ncommit-time 1700000000\nmore\n",
-                     f"commit {SHA.upper()}\ncommit-time 1700000000\n"):
+        self.assertEqual(install.parse_commit(install.commit_text(SHA, SERIAL).encode()), (SHA, SERIAL))
+        for text in ("", "commit abc\nserial 5\n", f"commit {SHA}\n", f"commit {SHA}\nserial \n",
+                     f"commit {SHA}\nserial 5\nmore\n", f"commit {SHA}\nserial 1234567890\n",
+                     f"commit {SHA}\ncommit-time 1700000000\n", f"commit {SHA.upper()}\nserial 5\n"):
             with self.subTest(text=text):
                 self.assertIsNone(install.parse_commit(text.encode()))
 
@@ -240,8 +244,10 @@ class Assembly:
     def __exit__(self, *_: object) -> None:
         self.tmp.cleanup()
 
-    def unpack(self, name: str, when: int, lock: Optional[Dict[str, str]] = None) -> Path:
-        """The six files of this checkout, laid out as the owner command unpacks them, all dated `when`."""
+    def unpack(self, name: str, when: int, lock: Optional[Dict[str, str]] = None, serial: int = SERIAL,
+               in_step: bool = True) -> Path:
+        """The seven files of this checkout, laid out as the owner command unpacks them, all dated `when`,
+        with a serial file that says `serial` and the digest of the inputs as they are here."""
         tree = Path(self.top, name)
         for member in install.TREE_MEMBERS:
             target = tree / member
@@ -249,6 +255,9 @@ class Assembly:
             shutil.copyfile(REPO / member, target)
             os.chmod(target, 0o644)
         (tree / install.LOCK_PATH).write_text(json.dumps(lock or lock_for(self.data)), encoding="utf-8")
+        inputs = install.inputs_digest({path: (tree / path).read_bytes() for path in install.INPUT_PATHS})
+        (tree / install.SERIAL_PATH).write_text(f"serial {serial}\ninputs {inputs if in_step else '0' * 64}\n",
+                                                encoding="utf-8")
         for here, dirs, files in os.walk(tree):
             for entry in dirs + files:
                 os.chmod(os.path.join(here, entry), 0o755 if entry in dirs else 0o644)
@@ -256,9 +265,18 @@ class Assembly:
         os.chmod(tree, 0o755)
         return tree
 
-    def assemble(self, commit: str = SHA, tree: Optional[Path] = None, out: Optional[Path] = None,
-                 net: Optional[Net] = None, host: Optional[install.Host] = None) -> Result:
-        return capture(lambda: install.assemble(tree or self.tree, out or self.out, commit, self.python,
+    def archive(self, comment: Optional[str], name: str = "archive.tgz") -> Path:
+        """A source archive of the tree, carrying `comment` as its commit id (or none)."""
+        path = Path(self.top, name)
+        make_archive.make(self.tree, "standards-x", path, comment)
+        os.chmod(path, 0o644)
+        return path
+
+    def assemble(self, commit: Optional[str] = SHA, tree: Optional[Path] = None, out: Optional[Path] = None,
+                 net: Optional[Net] = None, host: Optional[install.Host] = None,
+                 archive: Optional[Path] = None) -> Result:
+        made = archive or self.archive(commit)
+        return capture(lambda: install.assemble(tree or self.tree, made, out or self.out, self.python,
                                                 host or self.host, net or self.net))
 
     def main(self, command: str, source: Optional[Path] = None) -> Result:
@@ -283,9 +301,9 @@ class Assemble(unittest.TestCase):
             self.assertEqual((box.out / "bin" / "rtk").read_bytes(), PROGRAM)
             for name, path in install.TREE_PATHS.items():
                 self.assertEqual((box.out / name).read_bytes(), (REPO / path).read_bytes(), name)
-            self.assertEqual(install.parse_commit((box.out / "commit.txt").read_bytes()), (SHA, OLDER))
+            self.assertEqual(install.parse_commit((box.out / "commit.txt").read_bytes()), (SHA, SERIAL))
             self.assertEqual(box.net.asked, [lock_for(box.data)["url"], LICENCE_URL])
-            self.assertIn(SHA, out)
+            self.assertIn(f"commit        {SHA}", out)
             self.assertEqual(install.package_problems(box.out, install.read_sources(box.out)), [])
 
     def test_the_package_it_lays_out_plans_applies_and_verifies(self) -> None:
@@ -298,7 +316,7 @@ class Assemble(unittest.TestCase):
             self.assertEqual((code, err), (0, ""), out)
             self.assertIn("VERIFIED", out)
             self.assertIn(f"INFO  built from commit {SHA}", out)
-            self.assertEqual(install.parse_commit(Path(box.dest, "commit.txt").read_bytes()), (SHA, OLDER))
+            self.assertEqual(install.parse_commit(Path(box.dest, "commit.txt").read_bytes()), (SHA, SERIAL))
 
     def test_a_wrong_asset_digest_in_the_lock_is_refused_and_nothing_is_laid_out_or_installed(self) -> None:
         with Assembly() as box:
@@ -335,17 +353,51 @@ class Assemble(unittest.TestCase):
             self.assertIn("cannot be fetched", err)
             self.assertFalse(box.out.exists())
 
-    def test_a_commit_that_is_not_forty_hex_digits_is_refused(self) -> None:
+    def test_an_archive_whose_commit_id_is_missing_or_not_forty_hex_digits_is_refused(self) -> None:
         with Assembly() as box:
-            for commit in ("", "main", "a" * 39, "a" * 41, "A" * 40, "a" * 39 + "g", SHA + "\n"):
+            code, _, err = box.assemble(commit=None)
+            self.assertEqual(code, 1)
+            self.assertIn("carries no commit id", err)
+            self.assertIn("Nothing was installed", err)
+            self.assertFalse(box.out.exists())
+            for commit in ("", "main", "a" * 39, "a" * 41, "A" * 40, "a" * 39 + "g", SHA + "\n", " " + SHA):
                 with self.subTest(commit=commit):
                     code, _, err = box.assemble(commit=commit)
                     self.assertEqual(code, 1)
-                    self.assertIn("40-digit", err)
+                    self.assertIn("not 40 lowercase hex digits", err)
                     self.assertFalse(box.out.exists())
-            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
-                install.main(["assemble", "--tree", str(box.tree), "--commit", "main", "--out", str(box.out)], box.host)
-            self.assertEqual(caught.exception.code, 2)
+            code, _, err = box.assemble(archive=Path(box.top, "nothing.tgz"))
+            self.assertEqual(code, 1)
+            plain = Path(box.top, "plain.tgz")
+            plain.write_bytes(b"this is not gzip")
+            os.chmod(plain, 0o644)
+            code, _, err = box.assemble(archive=plain)
+            self.assertEqual(code, 1)
+            self.assertIn("cannot be read", err)
+            self.assertFalse(box.out.exists())
+
+    def test_the_commit_id_is_the_one_in_the_archive_whatever_its_folder_or_files_are_called(self) -> None:
+        with Assembly() as box:
+            other = "d" * 40
+            code, out, err = box.assemble(commit=other)
+            self.assertEqual((code, err), (0, ""), out)
+            self.assertIn(f"commit        {other}", out)
+            self.assertEqual(install.parse_commit((box.out / "commit.txt").read_bytes()), (other, SERIAL))
+
+    def test_an_archive_a_user_can_write_or_that_is_a_link_is_refused(self) -> None:
+        with Assembly() as box:
+            made = box.archive(SHA)
+            os.chmod(made, 0o666)
+            code, _, err = box.assemble(archive=made)
+            self.assertEqual(code, 1)
+            self.assertIn("writable by everyone", err)
+            os.chmod(made, 0o644)
+            link = Path(box.top, "link.tgz")
+            link.symlink_to(made)
+            code, _, err = box.assemble(archive=link)
+            self.assertEqual(code, 1)
+            self.assertIn("is not a regular file", err)
+            self.assertFalse(box.out.exists())
 
     def test_a_tree_that_is_not_exactly_the_six_files_is_refused(self) -> None:
         with Assembly() as box:
@@ -388,14 +440,52 @@ class Assemble(unittest.TestCase):
             self.assertEqual(box.assemble(tree=link)[0], 1)
             self.assertEqual(box.assemble(tree=Path(box.top, "nothing"))[0], 1)
 
-    def test_a_tree_whose_files_carry_no_commit_time_is_refused(self) -> None:
+    def test_a_tree_whose_serial_is_not_in_step_with_its_inputs_is_refused(self) -> None:
+        with Assembly() as box:
+            code, _, err = box.assemble(tree=box.unpack("stale", OLDER, in_step=False))
+            self.assertEqual(code, 1)
+            self.assertIn("the serial was not bumped with them", err)
+            self.assertFalse(box.out.exists())
+            tree = box.unpack("garbled", OLDER)
+            (tree / install.SERIAL_PATH).write_text("serial five\n", encoding="utf-8")
+            code, _, err = box.assemble(tree=tree)
+            self.assertEqual(code, 1)
+            self.assertIn("does not read as `serial <number>`", err)
+            tree = box.unpack("edited", OLDER)
+            with open(tree / "guardrails" / "prose.py", "ab") as handle:
+                handle.write(b"# edited after the serial was written\n")
+            code, _, err = box.assemble(tree=tree)
+            self.assertEqual(code, 1)
+            self.assertIn("the serial was not bumped with them", err)
+            self.assertFalse(box.out.exists())
+
+    def test_a_tree_unpacked_without_its_file_times_is_still_built_and_the_date_is_only_information(self) -> None:
         with Assembly() as box:
             for when in (0, 2_000_000_000 * 2):
                 with self.subTest(when=when):
-                    code, _, err = box.assemble(tree=box.unpack(f"dated-{when}", when))
-                    self.assertEqual(code, 1)
-                    self.assertIn("cannot be a commit time", err)
-                    self.assertFalse(box.out.exists())
+                    code, out, err = box.assemble(tree=box.unpack(f"dated-{when}", when))
+                    self.assertEqual((code, err), (0, ""), out)
+                    self.assertIn("made at an unknown time", out)
+                    shutil.rmtree(box.out)
+
+    def test_the_serial_file_of_this_checkout_is_in_step_with_the_inputs_and_the_tool_that_keeps_it_so(self) -> None:
+        code, out, err = capture(lambda: install.serial_in_step(REPO, False))
+        self.assertEqual((code, err), (0, ""), out + "; run install.py serial --repo . --write")
+        with tempfile.TemporaryDirectory(prefix="tripwire-serial-") as tmp:
+            repo = Path(tmp)
+            for path in install.TREE_MEMBERS:
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO / path, repo / path)
+            self.assertEqual(capture(lambda: install.serial_in_step(repo, False))[0], 0)
+            number = int((repo / install.SERIAL_PATH).read_text(encoding="utf-8").split()[1])
+            with open(repo / "guardrails" / "rules.json", "ab") as handle:
+                handle.write(b" ")
+            code, _, err = capture(lambda: install.serial_in_step(repo, False))
+            self.assertEqual(code, 1)
+            self.assertIn("not in step", err)
+            self.assertEqual(capture(lambda: install.serial_in_step(repo, True))[0], 0)
+            self.assertTrue((repo / install.SERIAL_PATH).read_text(encoding="utf-8").startswith(f"serial {number + 1}\n"))
+            self.assertEqual(capture(lambda: install.serial_in_step(repo, False))[0], 0)
 
     def test_it_will_not_overwrite_a_folder_and_must_run_as_root(self) -> None:
         with Assembly() as box:
@@ -415,66 +505,66 @@ class Assemble(unittest.TestCase):
 
 
 class Downgrade(unittest.TestCase):
-    def install_at(self, box: Assembly, when: int, commit: str, name: str) -> Path:
+    def install_at(self, box: Assembly, serial: int, commit: str, name: str) -> Path:
         out = Path(box.top, name)
-        code, _, err = box.assemble(commit=commit, tree=box.unpack(f"tree-{name}", when), out=out)
+        code, _, err = box.assemble(commit=commit, tree=box.unpack(f"tree-{name}", OLDER, serial=serial), out=out)
         self.assertEqual((code, err), (0, ""))
         return out
 
-    def test_an_older_commit_is_refused_by_plan_and_apply_and_nothing_changes(self) -> None:
+    def test_an_older_serial_is_refused_by_plan_and_apply_and_nothing_changes(self) -> None:
         with Assembly() as box:
-            new = self.install_at(box, NEWER, "b" * 40, "new")
-            old = self.install_at(box, OLDER, "c" * 40, "old")
+            new = self.install_at(box, SERIAL_NEWER, "b" * 40, "new")
+            old = self.install_at(box, SERIAL, "c" * 40, "old")
             self.assertEqual(box.main("apply", new)[0], 0)
             before = {n: Path(box.dest, n).read_bytes() for n in install.FOLDER_NAMES}
             code, out, err = box.main("plan", old)
             self.assertEqual(code, 1)
             self.assertIn("PLAN REFUSED", out)
-            self.assertIn("older than the commit", err)
+            self.assertIn("older than serial", err)
             self.assertIn("rollback", err)
             code, _, err = box.main("apply", old)
             self.assertEqual(code, 1)
-            self.assertIn("older than the commit", err)
+            self.assertIn("older than serial", err)
             self.assertEqual({n: Path(box.dest, n).read_bytes() for n in install.FOLDER_NAMES}, before)
             self.assertFalse(os.path.lexists(box.dest + install.PREVIOUS))
 
-    def test_the_same_commit_a_newer_one_and_a_first_install_are_not_refused(self) -> None:
+    def test_the_same_serial_a_newer_one_and_a_first_install_are_not_refused(self) -> None:
         with Assembly() as box:
-            first = self.install_at(box, OLDER, "b" * 40, "first")
-            again = self.install_at(box, OLDER, "b" * 40, "again")
-            newer = self.install_at(box, NEWER, "c" * 40, "newer")
+            first = self.install_at(box, SERIAL, "b" * 40, "first")
+            again = self.install_at(box, SERIAL, "b" * 40, "again")
+            newer = self.install_at(box, SERIAL_NEWER, "c" * 40, "newer")
             for package in (first, again, newer):
                 code, out, err = box.main("apply", package)
                 self.assertEqual((code, err), (0, ""), out)
-            self.assertEqual(install.parse_commit(Path(box.dest, "commit.txt").read_bytes()), ("c" * 40, NEWER))
+            self.assertEqual(install.parse_commit(Path(box.dest, "commit.txt").read_bytes()), ("c" * 40, SERIAL_NEWER))
 
     def test_an_install_that_records_no_commit_is_never_a_reason_to_refuse(self) -> None:
         with tempfile.TemporaryDirectory(prefix="tripwire-assemble-") as tmp:
-            files = {"commit.txt": install.commit_text(SHA, OLDER).encode()}
+            files = {"commit.txt": install.commit_text(SHA, SERIAL).encode()}
             self.assertIsNone(install.downgrade_problem(tmp, files))
             Path(tmp, "commit.txt").write_text("not a record", encoding="utf-8")
             self.assertIsNone(install.downgrade_problem(tmp, files))
 
     def test_rollback_is_not_a_downgrade_check(self) -> None:
         with Assembly() as box:
-            older = self.install_at(box, OLDER, "b" * 40, "older")
-            newer = self.install_at(box, NEWER, "c" * 40, "newer")
+            older = self.install_at(box, SERIAL, "b" * 40, "older")
+            newer = self.install_at(box, SERIAL_NEWER, "c" * 40, "newer")
             self.assertEqual(box.main("apply", older)[0], 0)
             self.assertEqual(box.main("apply", newer)[0], 0)
             code, out, err = capture(lambda: install.main(["rollback", "--dest", box.dest, "--managed", box.managed], box.host))
             self.assertEqual((code, err), (0, ""), out)
-            self.assertEqual(install.parse_commit(Path(box.dest, "commit.txt").read_bytes()), ("b" * 40, OLDER))
+            self.assertEqual(install.parse_commit(Path(box.dest, "commit.txt").read_bytes()), ("b" * 40, SERIAL))
 
     def test_a_package_whose_commit_record_is_not_one_is_refused_and_a_bad_record_installed_fails_verify(self) -> None:
         with Assembly() as box:
-            package = self.install_at(box, OLDER, "b" * 40, "p")
+            package = self.install_at(box, SERIAL, "b" * 40, "p")
             (package / "commit.txt").write_text("commit main\n", encoding="utf-8")
             (package / install.MANIFEST_NAME).write_text(
                 install.manifest_text(install.read_sources(package)), encoding="utf-8")
             code, _, err = box.main("plan", package)
             self.assertEqual(code, 1)
             self.assertIn("commit.txt does not read as", err)
-            good = self.install_at(box, OLDER, "b" * 40, "good")
+            good = self.install_at(box, SERIAL, "b" * 40, "good")
             self.assertEqual(box.main("apply", good)[0], 0)
             Path(box.dest, "commit.txt").write_text("commit main\n", encoding="utf-8")
             code, _, err = capture(lambda: install.verify(box.dest, box.python, box.host, True, box.managed))

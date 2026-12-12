@@ -110,7 +110,7 @@ Neither kind of row ever holds the command, the path or any file content: only t
 
 ## Packaging
 
-Nothing is built or published ahead of the install. The installer builds the package on the owner's Mac, from the tree of one commit of `main`: `install.py assemble --tree DIR --commit SHA --out DIR` reads six files of that tree (`guardrails/install/install.py`, `guardrails/tripwire.py`, `guardrails/prose.py`, `guardrails/rules.json`, `guardrails/managed-settings.json` and `guardrails/rtk.lock`), fetches the rtk release and its licence from upstream, checks each against the digest `rtk.lock` pins before opening it (see "The rtk program" below), and lays out the package: those five files, `bin/rtk` with `bin/LICENSE-rtk` and `bin/rtk-source.txt` (its source and version), `commit.txt` (the commit's sha and its time) and `MANIFEST.sha256`, the `sha256sum` lines of the files. `plan` and `apply` read that package as before.
+Nothing is built or published ahead of the install. The installer builds the package on the owner's Mac, from the tree of one commit of `main`: `install.py assemble --tree DIR --archive FILE --out DIR` reads seven files of that tree (`guardrails/install/install.py`, `guardrails/tripwire.py`, `guardrails/prose.py`, `guardrails/rules.json`, `guardrails/managed-settings.json`, `guardrails/rtk.lock` and `guardrails/package-serial`), fetches the rtk release and its licence from upstream, checks each against the digest `rtk.lock` pins before opening it (see "The rtk program" below), and lays out the package: those five files, `bin/rtk` with `bin/LICENSE-rtk` and `bin/rtk-source.txt` (its source and version), `commit.txt` (the commit's sha and the package serial) and `MANIFEST.sha256`, the `sha256sum` lines of the files. `plan` and `apply` read that package as before.
 
 The workflow `.github/workflows/guardrails-package.yml` rehearses the owner command on a real macOS machine as real root, on every pull request and on every push to `main`. It publishes nothing: no release, no tag, no artifact the owner runs, and no secret.
 
@@ -124,15 +124,14 @@ The file is installed as a real copy, `root:wheel`, mode `0644`, never a link. C
 
 ## Install
 
-**What the owner trusts.** The head of `main` of `branchLeft/standards`, and nothing else. `/guardrails/` and the workflow that rehearses it are owned in `.github/CODEOWNERS` by `@branchLeft/branchleft-admin`; the ruleset on `main` requires a code owner's review, lists no actor that may bypass it, and blocks force-push and deletion, so those files change only by a pull request the owner approved. A release or a tag is not such a root: anyone who can write to the repository, including an agent's App, can create one under any name and attach any file to it, and GitHub then shows a digest for that file. The owner command therefore uses no release and takes no typed value. Each run asks GitHub for the current head of `main`, takes the tree of exactly that commit, and runs the installer from it.
+**What the owner trusts.** The head of `main` of `branchLeft/standards`, and nothing else. `/guardrails/` and the workflow that rehearses it are owned in `.github/CODEOWNERS` by `@branchLeft/branchleft-admin`; the ruleset on `main` requires a code owner's review, lists no actor that may bypass it, and blocks force-push and deletion, so those files change only by a pull request the owner approved. A release or a tag is not such a root: anyone who can write to the repository, including an agent's App, can create one under any name and attach any file to it, and GitHub then shows a digest for that file. The owner command therefore uses no release and takes no typed value. Each run downloads the archive of the branch `main` and runs the installer from it.
 
 The owner runs one fixed command (`install/owner-command.txt` holds the script; the command below wraps it) as the administrator account, which has no `gh`, and types nothing into it. It starts a root shell that inherits nothing that changes what it does: it sets its own `PATH`, `HOME` (root's, so the invoking account's `~/.curlrc` is not found), `LC_ALL` and `umask`, unsets `IFS`, `CURL_HOME`, `ENV`, `BASH_ENV`, `CDPATH`, the proxy variables and the certificate-location variables, runs `curl` with `-q` (so no curl configuration file is read, whatever `HOME` is), and calls every program by its absolute path. Then, inside a folder under `/private/var/root` (`root:wheel`, `0700`):
 
-1. It asks `https://api.github.com/repos/branchLeft/standards/commits/main` for the commit sha (the `application/vnd.github.sha` answer, at most 100 bytes) and stops unless the answer is exactly 40 lowercase hex digits. It prints the sha. The request is unauthenticated, so it counts against GitHub's limit of 60 a hour for the owner's address: one request per run.
-2. It downloads the tree of exactly that sha from `https://codeload.github.com/branchLeft/standards/tar.gz/<sha>` (https only, a cap on redirects, time and size). GitHub names the top folder of that archive `standards-<sha>`; the command stops unless the first entry is that folder.
-3. It unpacks six named files and nothing else (`--strip-components 1 --no-same-owner`; a name missing from the archive stops it), so nothing outside `guardrails/` is ever opened, let alone run.
-4. It runs `assemble` from the unpacked installer, which refuses unless the unpacked folder and the six files are root's alone, with no link, no extra file and no other folder; fetches rtk and the licence from upstream and refuses any digest that is not the pinned one, before opening the archive; and writes the package. It prints the commit's date, taken from the file times in the archive, for information only.
-5. It runs `plan`, then `apply` with the manifest digest it computes from the package it just laid out, which binds `apply` to the files `plan` showed.
+1. It downloads the source archive of `main` from `https://codeload.github.com/branchLeft/standards/tar.gz/refs/heads/main` (https only, a cap on redirects, time and size). That is the only request: there is no call to GitHub's API, no login, and no separate step that names a commit, so nothing can change between naming a commit and fetching it. GitHub names the top folder of that archive `standards-main`; the command stops unless the first entry is that folder.
+2. It unpacks seven named files and nothing else (`--strip-components 1 --no-same-owner`; a name missing from the archive stops it), so nothing outside `guardrails/` is ever opened, let alone run.
+3. It runs `assemble` from the unpacked installer. The installer reads the commit from the archive itself: a git archive carries the commit's id in the comment of its global header (what `git get-tar-commit-id` prints), which the pinned Python's `tarfile` reads, and it stops unless that is exactly 40 lowercase hex digits. It refuses unless the unpacked folder and the seven files are root's alone, with no link, no extra file and no other folder; it fetches rtk and the licence from upstream and refuses any digest that is not the pinned one, before opening the archive; and it writes the package. It refuses unless the serial in `package-serial` is in step with the other files (below). It prints the commit's id, the serial and the date (the date is taken from the file times in the archive, for information only).
+4. It runs `plan`, then `apply` with the manifest digest it computes from the package it just laid out, which binds `apply` to the files `plan` showed.
 
 ```bash
 sudo /bin/sh -c 'set -eu
@@ -142,7 +141,7 @@ LC_ALL=C
 export PATH HOME LC_ALL
 unset IFS CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR ENV BASH_ENV CDPATH http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
 umask 077
-ref=main
+ref=refs/heads/main
 extra=${1:-}
 py=/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
 bad() { echo "STOP: $1 is not in the expected shape" >&2; exit 1; }
@@ -150,25 +149,20 @@ case "$extra" in "" | --adopt) ;; *) echo "STOP: only --adopt may follow" >&2; e
 t=$(/usr/bin/mktemp -d /private/var/root/branchleft-guardrails-install.XXXXXX)
 trap "/bin/rm -rf \"$t\"" EXIT INT TERM HUP
 get() { /usr/bin/curl -q --proto =https --proto-redir =https --tlsv1.2 --fail --silent --show-error --location --max-redirs 5 --max-time 300 "$@"; }
-get --max-filesize 100 --header "Accept: application/vnd.github.sha" --output "$t/sha" "https://api.github.com/repos/branchLeft/standards/commits/$ref"
-sha=$(/bin/cat "$t/sha")
-case $sha in "" | *[!0-9a-f]*) bad "the answer from GitHub" ;; esac
-[ "${#sha}" -eq 40 ] || bad "the answer from GitHub"
-echo "branchLeft/standards $ref is commit $sha"
-get --max-filesize 60000000 --output "$t/tree.tgz" "https://codeload.github.com/branchLeft/standards/tar.gz/$sha"
-top=standards-$sha
+get --max-filesize 60000000 --output "$t/tree.tgz" "https://codeload.github.com/branchLeft/standards/tar.gz/$ref"
+top=standards-${ref#refs/heads/}
 /usr/bin/tar -tzf "$t/tree.tgz" > "$t/list"
 [ "$(/usr/bin/head -n 1 "$t/list")" = "$top/" ] || bad "the folder name in the download"
 /bin/mkdir "$t/tree"
-/usr/bin/tar -xzf "$t/tree.tgz" -C "$t/tree" --strip-components 1 --no-same-owner "$top/guardrails/install/install.py" "$top/guardrails/managed-settings.json" "$top/guardrails/prose.py" "$top/guardrails/rtk.lock" "$top/guardrails/rules.json" "$top/guardrails/tripwire.py"
-"$py" -I -B "$t/tree/guardrails/install/install.py" assemble --tree "$t/tree" --commit "$sha" --out "$t/package"
+/usr/bin/tar -xzf "$t/tree.tgz" -C "$t/tree" --strip-components 1 --no-same-owner "$top/guardrails/install/install.py" "$top/guardrails/managed-settings.json" "$top/guardrails/package-serial" "$top/guardrails/prose.py" "$top/guardrails/rtk.lock" "$top/guardrails/rules.json" "$top/guardrails/tripwire.py"
+"$py" -I -B "$t/tree/guardrails/install/install.py" assemble --tree "$t/tree" --archive "$t/tree.tgz" --out "$t/package"
 "$py" -I -B "$t/package/install.py" plan --source "$t/package"
 "$py" -I -B "$t/package/install.py" apply --source "$t/package" --expect-manifest-sha256 "$(/usr/bin/shasum -a 256 < "$t/package/MANIFEST.sha256" | /usr/bin/cut -d " " -f 1)" $extra' sh
 ```
 
-The script is also kept as `install/owner-command.txt`; a test holds this README to carry it character for character, and the rehearsal job runs that file with exactly one line changed: `ref=main` becomes the pull request's own head sha, so the rehearsal asks for, downloads and installs the tree under test. If `plan` or `apply` stops because a managed settings file is there that the installer did not put there, it changes nothing and says so. The same command with `--adopt` after the closing quote (`... ' sh --adopt`) shows a diff of the two files, asks for the word `adopt` to be typed, keeps the old file as `managed-settings.json.previous`, and installs.
+The script is also kept as `install/owner-command.txt`; a test holds this README to carry it character for character, and the rehearsal job runs that file with exactly one line changed: `ref=refs/heads/main` becomes the pull request's own head sha, so the rehearsal asks for, downloads and installs the tree under test. If `plan` or `apply` stops because a managed settings file is there that the installer did not put there, it changes nothing and says so. The same command with `--adopt` after the closing quote (`... ' sh --adopt`) shows a diff of the two files, asks for the word `adopt` to be typed, keeps the old file as `managed-settings.json.previous`, and installs.
 
-**A stale or older answer.** GitHub may cache the answer to the first request for up to 60 seconds, so the head it names can be a commit behind. That commit is still on `main`, so it passed the same review. `commit.txt` records the commit's sha and time in the install folder, and `plan` and `apply` refuse a package built from a commit older than the one installed (the refusal says so and names `rollback`); the same commit again, or a newer one, is accepted. `rollback` is the deliberate way back and does not pass through that check.
+**An older archive.** GitHub's cache may serve an archive of `main` that is a commit behind. That commit is still on `main`, so it passed the same review, but installing it would put back an older tripwire. The package therefore has a serial, kept in the tree in `guardrails/package-serial` as `serial <number>` and `inputs <sha256>`, where the digest covers the five files and `rtk.lock` that make the package. A change to any of them must bring a higher serial: `install.py serial --repo . --write` raises it and rewrites the digest; a unit test fails when the digest does not match the files, `assemble` refuses a tree whose digest does not match its files, and the rehearsal job fails a pull request whose inputs differ from `main`'s unless its serial is higher than `main`'s. `commit.txt` records the commit and the serial in the install folder (it is in the manifest, so `verify` checks it), and `plan` and `apply` refuse a package with a lower serial than the one installed, naming `rollback`; the same serial again, or a higher one, is accepted. `rollback` is the deliberate way back and does not pass through that check.
 
 **What root reads or runs, and who owns it.** Every path below that is in the repository is owned by `@branchLeft/branchleft-admin` through the `/guardrails/` line of `.github/CODEOWNERS`; a test (`tools/tests/codeowners_ownership.py`) holds each of them to that.
 
@@ -176,6 +170,7 @@ The script is also kept as `install/owner-command.txt`; a test holds this README
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `guardrails/install/install.py`                                             | runs it (`assemble`, then a copy for `plan`, `apply`)                   | CODEOWNERS `/guardrails/`                                                                                                          |
 | `guardrails/rtk.lock`                                                       | parses it as JSON                                                       | CODEOWNERS `/guardrails/`                                                                                                          |
+| `guardrails/package-serial`                                                 | two lines, a number and a digest that must match the files              | CODEOWNERS `/guardrails/`                                                                                                          |
 | `guardrails/tripwire.py`, `prose.py`, `rules.json`, `managed-settings.json` | reads the bytes and copies them; a session, not root, runs the tripwire | CODEOWNERS `/guardrails/`                                                                                                          |
 | `guardrails/install/owner-command.txt` and this README                      | the text the owner pastes, kept equal by a test                         | CODEOWNERS `/guardrails/`                                                                                                          |
 | the rest of the archive                                                     | never unpacked, never read                                              | not applicable                                                                                                                     |

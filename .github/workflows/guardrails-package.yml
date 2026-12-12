@@ -1,16 +1,16 @@
 # Rehearses the owner's install of the guardrails on a real macOS machine, as real root.
 #
-# Nothing is built ahead of the install and nothing is published: the owner's command resolves the head of
-# main, unpacks six files of that commit and runs the installer from them, which fetches rtk from upstream
-# and checks it against the pin. This job runs that same command, from the file in the repository
-# (guardrails/install/owner-command.txt) with exactly one line changed: `ref=main` becomes this run's own
-# commit, so the commit under test is the one fetched, unpacked and installed. Everything else in it, the
-# API call, the download, the unpacking, the fetch of rtk, is the shipped text running against the real
-# network, as root through sudo, against the real default paths of a throwaway runner.
+# Nothing is built ahead of the install and nothing is published: the owner's command downloads the
+# source archive of main (one request to codeload, no API call, no login), unpacks seven files of it and
+# runs the installer from them. The installer reads the commit from the archive's own header, fetches rtk
+# from upstream and checks it against the pin. This job runs that same command, from the file in the
+# repository (guardrails/install/owner-command.txt) with exactly one line changed: `ref=refs/heads/main`
+# becomes this run's own commit, so the commit under test is the one fetched, unpacked and installed.
+# Everything else in it, the download, the unpacking, the fetch of rtk, is the shipped text running against
+# the real network, as root through sudo, against the real default paths of a throwaway runner.
 #
 # The steps that test the installer itself (what it refuses, how it updates, rolls back, and refuses to go
-# back) run it from a root-only copy of the same commit's tree. The command-level steps are few on purpose:
-# each one asks GitHub's API for a sha without a login, and that is limited to 60 an hour for an address.
+# back) run it from a root-only copy of the same commit's tree.
 # The runner's user has passwordless sudo; the owner's does not, and nothing here proves a password prompt.
 # Nothing here is a secret, nothing persists, and nothing is written to the repository.
 name: Guardrails package
@@ -63,28 +63,6 @@ jobs:
           ls -ld / /usr /usr/local /usr/local/libexec /private/var/root /Library "/Library/Application Support" "$MANAGED_DIR" /Library/Developer /Library/Developer/CommandLineTools || true
           "$PY" -I -B -c 'import sys; print(sys.version)'
 
-      - name: GitHub's limit for requests without a login, and a wait when too little is left
-        # The owner's command asks the API for a sha without a login (60 an hour for the address, shared by
-        # whoever else runs here). This job makes a handful of such requests; it waits for the limit to
-        # reset rather than fail for a reason that is not the code's. /rate_limit does not count.
-        run: |
-          set -eu
-          for attempt in 1 2 3 4 5 6; do
-            curl -q --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 60 --output "$RUNNER_TEMP/rate.json" https://api.github.com/rate_limit
-            left=$(plutil -extract resources.core.remaining raw -o - "$RUNNER_TEMP/rate.json")
-            reset=$(plutil -extract resources.core.reset raw -o - "$RUNNER_TEMP/rate.json")
-            echo "requests left without a login: $left (resets at $reset)"
-            if [ "$left" -ge 20 ]; then exit 0; fi
-            now=$(date +%s)
-            wait=$((reset - now + 5))
-            if [ "$wait" -gt 600 ]; then wait=600; fi
-            if [ "$wait" -lt 5 ]; then wait=5; fi
-            echo "waiting $wait seconds"
-            sleep "$wait"
-          done
-          echo "UNEXPECTED: the limit did not recover"
-          exit 1
-
       - name: Make the folders around the two destinations as they are on the owner's Mac
         # /usr/local and /usr/local/libexec are root:wheel 0755; /Library/Application Support is
         # root:admin 0755 (a 0775 there would let the admin group rename what is in it, and is refused),
@@ -125,8 +103,8 @@ jobs:
         run: |
           set -euxo pipefail
           ORIG=guardrails/install/owner-command.txt
-          grep -c '^ref=main$' "$ORIG" | grep -qx 1
-          sed "s|^ref=main\$|ref=$HEAD_SHA|" "$ORIG" > "$RUNNER_TEMP/rehearse-command.sh"
+          grep -c '^ref=refs/heads/main$' "$ORIG" | grep -qx 1
+          sed "s|^ref=refs/heads/main\$|ref=$HEAD_SHA|" "$ORIG" > "$RUNNER_TEMP/rehearse-command.sh"
           test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^<')" = 1
           test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^>')" = 1
           grep -qx "ref=$HEAD_SHA" "$RUNNER_TEMP/rehearse-command.sh"
@@ -140,7 +118,7 @@ jobs:
           echo "CMD=$RUNNER_TEMP/rehearse-command.sh" >> "$GITHUB_ENV"
 
       - name: A root-only copy of this commit's tree, and the package the installer makes from it, for the steps that test the installer itself
-        # The same six files the command unpacks, taken from the same address, and the same assemble step.
+        # The same seven files the command unpacks, taken from the same address, and the same assemble step.
         run: |
           set -euxo pipefail
           sudo rm -rf "$R"
@@ -150,15 +128,18 @@ jobs:
           tar -tzf "$RUNNER_TEMP/tree.tgz" > "$RUNNER_TEMP/tree.list"
           test "$(head -n 1 "$RUNNER_TEMP/tree.list")" = "$TOP/"
           sudo mkdir "$R/tree"
-          sudo tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
-          sudo "$PY" -I -B "$R/tree/guardrails/install/install.py" assemble --tree "$R/tree" --commit "$HEAD_SHA" --out "$RP" | tee "$RUNNER_TEMP/assemble.txt"
-          grep -q "^commit        $HEAD_SHA  made " "$RUNNER_TEMP/assemble.txt"
+          sudo tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/package-serial" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
+          sudo cp "$RUNNER_TEMP/tree.tgz" "$R/tree.tgz"
+          sudo chmod 644 "$R/tree.tgz"
+          sudo "$PY" -I -B "$R/tree/guardrails/install/install.py" assemble --tree "$R/tree" --archive "$R/tree.tgz" --out "$RP" | tee "$RUNNER_TEMP/assemble.txt"
+          grep -q "^commit        $HEAD_SHA  serial $SERIAL  made " "$RUNNER_TEMP/assemble.txt"
           sudo ls -laR "$RP"
           # The package holds this checkout's files, byte for byte, and the commit's own sha and time.
           for f in prose.py rules.json tripwire.py managed-settings.json; do sudo cmp "$RP/$f" "guardrails/$f"; done
           sudo cmp "$RP/install.py" guardrails/install/install.py
-          COMMIT_TIME=$(git log -1 --format=%ct)
-          test "$(sudo cat "$RP/commit.txt")" = "$(printf 'commit %s\ncommit-time %s' "$HEAD_SHA" "$COMMIT_TIME")"
+          SERIAL=$(sed -n '1s/^serial //p' guardrails/package-serial)
+          grep -qx '[0-9]\{1,9\}' <<< "$SERIAL"
+          test "$(sudo cat "$RP/commit.txt")" = "$(printf 'commit %s\nserial %s' "$HEAD_SHA" "$SERIAL")"
           MANIFEST=$(sudo cat "$RP/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
           cat > "$RUNNER_TEMP/rp.sh" <<'EOF'
           #!/bin/sh
@@ -174,7 +155,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/rp.sh"
           {
             echo "MANIFEST=$MANIFEST"
-            echo "COMMIT_TIME=$COMMIT_TIME"
+            echo "SERIAL=$SERIAL"
             echo "RPSH=$RUNNER_TEMP/rp.sh"
           } >> "$GITHUB_ENV"
 
@@ -183,7 +164,7 @@ jobs:
           set -euxo pipefail
           "$RPSH" plan | tee "$RUNNER_TEMP/plan.txt"
           grep -q "^manifest sha256 for apply: $MANIFEST\$" "$RUNNER_TEMP/plan.txt"
-          grep -q "^commit        $HEAD_SHA  made " "$RUNNER_TEMP/plan.txt"
+          grep -qx "commit        $HEAD_SHA  serial $SERIAL" "$RUNNER_TEMP/plan.txt"
           grep -q 'there is no managed settings file now' "$RUNNER_TEMP/plan.txt"
           grep -q 'PLAN OK' "$RUNNER_TEMP/plan.txt"
           test ! -e "$DEST"
@@ -202,31 +183,83 @@ jobs:
             test ! -e "$MANAGED_DIR"
           done
 
-      - name: an answer from the API that is not exactly 40 hex digits is refused before anything is downloaded (red), the real answer is the full install below (green)
+      - name: the archive of the branch ref carries the commit id in its header, which the installer reads with the pinned Python (facts, then red)
         run: |
-          set -eux
-          sed 's|repos/branchLeft/standards/commits/\$ref"|zen"|' "$CMD" > "$RUNNER_TEMP/body-zen.sh"
-          test "$(diff "$CMD" "$RUNNER_TEMP/body-zen.sh" | grep -c '^<')" = 1
-          grep -q 'https://api.github.com/zen"' "$RUNNER_TEMP/body-zen.sh"
-          if sudo env PATH="$PATH" /bin/sh "$RUNNER_TEMP/body-zen.sh" > "$RUNNER_TEMP/zen.txt" 2>&1; then echo "UNEXPECTED: an answer that is not a sha was accepted"; exit 1; fi
-          cat "$RUNNER_TEMP/zen.txt"
-          grep -q 'STOP: the answer from GitHub is not in the expected shape' "$RUNNER_TEMP/zen.txt"
-          if grep -q 'is commit\|PLAN\|INSTALLED' "$RUNNER_TEMP/zen.txt"; then echo "UNEXPECTED: it went on past the answer"; exit 1; fi
-          test ! -e "$DEST"
-          test ! -e "$MANAGED_DIR"
-          if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
+          set -euxo pipefail
+          curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --max-redirs 5 --max-time 300 --output "$RUNNER_TEMP/main.tgz" https://codeload.github.com/branchLeft/standards/tar.gz/refs/heads/main
+          tar -tzf "$RUNNER_TEMP/main.tgz" > "$RUNNER_TEMP/main.list"
+          test "$(head -n 1 "$RUNNER_TEMP/main.list")" = "standards-main/"
+          # What the installer does with an archive, in the pinned Python: the comment of the global header.
+          "$PY" -I -B -c 'import sys, tarfile; a = tarfile.open(sys.argv[1], "r:gz"); print(a.pax_headers.get("comment"))' "$RUNNER_TEMP/main.tgz" | tee "$RUNNER_TEMP/main-id.txt"
+          grep -qx '[0-9a-f]\{40\}' "$RUNNER_TEMP/main-id.txt"
+          # The same for this run's own commit, and it is that commit.
+          "$PY" -I -B -c 'import sys, tarfile; a = tarfile.open(sys.argv[1], "r:gz"); print(a.pax_headers.get("comment"))' "$RUNNER_TEMP/tree.tgz" | tee "$RUNNER_TEMP/tree-id.txt"
+          grep -qx "$HEAD_SHA" "$RUNNER_TEMP/tree-id.txt"
 
-      - name: a download whose top folder is not named for the sha is refused before anything is unpacked (red)
+      - name: a change to the package's inputs must come with a serial higher than main's (green on this commit, red on made-up pairs)
+        run: |
+          set -euxo pipefail
+          serial_of() { sed -n '1s/^serial //p' "$1"; }
+          inputs_of() { sed -n '2s/^inputs //p' "$1"; }
+          # ok MAIN_FILE PR_FILE: the pull request's inputs are main's, or its serial is higher than main's.
+          ok() {
+            if [ "$(inputs_of "$1")" = "$(inputs_of "$2")" ]; then return 0; fi
+            [ "$(serial_of "$2")" -gt "$(serial_of "$1")" ]
+          }
+          mkdir "$RUNNER_TEMP/main-serial"
+          if grep -qx 'standards-main/guardrails/package-serial' "$RUNNER_TEMP/main.list"; then
+            tar -xzf "$RUNNER_TEMP/main.tgz" -C "$RUNNER_TEMP/main-serial" --strip-components 1 --no-same-owner standards-main/guardrails/package-serial
+            cat "$RUNNER_TEMP/main-serial/guardrails/package-serial" guardrails/package-serial
+            ok "$RUNNER_TEMP/main-serial/guardrails/package-serial" guardrails/package-serial
+          else
+            echo "main has no package-serial yet: this change introduces it"
+          fi
+          # Made-up pairs: different inputs and the same or a lower serial are refused; a higher serial, or the same inputs, pass.
+          printf 'serial 4\ninputs %064d\n' 1 > "$RUNNER_TEMP/m"
+          printf 'serial 4\ninputs %064d\n' 2 > "$RUNNER_TEMP/same-serial"
+          printf 'serial 3\ninputs %064d\n' 2 > "$RUNNER_TEMP/lower-serial"
+          printf 'serial 5\ninputs %064d\n' 2 > "$RUNNER_TEMP/higher-serial"
+          printf 'serial 4\ninputs %064d\n' 1 > "$RUNNER_TEMP/same-inputs"
+          if ok "$RUNNER_TEMP/m" "$RUNNER_TEMP/same-serial"; then echo "UNEXPECTED: changed inputs with the same serial were accepted"; exit 1; fi
+          if ok "$RUNNER_TEMP/m" "$RUNNER_TEMP/lower-serial"; then echo "UNEXPECTED: changed inputs with a lower serial were accepted"; exit 1; fi
+          ok "$RUNNER_TEMP/m" "$RUNNER_TEMP/higher-serial"
+          ok "$RUNNER_TEMP/m" "$RUNNER_TEMP/same-inputs"
+
+      - name: an archive that carries no commit id, or a commit id that is not 40 hex digits, is refused and nothing is laid out or installed (red)
+        run: |
+          set -euxo pipefail
+          INSTALLER="$R/tree/guardrails/install/install.py"
+          try() {
+            sudo rm -rf "$R/package-id"
+            if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree" --archive "$R/archive-id.tgz" --out "$R/package-id" > "$RUNNER_TEMP/id.txt" 2>&1; then echo "UNEXPECTED: $1 was accepted"; exit 1; fi
+            cat "$RUNNER_TEMP/id.txt"
+            grep -q "$2" "$RUNNER_TEMP/id.txt"
+            grep -q 'Nothing was installed' "$RUNNER_TEMP/id.txt"
+            sudo test ! -e "$R/package-id"
+            test ! -e "$DEST"
+            test ! -e "$MANAGED_DIR"
+          }
+          sudo "$PY" -I -B guardrails/tests/make_archive.py --from "$R/tree" --top standards-x --out "$R/archive-id.tgz"
+          try "an archive with no header" 'carries no commit id'
+          for bad in main "${HEAD_SHA}0" "$(printf '%s' "$HEAD_SHA" | tr 'a-f' 'A-F')" "${HEAD_SHA%?}g"; do
+            sudo "$PY" -I -B guardrails/tests/make_archive.py --from "$R/tree" --top standards-x --out "$R/archive-id.tgz" --comment "$bad"
+            try "the id $bad" 'not 40 lowercase hex digits'
+          done
+          # Green: the id of this commit is accepted.
+          sudo "$PY" -I -B guardrails/tests/make_archive.py --from "$R/tree" --top standards-x --out "$R/archive-id.tgz" --comment "$HEAD_SHA"
+          sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree" --archive "$R/archive-id.tgz" --out "$R/package-id" | grep -q "^commit        $HEAD_SHA  serial $SERIAL  made "
+          sudo rm -rf "$R/package-id" "$R/archive-id.tgz"
+
+      - name: a download whose top folder is not named for the ref is refused before anything is unpacked (red), the real download is the full install below (green)
         run: |
           set -eux
-          sed 's|tar.gz/\$sha"|tar.gz/main"|' "$CMD" > "$RUNNER_TEMP/body-folder.sh"
+          sed 's|^top=standards-.*$|top=standards-another-folder|' "$CMD" > "$RUNNER_TEMP/body-folder.sh"
           test "$(diff "$CMD" "$RUNNER_TEMP/body-folder.sh" | grep -c '^<')" = 1
-          grep -q 'tar.gz/main"' "$RUNNER_TEMP/body-folder.sh"
+          grep -qx 'top=standards-another-folder' "$RUNNER_TEMP/body-folder.sh"
           if sudo env PATH="$PATH" /bin/sh "$RUNNER_TEMP/body-folder.sh" > "$RUNNER_TEMP/folder.txt" 2>&1; then echo "UNEXPECTED: a download of another folder was accepted"; exit 1; fi
           cat "$RUNNER_TEMP/folder.txt"
-          grep -q "is commit $HEAD_SHA" "$RUNNER_TEMP/folder.txt"
           grep -q 'STOP: the folder name in the download is not in the expected shape' "$RUNNER_TEMP/folder.txt"
-          if grep -q 'PLAN\|INSTALLED' "$RUNNER_TEMP/folder.txt"; then echo "UNEXPECTED: it went on past the folder name"; exit 1; fi
+          if grep -q 'commit  \|PLAN\|INSTALLED' "$RUNNER_TEMP/folder.txt"; then echo "UNEXPECTED: it went on past the folder name"; exit 1; fi
           test ! -e "$DEST"
           test ! -e "$MANAGED_DIR"
           if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
@@ -239,7 +272,7 @@ jobs:
             sudo cp -R "$R/tree" "$R/tree-lock"
             sudo sed -i '' "s/\"$kind\": \"./\"$kind\": \"0/" "$R/tree-lock/guardrails/rtk.lock"
             if sudo cmp -s "$R/tree/guardrails/rtk.lock" "$R/tree-lock/guardrails/rtk.lock"; then echo "UNEXPECTED: the sabotage changed nothing"; exit 1; fi
-            if sudo "$PY" -I -B "$R/tree/guardrails/install/install.py" assemble --tree "$R/tree-lock" --commit "$HEAD_SHA" --out "$R/package-lock" > "$RUNNER_TEMP/lock-$kind.txt" 2>&1; then echo "UNEXPECTED: a wrong $kind was accepted"; exit 1; fi
+            if sudo "$PY" -I -B "$R/tree/guardrails/install/install.py" assemble --tree "$R/tree-lock" --archive "$R/tree.tgz" --out "$R/package-lock" > "$RUNNER_TEMP/lock-$kind.txt" 2>&1; then echo "UNEXPECTED: a wrong $kind was accepted"; exit 1; fi
             cat "$RUNNER_TEMP/lock-$kind.txt"
             grep -q 'Nothing was installed' "$RUNNER_TEMP/lock-$kind.txt"
             grep -q 'pinned in guardrails/rtk.lock' "$RUNNER_TEMP/lock-$kind.txt"
@@ -251,13 +284,13 @@ jobs:
           grep -q "the licence's digest is" "$RUNNER_TEMP/lock-licence_sha256.txt"
           sudo rm -rf "$R/tree-lock"
 
-      - name: a tree with a file, a folder or a link beyond the six is refused (red), and so is one that is not exactly where the owner's command put it
+      - name: a tree with a file, a folder or a link beyond the seven is refused (red), and so is one that is not exactly where the owner's command put it
         run: |
           set -euxo pipefail
           INSTALLER="$R/tree/guardrails/install/install.py"
           try() {
             sudo rm -rf "$R/package-x"
-            if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree-x" --commit "$HEAD_SHA" --out "$R/package-x" > "$RUNNER_TEMP/tree-x.txt" 2>&1; then echo "UNEXPECTED: $1 was accepted"; exit 1; fi
+            if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree-x" --archive "$R/tree.tgz" --out "$R/package-x" > "$RUNNER_TEMP/tree-x.txt" 2>&1; then echo "UNEXPECTED: $1 was accepted"; exit 1; fi
             cat "$RUNNER_TEMP/tree-x.txt"
             grep -q "$2" "$RUNNER_TEMP/tree-x.txt"
             sudo test ! -e "$R/package-x"
@@ -279,10 +312,13 @@ jobs:
           sudo chmod 666 "$R/tree-x/guardrails/tripwire.py"
           try "a file anyone can write" 'writable by everyone'
           sudo rm -rf "$R/tree-x"
-          # The files are dated by the commit: a tree whose files carry the unpacking time is not one.
+          # An input changed without the serial: the file names inputs that are not the ones in the tree.
           sudo rm -rf "$R/tree-x"; sudo cp -R "$R/tree" "$R/tree-x"
-          sudo touch -t 197001020000 "$R/tree-x/guardrails/rtk.lock"
-          try "a file with no commit time" 'cannot be a commit time'
+          printf '# changed without a new serial\n' | sudo tee -a "$R/tree-x/guardrails/prose.py" > /dev/null
+          try "an input changed without the serial" 'the serial was not bumped with them'
+          sudo rm -rf "$R/tree-x"; sudo cp -R "$R/tree" "$R/tree-x"
+          printf 'serial five\n' | sudo tee "$R/tree-x/guardrails/package-serial" > /dev/null
+          try "a serial file that is not one" 'does not read as `serial <number>`'
           sudo rm -rf "$R/tree-x"
           test ! -e "$DEST"
           test ! -e "$MANAGED_DIR"
@@ -292,8 +328,8 @@ jobs:
           set -euxo pipefail
           # A .curlrc in the account that runs sudo, which keeps HOME: its `url` and `output` form a transfer
           # of their own, and curl writes that file as root before anything is looked at. The address the
-          # command asks is swapped for a page that does not exist (no request to the API, no install): what is
-          # tested is how curl is started.
+          # command asks is swapped for a page that does not exist (no install): what is tested is how curl
+          # is started.
           H=$(mktemp -d)
           PLANT="$RUNNER_TEMP/planted-by-curlrc.bin"
           printf 'url = "https://github.com/robots.txt"\noutput = "%s"\nwrite-out = "CURLRC-READ %%{url_effective} %%{http_code}\\n"\n' "$PLANT" > "$H/.curlrc"
@@ -306,7 +342,7 @@ jobs:
           # The mechanism, with a file root owns: it is read from HOME unless -q comes first.
           sudo chown root:wheel "$H/.curlrc"
           ORIG="$RUNNER_TEMP/body-offline.sh"
-          sed 's|https://api.github.com/repos/branchLeft/standards/commits/\$ref|https://github.com/branchLeft/standards/does-not-exist-for-the-rehearsal|' "$CMD" > "$ORIG"
+          sed 's|https://codeload.github.com/branchLeft/standards/tar.gz/\$ref|https://github.com/branchLeft/standards/does-not-exist-for-the-rehearsal|' "$CMD" > "$ORIG"
           test "$(diff "$CMD" "$ORIG" | grep -c '^<')" = 1
           trial() {
             sudo rm -f "$PLANT"
@@ -400,7 +436,7 @@ jobs:
             sudo chgrp admin "$dir"
             stat -f '%Su:%Sg %Sp %N' "$dir"
             sudo rm -rf "$R/package-admin"
-            if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree" --commit "$HEAD_SHA" --out "$R/package-admin" > "$RUNNER_TEMP/admin.txt" 2>&1; then echo "UNEXPECTED: assemble ran with $dir writable by group admin"; exit 1; fi
+            if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree" --archive "$R/tree.tgz" --out "$R/package-admin" > "$RUNNER_TEMP/admin.txt" 2>&1; then echo "UNEXPECTED: assemble ran with $dir writable by group admin"; exit 1; fi
             cat "$RUNNER_TEMP/admin.txt"
             grep -qF "STOP: " "$RUNNER_TEMP/admin.txt"
             grep -qF "$dir writable by group 80" "$RUNNER_TEMP/admin.txt"
@@ -419,7 +455,7 @@ jobs:
           sudo dseditgroup -o edit -a daemon -t user wheel
           sudo dscacheutil -flushcache || true
           "$PY" -I -B -c 'import grp; e = grp.getgrgid(0); print("group 0:", e.gr_name, e.gr_mem)'
-          if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree" --commit "$HEAD_SHA" --out "$R/package-admin" > "$RUNNER_TEMP/members.txt" 2>&1; then echo "UNEXPECTED: assemble ran with another member in wheel"; exit 1; fi
+          if sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree" --archive "$R/tree.tgz" --out "$R/package-admin" > "$RUNNER_TEMP/members.txt" 2>&1; then echo "UNEXPECTED: assemble ran with another member in wheel"; exit 1; fi
           cat "$RUNNER_TEMP/members.txt"
           grep -qF "/Library/Developer writable by group 0, which also has daemon" "$RUNNER_TEMP/members.txt"
           test ! -e "$DEST"
@@ -448,7 +484,7 @@ jobs:
           sudo cp -R "$R/tree" "$RUNNER_TEMP/user-tree"
           sudo chown -R "$(id -un)" "$RUNNER_TEMP/user-tree"
           UI="$RUNNER_TEMP/user-tree/guardrails/install/install.py"
-          if sudo "$PY" -I -B "$UI" assemble --tree "$RUNNER_TEMP/user-tree" --commit "$HEAD_SHA" --out "$R/package-user" 2> "$RUNNER_TEMP/inplace-assemble.txt"; then echo "UNEXPECTED: root assembled from a user-owned folder"; exit 1; fi
+          if sudo "$PY" -I -B "$UI" assemble --tree "$RUNNER_TEMP/user-tree" --archive "$R/tree.tgz" --out "$R/package-user" 2> "$RUNNER_TEMP/inplace-assemble.txt"; then echo "UNEXPECTED: root assembled from a user-owned folder"; exit 1; fi
           cat "$RUNNER_TEMP/inplace-assemble.txt"
           grep -q 'this installer is not safe to run as root' "$RUNNER_TEMP/inplace-assemble.txt"
           sudo test ! -e "$R/package-user"
@@ -583,9 +619,8 @@ jobs:
           sudo rm -f "$RUNNER_TEMP/evil-ran.txt"
           HOSTILE_PATH="$(cat "$RUNNER_TEMP/evil-dir.txt"):$PATH" "$OWNER" | tee "$RUNNER_TEMP/apply.txt"
           sudo test ! -e "$RUNNER_TEMP/evil-ran.txt"
-          # It names the commit it resolved, then the one it assembled the package from, and they are this run's.
-          grep -qx "branchLeft/standards $HEAD_SHA is commit $HEAD_SHA" "$RUNNER_TEMP/apply.txt"
-          grep -q "^commit        $HEAD_SHA  made " "$RUNNER_TEMP/apply.txt"
+          # It names the commit the archive carries, and that is this run's.
+          grep -qx "commit        $HEAD_SHA  serial $SERIAL" "$RUNNER_TEMP/apply.txt"
           grep -q '^INSTALLED ' "$RUNNER_TEMP/apply.txt"
           # The package it laid out on its own is the one the root-only copy made: the same manifest, byte for byte.
           grep -q "^manifest sha256 for apply: $MANIFEST\$" "$RUNNER_TEMP/apply.txt"
@@ -601,7 +636,7 @@ jobs:
           cmp "$DEST/tripwire.py" guardrails/tripwire.py
           cmp "$DEST/prose.py" guardrails/prose.py
           cmp "$DEST/install.py" guardrails/install/install.py
-          test "$(cat "$DEST/commit.txt")" = "$(printf 'commit %s\ncommit-time %s' "$HEAD_SHA" "$COMMIT_TIME")"
+          test "$(cat "$DEST/commit.txt")" = "$(printf 'commit %s\nserial %s' "$HEAD_SHA" "$SERIAL")"
           cat "$DEST/bin/rtk-source.txt"
           grep -q 'Apache License' "$DEST/bin/LICENSE-rtk"
           if sudo /bin/ls /private/var/root | grep -q branchleft-guardrails-install; then echo "UNEXPECTED: a root temp folder was left"; exit 1; fi
@@ -612,7 +647,7 @@ jobs:
           "$PY" -I -B "$DEST/install.py" verify | tee "$RUNNER_TEMP/verify.txt"
           grep -q "^OK    $MANAGED  root:wheel 0644, readable by an ordinary user" "$RUNNER_TEMP/verify.txt"
           grep -q "^OK    $DEST/bin/rtk  root:wheel 0755" "$RUNNER_TEMP/verify.txt"
-          grep -q "^INFO  built from commit $HEAD_SHA, made " "$RUNNER_TEMP/verify.txt"
+          grep -qx "INFO  built from commit $HEAD_SHA, serial $SERIAL" "$RUNNER_TEMP/verify.txt"
           grep -q 'WRITE REFUSED  rules.json' "$RUNNER_TEMP/verify.txt"
           grep -q '^OK    the rtk program rewrote `git status`' "$RUNNER_TEMP/verify.txt"
           test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (9 files in the folder, 1 managed settings file)"
@@ -744,23 +779,25 @@ jobs:
           printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | env HOME="$H" RTK_DB_PATH=/dev/null RTK_TEE=0 /bin/sh -c "$RTK_CMD" | tee "$RUNNER_TEMP/rtk-hook.txt"
           grep -q 'rtk git status' "$RUNNER_TEMP/rtk-hook.txt"
 
-      - name: update from a newer commit keeps the first install and the first managed file as .previous, and an older commit is then refused
+      - name: update from a newer commit keeps the first install and the first managed file as .previous, and a lower serial is then refused
         run: |
           set -euxo pipefail
           INSTALLER="$R/tree/guardrails/install/install.py"
           # Green: the same commit again is accepted (a re-run is not a downgrade), and keeps the same files as .previous.
           "$RPSH" apply | tail -n 1
-          # A tree the way a later commit would leave it: two files changed, every file dated 1000 seconds later.
+          # A tree the way a later commit would leave it: two files changed and the serial raised with them.
           sudo rm -rf "$R/tree-new" "$R/package-new"
           sudo cp -R "$R/tree" "$R/tree-new"
           printf '\n' | sudo tee -a "$R/tree-new/guardrails/rules.json" > /dev/null
           printf '\n' | sudo tee -a "$R/tree-new/guardrails/managed-settings.json" > /dev/null
-          LATER=$(date -r $((COMMIT_TIME + 1000)) +%Y%m%d%H%M.%S)
-          sudo find "$R/tree-new" -exec touch -t "$LATER" {} +
+          sudo "$PY" -I -B "$INSTALLER" serial --repo "$R/tree-new" --write
+          NEW_SERIAL=$((SERIAL + 1))
+          test "$(sudo sed -n '1p' "$R/tree-new/guardrails/package-serial")" = "serial $NEW_SERIAL"
           NEW_SHA=$(printf '%040d' 0 | tr 0 b)
-          sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree-new" --commit "$NEW_SHA" --out "$R/package-new" | tee "$RUNNER_TEMP/assemble-new.txt"
-          grep -q "^commit        $NEW_SHA  made " "$RUNNER_TEMP/assemble-new.txt"
-          NEW_RECORD=$(printf 'commit %s\ncommit-time %s' "$NEW_SHA" "$((COMMIT_TIME + 1000))")
+          sudo "$PY" -I -B guardrails/tests/make_archive.py --from "$R/tree-new" --top standards-new --out "$R/archive-new.tgz" --comment "$NEW_SHA"
+          sudo "$PY" -I -B "$INSTALLER" assemble --tree "$R/tree-new" --archive "$R/archive-new.tgz" --out "$R/package-new" | tee "$RUNNER_TEMP/assemble-new.txt"
+          grep -q "^commit        $NEW_SHA  serial $NEW_SERIAL  made " "$RUNNER_TEMP/assemble-new.txt"
+          NEW_RECORD=$(printf 'commit %s\nserial %s' "$NEW_SHA" "$NEW_SERIAL")
           test "$(sudo cat "$R/package-new/commit.txt")" = "$NEW_RECORD"
           NEW_SUM=$(sudo cat "$R/package-new/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
           sudo "$PY" -I -B "$R/package-new/install.py" apply --source "$R/package-new" --expect-manifest-sha256 "$NEW_SUM" | tee "$RUNNER_TEMP/apply2.txt"
@@ -771,22 +808,22 @@ jobs:
           cmp "$MANAGED.previous" guardrails/managed-settings.json
           if cmp -s "$MANAGED" guardrails/managed-settings.json; then echo "UNEXPECTED: the update did not change the managed file"; exit 1; fi
           "$PY" -I -B "$DEST/install.py" verify | tee "$RUNNER_TEMP/verify-new.txt" | tail -n 1
-          grep -q "^INFO  built from commit $NEW_SHA, made " "$RUNNER_TEMP/verify-new.txt"
-          # Red: this run's own commit is now older than the one installed. Plan and apply refuse it and change nothing.
+          grep -qx "INFO  built from commit $NEW_SHA, serial $NEW_SERIAL" "$RUNNER_TEMP/verify-new.txt"
+          # Red: this run's own serial is now lower than the one installed. Plan and apply refuse it and change nothing.
           sudo cp "$DEST/rules.json" "$RUNNER_TEMP/rules-new.json"
           sudo cp "$MANAGED" "$RUNNER_TEMP/managed-new.json"
-          if "$RPSH" plan > "$RUNNER_TEMP/older-plan.txt" 2>&1; then echo "UNEXPECTED: plan passed an older commit"; exit 1; fi
+          if "$RPSH" plan > "$RUNNER_TEMP/older-plan.txt" 2>&1; then echo "UNEXPECTED: plan passed a lower serial"; exit 1; fi
           cat "$RUNNER_TEMP/older-plan.txt"
           grep -q 'PLAN REFUSED' "$RUNNER_TEMP/older-plan.txt"
-          grep -q 'older than the commit' "$RUNNER_TEMP/older-plan.txt"
-          if "$RPSH" apply > "$RUNNER_TEMP/older-apply.txt" 2>&1; then echo "UNEXPECTED: apply installed an older commit"; exit 1; fi
+          grep -q 'older than serial' "$RUNNER_TEMP/older-plan.txt"
+          if "$RPSH" apply > "$RUNNER_TEMP/older-apply.txt" 2>&1; then echo "UNEXPECTED: apply installed a lower serial"; exit 1; fi
           cat "$RUNNER_TEMP/older-apply.txt"
-          grep -q 'older than the commit' "$RUNNER_TEMP/older-apply.txt"
+          grep -q 'older than serial' "$RUNNER_TEMP/older-apply.txt"
           grep -q 'rollback' "$RUNNER_TEMP/older-apply.txt"
           cmp "$DEST/rules.json" "$RUNNER_TEMP/rules-new.json"
           cmp "$MANAGED" "$RUNNER_TEMP/managed-new.json"
           test "$(cat "$DEST/commit.txt")" = "$NEW_RECORD"
-          sudo rm -rf "$R/tree-new" "$R/package-new"
+          sudo rm -rf "$R/tree-new" "$R/package-new" "$R/archive-new.tgz"
 
       - name: a planted .previous is refused by rollback, and the current install stays
         run: |

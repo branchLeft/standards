@@ -1588,7 +1588,7 @@ class Housekeeping(unittest.TestCase):
         self.assertEqual(sorted(install.INSTALL_FILES),
                          sorted([*install.TREE_PATHS, "bin/rtk", install.LICENCE_NAME, install.RTK_NOTE_NAME,
                                  install.COMMIT_NAME]))
-        self.assertEqual(sorted(install.TREE_MEMBERS), sorted([*install.TREE_PATHS.values(), install.LOCK_PATH]))
+        self.assertEqual(sorted(install.TREE_MEMBERS), sorted([*install.TREE_PATHS.values(), install.LOCK_PATH, install.SERIAL_PATH]))
         for name, path in install.TREE_PATHS.items():
             here = GUARDRAILS.parent / path
             self.assertTrue(here.is_file(), f"{path} is where the installer reads {name} from")
