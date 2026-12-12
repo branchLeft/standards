@@ -131,14 +131,14 @@ jobs:
           sudo tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/package-serial" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
           sudo cp "$RUNNER_TEMP/tree.tgz" "$R/tree.tgz"
           sudo chmod 644 "$R/tree.tgz"
+          SERIAL=$(sed -n '1s/^serial //p' guardrails/package-serial)
+          grep -qx '[0-9]\{1,9\}' <<< "$SERIAL"
           sudo "$PY" -I -B "$R/tree/guardrails/install/install.py" assemble --tree "$R/tree" --archive "$R/tree.tgz" --out "$RP" | tee "$RUNNER_TEMP/assemble.txt"
           grep -q "^commit        $HEAD_SHA  serial $SERIAL  made " "$RUNNER_TEMP/assemble.txt"
           sudo ls -laR "$RP"
           # The package holds this checkout's files, byte for byte, and the commit's own sha and time.
           for f in prose.py rules.json tripwire.py managed-settings.json; do sudo cmp "$RP/$f" "guardrails/$f"; done
           sudo cmp "$RP/install.py" guardrails/install/install.py
-          SERIAL=$(sed -n '1s/^serial //p' guardrails/package-serial)
-          grep -qx '[0-9]\{1,9\}' <<< "$SERIAL"
           test "$(sudo cat "$RP/commit.txt")" = "$(printf 'commit %s\nserial %s' "$HEAD_SHA" "$SERIAL")"
           MANIFEST=$(sudo cat "$RP/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
           cat > "$RUNNER_TEMP/rp.sh" <<'EOF'
