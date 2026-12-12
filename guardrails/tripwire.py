@@ -144,16 +144,17 @@ def in_worktree(path: str) -> bool:
 
 def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
     """The first enabled rule that reads this tool, matches, and is not cleared."""
-    seen = text
+    views = [text]
     if tool == "Bash":
-        from prose import strip_prose  # beside this file; if it is missing, main fails open
+        from prose import read_rtk, strip_prose  # beside this file; if it is missing, main fails open
 
-        seen = strip_prose(text)
+        views = [strip_prose(text)]
+        views.append(read_rtk(views[0]))  # a refusal in either the text or its rtk reading counts
     for rule in rules:
-        if rule.enabled and tool in rule.tools and rule.pattern.search(seen):
-            if rule.unless is not None and rule.unless.search(seen):
-                continue
-            if not (rule.worktree_ok and in_worktree(text)):
+        if not (rule.enabled and tool in rule.tools) or (rule.worktree_ok and in_worktree(text)):
+            continue
+        for seen in views:
+            if rule.pattern.search(seen) and not (rule.unless is not None and rule.unless.search(seen)):
                 return rule
     return None
 

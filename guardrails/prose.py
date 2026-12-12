@@ -16,13 +16,14 @@ MASKED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$\(\([^)]*\)\)""")
 SHELLS = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|eval|source|graphql)\b")
 CLOSER = re.compile(r"[ \t]*(\w+)")
 PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\$`]|\\.)*"|'[^']*')""")
-# An rtk call at a command's start: group 1 keeps what precedes it, group 2 is what it runs.
-# `rtk` by a path is not matched.
+# An rtk call at a command's start: 1 what precedes it, 2 its bare verb, 3 its arguments.
+VERB = {"read": "cat ", "json": "jq ", "log": "tail "}
+FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
 RTK_CALL = re.compile(
     r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*)"
     r"rtk(?:[ \t]+-[\w-]+)*[ \t]+"
-    r"(?:(?:run|err|test|summary)[ \t]+(?:(?:-c|--command)(?:=|[ \t]+))?"
-    r"|proxy[ \t]+(?:(?:ba|z)?sh[ \t]+-c[ \t]+)?)?"
+    r"(?:(?:run|err|test|summary)[ \t]+" + FLAGS + r"|proxy[ \t]+" + FLAGS
+    + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|json|log)[ \t]+)?"
     r"([^;&|\n]*)"
 )
 
@@ -62,19 +63,16 @@ def strip_heredocs(command: str) -> str:
 
 
 def _read_rtk(found: "re.Match[str]") -> str:
-    return found.group(1) + found.group(2).replace("'", "").replace('"', "")
+    return found.group(1) + VERB.get(found.group(2) or "", "") + found.group(3).replace("'", "").replace('"', "")
 
 
-def unwrap_rtk(command: str) -> str:
+def read_rtk(command: str) -> str:
     """Rewrite each `rtk` call at a command's start as the text it runs, innermost first."""
     for _ in range(command.count("rtk") + 1):  # each pass removes one `rtk`, so this ends
-        unwrapped = RTK_CALL.sub(_read_rtk, command)
-        if unwrapped == command:
-            break
-        command = unwrapped
+        command = RTK_CALL.sub(_read_rtk, command)
     return command
 
 
 def strip_prose(command: str) -> str:
-    """Drop heredoc bodies and quoted message text, keeping the command line; read rtk calls."""
-    return unwrap_rtk(PROSE_ARG.sub(r'\1""', strip_heredocs(command)))
+    """Drop heredoc bodies and quoted message text, keeping the command line."""
+    return PROSE_ARG.sub(r'\1""', strip_heredocs(command))
