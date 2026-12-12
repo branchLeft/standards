@@ -4,7 +4,7 @@
   "enforcement": "active",
   "conditions": {
     "ref_name": {
-      "include": ["refs/tags/v[0-9]*.[0-9]*.[0-9]*", "refs/tags/guardrails-[0-9a-f]*"],
+      "include": ["refs/tags/v[0-9]*.[0-9]*.[0-9]*"],
       "exclude": []
     }
   },

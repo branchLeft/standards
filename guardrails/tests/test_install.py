@@ -29,7 +29,6 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple, Type
 GUARDRAILS = Path(__file__).resolve().parent.parent
 INSTALL_DIR = GUARDRAILS / "install"
 sys.path.insert(0, str(INSTALL_DIR))
-import build_manifest  # noqa: E402
 import install  # noqa: E402
 
 Result = Tuple[int, str, str]
@@ -238,7 +237,7 @@ class Apply(unittest.TestCase):
             self.assertEqual(modes["bin/rtk"], 0o755)
             self.assertEqual(box.names(box.parent), ["branchleft-guardrails"])  # no staging left behind
             self.assertEqual(Path(box.dest, install.MANIFEST_NAME).read_text(),
-                             build_manifest.manifest_text(box.package))
+                             install.manifest_text(install.read_sources(box.package)))
 
     def test_it_writes_the_managed_file_0644_as_a_real_file_and_checks_it_afterwards(self) -> None:
         with Box() as box:
@@ -1102,7 +1101,7 @@ class RootRunsOnlyRootOwnedFiles(unittest.TestCase):
             code, _, err = capture(lambda: install.main(argv, box.host, installer=installer))
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(Path(box.dest, install.MANIFEST_NAME).read_text(),
-                             build_manifest.manifest_text(top))
+                             install.manifest_text(install.read_sources(top)))
 
     def test_the_files_installed_are_the_ones_in_the_source_it_was_given(self) -> None:
         with Box() as box:
@@ -1585,20 +1584,14 @@ class GroupWrite(unittest.TestCase):
 
 
 class Housekeeping(unittest.TestCase):
-    def test_the_installer_and_the_manifest_builder_agree_on_what_is_installed(self) -> None:
-        self.assertEqual(install.INSTALL_FILES, build_manifest.INSTALL_FILES)
-        self.assertEqual([(i.name, i.mode, i.where) for i in install.PAYLOAD], list(build_manifest.PAYLOAD))
-        self.assertEqual(install.MANIFEST_NAME, build_manifest.MANIFEST_NAME)
-        self.assertEqual(install.LINE_RE.pattern, build_manifest.LINE_RE.pattern)
-        with tempfile.TemporaryDirectory(prefix="tripwire-build-") as tmp:
-            rtk = Path(tmp, "rtk")
-            rtk.write_text(install.STUB_RTK, encoding="utf-8")
-            Path(tmp, "LICENSE-rtk").write_text("Apache License\nVersion 2.0\n", encoding="utf-8")
-            Path(tmp, "rtk-source.txt").write_text("rtk 0.0.0\n", encoding="utf-8")
-            out = Path(tmp, "package")
-            text = build_manifest.build(GUARDRAILS, out, rtk)
-            self.assertEqual(install.manifest_text(install.read_sources(out)), text)
-            self.assertEqual(build_manifest.check(out), [])
+    def test_the_package_is_the_five_tree_files_rtk_its_licence_its_note_and_the_commit(self) -> None:
+        self.assertEqual(sorted(install.INSTALL_FILES),
+                         sorted([*install.TREE_PATHS, "bin/rtk", install.LICENCE_NAME, install.RTK_NOTE_NAME,
+                                 install.COMMIT_NAME]))
+        self.assertEqual(sorted(install.TREE_MEMBERS), sorted([*install.TREE_PATHS.values(), install.LOCK_PATH]))
+        for name, path in install.TREE_PATHS.items():
+            here = GUARDRAILS.parent / path
+            self.assertTrue(here.is_file(), f"{path} is where the installer reads {name} from")
 
     def test_the_default_destination_is_the_one_the_tripwire_protects(self) -> None:
         self.assertIn(install.DEFAULT_DEST, (GUARDRAILS / "rules.json").read_text(encoding="utf-8"))
@@ -1610,7 +1603,7 @@ class Housekeeping(unittest.TestCase):
         tree = ast.parse(text, feature_version=(3, 9))
         imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-        self.assertNotIn("build_manifest", imported)  # root runs this file; it must not load another from a checkout
+        self.assertEqual(imported & {"build_manifest", "fetch_rtk", "publish_release"}, set())  # root runs this one file
         self.assertNotIn("tripwire", imported)
         self.assertEqual(imported & {"shlex", "importlib", "runpy", "pickle"}, set())
         self.assertNotIn("shell=True", text)

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Install the tripwire, the rtk program and the managed settings root-owned, and prove it is what was meant.
 
+    install.py assemble --tree DIR --commit SHA --out DIR
+                                                      as root: lay the package out from an unpacked tree of one
+                                                      commit, with rtk fetched from upstream and checked
     install.py plan --source DIR                      read-only: what apply would do
     install.py apply --expect-manifest-sha256 HEX --source DIR [--adopt]
                                                       as root: stage, verify, rename into place
@@ -20,10 +23,12 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import datetime
 import difflib
 import errno
 import grp
 import hashlib
+import io
 import json
 import os
 import pwd
@@ -32,7 +37,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -47,11 +54,12 @@ class Item:
     where: str  # "folder": inside the install folder; "managed": Claude Code's managed settings file
 
 
-# The package. A test holds this equal to build_manifest's. Nothing else may be in a package.
+# The package: what `assemble` lays out and what `plan` and `apply` read. Nothing else may be in it.
 PAYLOAD: Tuple[Item, ...] = (
     Item("bin/LICENSE-rtk", 0o644, "folder"),
     Item("bin/rtk", 0o755, "folder"),
     Item("bin/rtk-source.txt", 0o644, "folder"),
+    Item("commit.txt", 0o644, "folder"),
     Item("install.py", 0o644, "folder"),
     Item("managed-settings.json", 0o644, "managed"),
     Item("prose.py", 0o644, "folder"),
@@ -370,7 +378,254 @@ def package_problems(source: Path, files: Dict[str, bytes]) -> List[str]:
             problems.append(f"{MANIFEST_NAME} lists {hit.group(2)}, a path outside the two places this installs to")
     if not problems and text != manifest_text(files):
         problems.append(f"{MANIFEST_NAME} does not say what the files in the package say")
+    if parse_commit(files.get(COMMIT_NAME, b"")) is None:
+        problems.append(f"{COMMIT_NAME} does not read as `commit <40 hex digits>` and `commit-time <seconds>`")
     return problems
+
+
+LOCK_KEYS = ("asset", "licence", "licence_sha256", "repository", "sha256", "url", "version")
+LICENCE_NAME, RTK_NOTE_NAME, COMMIT_NAME = "bin/LICENSE-rtk", "bin/rtk-source.txt", "commit.txt"
+LOCK_PATH = "guardrails/rtk.lock"
+# Where each file of the package sits in the repository's tree. These six paths, and no others, are
+# read from the tree the owner command unpacks; the owner command names the same six when it unpacks.
+TREE_PATHS: Dict[str, str] = {
+    "install.py": "guardrails/install/install.py",
+    "managed-settings.json": "guardrails/managed-settings.json",
+    "prose.py": "guardrails/prose.py",
+    "rules.json": "guardrails/rules.json",
+    "tripwire.py": "guardrails/tripwire.py",
+}
+TREE_MEMBERS = tuple(sorted([*TREE_PATHS.values(), LOCK_PATH]))
+TREE_DIRS = ("guardrails", "guardrails/install")
+MAX_ARCHIVE = 50_000_000
+MAX_PROGRAM = 100_000_000
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+COMMIT_RE = re.compile(r"commit ([0-9a-f]{40})\ncommit-time ([0-9]{9,11})\n\Z")
+CURL = "/usr/bin/curl"
+EARLIEST_COMMIT = 1_577_836_800  # 1 January 2020: no commit of this repository is older
+Fetcher = Callable[[str, int], bytes]
+
+
+def commit_text(sha: str, when: int) -> str:
+    return f"commit {sha}\ncommit-time {when}\n"
+
+
+def parse_commit(data: bytes) -> Optional[Tuple[str, int]]:
+    """(commit sha, commit time as seconds since 1970) from a commit.txt, or None when it is not one."""
+    hit = COMMIT_RE.match(data.decode("utf-8", "replace"))
+    return (hit.group(1), int(hit.group(2))) if hit else None
+
+
+def stamp(when: int) -> str:
+    return datetime.datetime.fromtimestamp(when, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def downgrade_problem(dest: str, files: Dict[str, bytes]) -> Optional[str]:
+    """Why this package may not replace the install now at `dest`: it is built from an older commit.
+    Nothing installed, or an install that records no commit, is no reason to refuse. The same commit may be
+    installed again. `rollback` is the deliberate way back, and it does not come through here."""
+    new = parse_commit(files.get(COMMIT_NAME, b""))
+    try:
+        old = parse_commit(read_regular(os.path.join(dest, COMMIT_NAME)))
+    except OSError:
+        return None
+    if new is None or old is None or new[1] >= old[1]:
+        return None
+    return (f"this package is commit {new[0][:12]} from {stamp(new[1])}, which is older than the commit "
+            f"{old[0][:12]} from {stamp(old[1])} that is installed. Going back is refused here: a stale answer "
+            "from GitHub looks the same. To go back on purpose, run rollback.")
+
+
+def read_lock(data: bytes) -> Dict[str, str]:
+    """The pinned rtk release, or a ValueError naming what is wrong with the lock."""
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as err:
+        raise ValueError(f"{LOCK_PATH} cannot be read: {err}") from err
+    if not isinstance(raw, dict) or sorted(raw) != list(LOCK_KEYS):
+        raise ValueError(f"{LOCK_PATH} must be an object with exactly the keys {', '.join(LOCK_KEYS)}")
+    lock: Dict[str, str] = {}
+    for key in LOCK_KEYS:
+        if not isinstance(raw[key], str):
+            raise ValueError(f"{LOCK_PATH}: {key} must be a string")
+        lock[key] = raw[key]
+    if not HEX64.match(lock["sha256"]) or not HEX64.match(lock["licence_sha256"]):
+        raise ValueError(f"{LOCK_PATH}: sha256 and licence_sha256 must be 64 lowercase hex digits")
+    if not VERSION.match(lock["version"]):
+        raise ValueError(f"{LOCK_PATH}: version must look like 1.2.3")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", lock["repository"]) or not re.fullmatch(r"[A-Za-z0-9._-]+", lock["asset"]):
+        raise ValueError(f"{LOCK_PATH}: repository or asset has an unexpected shape")
+    want = f"https://github.com/{lock['repository']}/releases/download/v{lock['version']}/{lock['asset']}"
+    if lock["url"] != want:
+        raise ValueError(f"{LOCK_PATH}: url must be {want}")
+    return lock
+
+
+def curl_fetch(url: str, limit: int) -> bytes:
+    """The body at an https address, fetched by curl as the owner command fetches: no curl configuration,
+    https only (also across redirects), TLS 1.2 or later, a size cap and a time cap."""
+    if not url.startswith("https://"):
+        raise ValueError(f"{url} is not an https address")
+    argv = [CURL, "-q", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--fail", "--silent",
+            "--show-error", "--location", "--max-redirs", "5", "--max-time", "300", "--max-filesize", str(limit), url]
+    try:
+        done = subprocess.run(argv, capture_output=True, env={"PATH": "/usr/bin:/bin", "HOME": "/var/root", "LC_ALL": "C"},
+                              timeout=330, check=False)
+    except (OSError, subprocess.SubprocessError) as err:
+        raise ValueError(f"{url} cannot be fetched: {err}") from err
+    if done.returncode != 0:
+        raise ValueError(f"{url} cannot be fetched: curl said {done.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return done.stdout
+
+
+def program_from(data: bytes) -> bytes:
+    """The bytes of the one regular file named rtk in a gzip tarball, or a ValueError."""
+    try:
+        archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+    except (tarfile.TarError, OSError, EOFError) as err:
+        raise ValueError(f"the rtk archive cannot be read: {err}") from err
+    with archive:
+        members = archive.getmembers()
+        if len(members) != 1:
+            raise ValueError(f"the rtk archive must hold exactly one file, rtk; it holds {[m.name for m in members]}")
+        member = members[0]
+        if member.name not in ("rtk", "./rtk") or not member.isreg():
+            raise ValueError(f"the rtk archive's one member must be a regular file named rtk, not {member.name!r}")
+        if member.size > MAX_PROGRAM:
+            raise ValueError(f"rtk is larger than {MAX_PROGRAM} bytes")
+        handle = archive.extractfile(member)
+        if handle is None:
+            raise ValueError("rtk cannot be read from the archive")
+        return handle.read()
+
+
+def rtk_files(lock: Dict[str, str], fetch: Fetcher) -> Dict[str, bytes]:
+    """The program, its licence and its source note, from upstream, each checked against the lock before
+    anything opens it. A digest that is not the pinned one stops everything, and nothing is installed."""
+    try:
+        asset = fetch(lock["url"], MAX_ARCHIVE)
+    except ValueError as err:
+        raise ValueError(f"the rtk release asset cannot be fetched: {err}") from err
+    got = digest(asset)
+    if got != lock["sha256"]:
+        raise ValueError(f"the rtk asset's digest is {got}, not the {lock['sha256']} pinned in {LOCK_PATH}; nothing was opened")
+    program = program_from(asset)
+    address = f"https://raw.githubusercontent.com/{lock['repository']}/v{lock['version']}/LICENSE"
+    try:
+        licence = fetch(address, MAX_ARCHIVE)
+    except ValueError as err:
+        raise ValueError(f"the licence of {lock['repository']} v{lock['version']} cannot be fetched: {err}") from err
+    if digest(licence) != lock["licence_sha256"]:
+        raise ValueError(f"the licence's digest is {digest(licence)}, not the {lock['licence_sha256']} pinned in {LOCK_PATH}")
+    if lock["licence"] == "Apache-2.0" and not (b"Apache License" in licence and b"Version 2.0" in licence):
+        raise ValueError("the licence file does not read as the Apache License, Version 2.0")
+    note = (f"rtk {lock['version']}\n"
+            f"source: https://github.com/{lock['repository']} (tag v{lock['version']})\n"
+            f"licence: {lock['licence']}; the text is in LICENSE-rtk, beside the program\n"
+            f"upstream asset: {lock['asset']}, sha256 {lock['sha256']}\n"
+            f"program (bin/rtk) sha256: {digest(program)}\n")
+    return {"bin/rtk": program, LICENCE_NAME: licence, RTK_NOTE_NAME: note.encode("utf-8")}
+
+
+def checkout_problems(tree: Path, host: Host) -> List[str]:
+    """The unpacked tree must sit in a folder only root can write, and hold exactly the six files the
+    owner command unpacks, as regular files only root can write, with no link anywhere."""
+    path = os.path.abspath(str(tree))
+    if os.path.realpath(path) != os.path.normpath(path):
+        return [f"{tree} is or passes through a symbolic link"]
+    if not os.path.isdir(path):
+        return [f"{tree} is not a directory"]
+    problems = [f"the unpacked tree {problem}" for problem in chain_problems(path, host)]
+    seen: Set[str] = set()
+    for here, dirs, files in os.walk(path, onerror=lambda err: problems.append(f"{err.filename} cannot be read")):
+        for name in dirs + files:
+            full = os.path.join(here, name)
+            rel = os.path.relpath(full, path)
+            seen.add(rel)
+            try:
+                st = os.lstat(full)
+            except OSError as err:
+                problems.append(f"{full} cannot be read: {err.strerror}")
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                problems.append(f"{full} is a symbolic link")
+            elif stat.S_ISDIR(st.st_mode):
+                if rel not in TREE_DIRS:
+                    problems.append(f"{full} is a folder the unpacked tree does not hold")
+                elif hole(st, host):
+                    problems.append(f"{full} {hole(st, host)}")
+            elif not stat.S_ISREG(st.st_mode):
+                problems.append(f"{full} is not a regular file")
+            elif rel not in TREE_MEMBERS:
+                problems.append(f"{full} is not one of the files read from the tree")
+            elif hole(st, host):
+                problems.append(f"{full} {hole(st, host)}")
+    problems += [f"{name} cannot be read in {tree}: no such file" for name in sorted(set(TREE_MEMBERS) - seen)]
+    return problems
+
+
+def commit_time(tree: Path) -> int:
+    """When the commit was made, as the unpacked files say: the archive gives every file the commit's time."""
+    when = int(os.lstat(str(tree / LOCK_PATH)).st_mtime)
+    if when < EARLIEST_COMMIT or when > int(time.time()) + 600:
+        raise ValueError(f"the files in the tree are dated {stamp(when)}, which cannot be a commit time; "
+                         "the archive must be unpacked with its own file times")
+    return when
+
+
+def package_files(tree: Path, commit: str, fetch: Fetcher) -> Dict[str, bytes]:
+    """Every file of the package, read from the checked tree (and from upstream for rtk)."""
+    lock = read_lock(read_regular(str(tree / LOCK_PATH)))
+    files = {name: read_regular(str(tree / path)) for name, path in TREE_PATHS.items()}
+    files.update(rtk_files(lock, fetch))
+    files[COMMIT_NAME] = commit_text(commit, commit_time(tree)).encode("utf-8")
+    return files
+
+
+def write_package(out: Path, files: Dict[str, bytes]) -> None:
+    """Lay the package out in a new folder, each file with its exact mode, and write its manifest."""
+    os.mkdir(out, DIR_MODE)
+    os.mkdir(out / "bin", DIR_MODE)
+    for item in PAYLOAD:
+        target = out / item.name
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(files[item.name])
+        os.chmod(target, item.mode)
+    manifest = out / MANIFEST_NAME
+    manifest.write_text(manifest_text(files), encoding="utf-8")
+    os.chmod(manifest, FILE_MODE)
+    os.chmod(out, DIR_MODE)
+
+
+def assemble(tree: Path, out: Path, commit: str, python: str, host: Host, fetch: Fetcher = curl_fetch,
+             tree_check: bool = True, installer: str = INSTALLER) -> int:
+    """Turn the unpacked tree of one commit into the package `plan` and `apply` read: the five files of
+    the tree, rtk and its licence fetched from upstream and checked against the lock, and the commit."""
+    if not host.is_root():
+        return stop("assemble must run as root. Run it through /usr/bin/sudo (README, Install).")
+    if not HEX40.match(commit):
+        return stop(f"{commit!r} is not a 40-digit commit sha. Nothing was changed.")
+    _, problems, _ = interpreter_report(python, host, tree_check)
+    problems = installer_problems(installer, host) + checkout_problems(tree, host) + problems
+    problems += [f"{out} exists already"] if os.path.lexists(out) else []
+    problems += [f"the folder for {out} {why}" for why in chain_problems(os.path.dirname(str(out)), host)]
+    if problems:
+        return stop("; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+                    + ". Nothing was changed.")
+    try:
+        files = package_files(tree, commit, fetch)
+        write_package(out, files)
+    except (ValueError, OSError) as err:
+        shutil.rmtree(out, ignore_errors=True)
+        return stop(f"{err}. Nothing was installed.")
+    parsed = parse_commit(files[COMMIT_NAME])
+    say(f"commit        {commit}  made {stamp(parsed[1]) if parsed else '?'}  (information only; the sha above is what was fetched)")
+    say(f"rtk           {digest(files['bin/rtk'])}  bin/rtk, from the upstream asset whose digest {read_lock(read_regular(str(tree / LOCK_PATH)))['sha256']} is pinned")
+    say(f"package       {out}")
+    return 0
 
 
 def scan(directory: str) -> Tuple[List[str], List[str], List[str]]:
@@ -597,6 +852,8 @@ def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True,
     except OSError as err:
         return stop(f"cannot read the files to install from {source}: {err}")
     problems += package_problems(source, files)
+    refused = downgrade_problem(dest, files)
+    problems += [refused] if refused else []
     manifest = manifest_text(files)
     say(f"source        {source}")
     say(f"interpreter   {real}")
@@ -630,6 +887,9 @@ def plan(dest: str, python: str, host: Host, source: Path, tree: bool = True,
     also = other_entries(managed)
     if also:
         say(f"  also in {directory}, which this does not touch: {', '.join(also)}")
+    parsed = parse_commit(files.get(COMMIT_NAME, b""))
+    if parsed:
+        say(f"commit        {parsed[0]}  made {stamp(parsed[1])}")
     for name in sorted(INSTALL_FILES, key=lambda n: n.encode()):
         say(f"{digest(files[name])}  {name}")
     say(f"{digest(manifest.encode())}  {MANIFEST_NAME} (the manifest of the lines above)")
@@ -799,6 +1059,9 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     broken = package_problems(source, files)
     if broken:
         return stop("; ".join(broken[:5]) + ". Nothing was changed.")
+    refused = downgrade_problem(dest, files)
+    if refused:
+        return stop(refused + " Nothing was changed.")
     manifest = manifest_text(files)
     if digest(manifest.encode()) != expect:
         return stop(f"the manifest digest of this package is {digest(manifest.encode())}, not the "
@@ -1007,6 +1270,12 @@ def verify(dest: str, python: str, host: Host, tree: bool = True, managed: str =
         say(f"{'STOP' if bad or name not in found else 'OK  '}  {os.path.join(dest, name)}  "
             + (f"root:wheel {mode:04o}, sha256 {found[name][:16]}" if name in found and not bad
                else "; ".join(bad) or "is missing"))
+    if COMMIT_NAME in found:
+        installed = parse_commit(read_regular(os.path.join(dest, COMMIT_NAME)))
+        if installed:
+            say(f"INFO  built from commit {installed[0]}, made {stamp(installed[1])}")
+        else:
+            problems.append(f"{COMMIT_NAME} does not read as a commit record")
     mine = managed_report(managed, manifest, host)
     problems += mine
     say(f"{'STOP' if mine else 'OK  '}  {managed}  "
@@ -1138,8 +1407,12 @@ def fake_root(top: str) -> Host:
                 members=lambda gid: [])
 
 
-def make_package(top: Path, rtk: Optional[str] = None) -> Path:
-    """A package laid out as the zip is, from the checkout this file sits in, with a stand-in rtk program."""
+STAND_IN_COMMIT, STAND_IN_TIME = "0123456789abcdef0123456789abcdef01234567", 1_700_000_000
+
+
+def make_package(top: Path, rtk: Optional[str] = None, commit: str = STAND_IN_COMMIT,
+                 when: int = STAND_IN_TIME) -> Path:
+    """A package laid out as `assemble` lays it out, from the checkout this file sits in, with a stand-in rtk program."""
     package = top / "package"
     (package / "bin").mkdir(parents=True)
     for item in PAYLOAD:
@@ -1147,6 +1420,8 @@ def make_package(top: Path, rtk: Optional[str] = None) -> Path:
             (package / item.name).write_text(rtk if rtk is not None else STUB_RTK, encoding="utf-8")
         elif item.name in ("bin/LICENSE-rtk", "bin/rtk-source.txt"):
             (package / item.name).write_text(f"stand-in for {item.name}\n", encoding="utf-8")
+        elif item.name == COMMIT_NAME:
+            (package / item.name).write_text(commit_text(commit, when), encoding="utf-8")
         elif item.name == "install.py":
             shutil.copyfile(INSTALLER, package / item.name)
         else:  # in a checkout these sit one folder up from install/; in a package, beside this file
@@ -1208,6 +1483,12 @@ def self_test() -> int:
     return 0 if results and all(ok for _, ok in results) else 1
 
 
+def hex40(text: str) -> str:
+    if not HEX40.match(text):
+        raise argparse.ArgumentTypeError("must be 40 lowercase hex digits")
+    return text
+
+
 def hex64(text: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", text):
         raise argparse.ArgumentTypeError("must be 64 lowercase hex digits")
@@ -1219,6 +1500,11 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
     parser = argparse.ArgumentParser(description="Install the tripwire, rtk and the managed settings root-owned, and verify them.")
     parser.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     sub = parser.add_subparsers(dest="command")
+    built = sub.add_parser("assemble", help="lay the package out from an unpacked tree of one commit")
+    built.add_argument("--tree", required=True, help="the root-only folder the six files were unpacked into")
+    built.add_argument("--commit", required=True, type=hex40, help="the 40-digit sha of the commit the tree is")
+    built.add_argument("--out", required=True, help="a new folder, in a root-only place, for the package")
+    built.add_argument("--python", default=CLT_PYTHON)
     for name in ("plan", "apply", "verify", "rollback"):
         one = sub.add_parser(name)
         one.add_argument("--dest", default=DEFAULT_DEST)
@@ -1236,6 +1522,9 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
         return self_test()
     if args.command is None:
         parser.error("give a command: plan, apply, verify or rollback (or --self-test)")
+    if args.command == "assemble":
+        return assemble(Path(args.tree), Path(args.out), args.commit, args.python, host, curl_fetch, tree,
+                        installer)
     dest: str = args.dest
     managed: str = args.managed
     if args.command == "rollback":

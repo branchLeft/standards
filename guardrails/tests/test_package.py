@@ -1,5 +1,5 @@
 """Tests for what the package says: the managed settings (held to a golden copy), the owner's fixed
-command, the pinned rtk release, and the workflow that builds, rehearses and publishes it."""
+command, the pinned rtk release, and the workflow that rehearses it."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from typing import Dict, List
 GUARDRAILS = Path(__file__).resolve().parent.parent
 REPO = GUARDRAILS.parent
 sys.path.insert(0, str(GUARDRAILS / "install"))
-import fetch_rtk  # noqa: E402
 import install  # noqa: E402
 
 WORKFLOW = REPO / ".github" / "workflows" / "guardrails-package.yml"
@@ -79,60 +78,84 @@ class OwnerCommand(unittest.TestCase):
     def body(self) -> str:
         return OWNER_COMMAND.read_text(encoding="utf-8")
 
+    def lines(self) -> List[str]:
+        return self.body().splitlines()
+
     def readme_command(self) -> str:
         readme = (GUARDRAILS / "README.md").read_text(encoding="utf-8")
-        found = re.search(r"```bash\n(read -r TAG; .*?)\n```", readme, re.S)
+        found = re.search(r"```bash\n(sudo /bin/sh -c .*?)\n```", readme, re.S)
         assert found is not None, "the README must carry the owner's command in a bash block"
         return found.group(1)
 
-    def test_the_readme_carries_the_command_character_for_character(self) -> None:
-        expected = "read -r TAG; read -r SUM; sudo /bin/sh -c '" + self.body() + "' sh \"$TAG\" \"$SUM\""
-        self.assertEqual(self.readme_command(), expected)
+    def at(self, prefix: str) -> int:
+        hits = [i for i, line in enumerate(self.lines()) if line.startswith(prefix)]
+        self.assertEqual(len(hits), 1, prefix)
+        return hits[0]
 
-    def test_it_reads_exactly_two_values_and_nothing_else_from_the_owner(self) -> None:
-        command = self.readme_command()
-        self.assertEqual(len(re.findall(r"\bread -r\b", command)), 2)
-        self.assertEqual(len(re.findall(r"\bread\b", command)), 2)
+    def test_the_readme_carries_the_command_character_for_character(self) -> None:
+        self.assertEqual(self.readme_command(), "sudo /bin/sh -c '" + self.body().rstrip("\n") + "' sh")
+
+    def test_the_owner_types_no_value(self) -> None:
+        self.assertNotRegex(self.readme_command(), r"\bread\b")
+        self.assertNotIn("$2", self.body())
+        self.assertIn("extra=${1:-}", self.body())  # the one optional word, --adopt
 
     def test_the_script_can_sit_inside_single_quotes(self) -> None:
         self.assertNotIn("'", self.body())
 
-    def test_the_script_starts_from_a_fixed_environment_before_it_reads_either_value(self) -> None:
-        lines = self.body().splitlines()
+    def test_the_script_starts_from_a_fixed_environment(self) -> None:
         want = ["set -eu", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/var/root", "LC_ALL=C",
                 "export PATH HOME LC_ALL",
-                "unset IFS CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR ENV BASH_ENV CDPATH", "umask 077"]
-        self.assertEqual(lines[:len(want)], want)
-        self.assertEqual(lines[len(want)], "tag=$1")
+                "unset IFS CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR ENV BASH_ENV CDPATH "
+                "http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY",
+                "umask 077"]
+        self.assertEqual(self.lines()[:len(want)], want)
+        self.assertEqual(self.lines()[len(want)], "ref=main")
 
-    def test_both_values_are_checked_for_shape_before_anything_is_made_or_fetched(self) -> None:
-        lines = self.body().splitlines()
-        first_work = min(i for i, line in enumerate(lines) if line.startswith(("t=$(", "/usr/bin/curl")))
-        checks = [i for i, line in enumerate(lines) if line.startswith("case $") or line.startswith("[ \"${#")]
-        self.assertEqual(len(checks), 5)
-        self.assertTrue(all(i < first_work for i in checks))
-        self.assertIn("set -eu", lines[0])
+    def test_the_ref_is_one_line_and_names_main(self) -> None:
+        self.assertEqual([line for line in self.lines() if line.startswith("ref=")], ["ref=main"])
+        self.assertEqual(len([line for line in self.lines() if "$ref" in line]), 2)  # the API address and the echo
 
-    def test_the_shape_checks_refuse_every_other_value_and_accept_the_real_shape(self) -> None:
-        good_tag, good_sum = "guardrails-0123456789ab", "0123456789abcdef" * 4
-        refused = [
-            ("latest", good_sum, "the release tag"), ("guardrails-0123456789a", good_sum, "the release tag"),
-            ("guardrails-0123456789abc", good_sum, "the release tag"), ("guardrails-0123456789aB", good_sum, "the release tag"),
-            ("GUARDRAILS-0123456789ab", good_sum, "the release tag"), ("guardrails-", good_sum, "the release tag"),
-            (good_tag + "\nguardrails-0123456789ab", good_sum, "the release tag"),
-            (good_tag, "123", "the digest"), (good_tag, good_sum[:-1], "the digest"), (good_tag, good_sum + "0", "the digest"),
-            (good_tag, good_sum.upper(), "the digest"), (good_tag, good_sum[:60] + "\n" + good_sum[:3], "the digest"),
-            (good_tag, "", "the digest"),
-        ]
-        for tag, digest, what in refused:
-            with self.subTest(tag=tag, digest=digest):
-                done = subprocess.run(["/bin/sh", str(OWNER_COMMAND), tag, digest], capture_output=True, text=True,
-                                      check=False, cwd=tempfile.gettempdir())
-                self.assertEqual(done.returncode, 1)
-                self.assertEqual(done.stderr.strip(), f"STOP: {what} is not in the expected shape")
-        done = subprocess.run(["/bin/sh", str(OWNER_COMMAND), good_tag, good_sum, "--force"], capture_output=True,
-                              text=True, check=False, cwd=tempfile.gettempdir())
-        self.assertEqual(done.stderr.strip(), "STOP: only --adopt may follow the digest")
+    def test_the_commit_comes_from_the_api_over_https_without_a_login_and_is_shape_checked_before_use(self) -> None:
+        api = self.lines()[self.at("get --max-filesize 100")]
+        self.assertIn('--header "Accept: application/vnd.github.sha"', api)
+        self.assertTrue(api.endswith('"https://api.github.com/repos/branchLeft/standards/commits/$ref"'))
+        self.assertNotRegex(self.body(), r"(?i)authorization|token|password|secret|\bgh\b|netrc")
+        order = [self.at("get --max-filesize 100"), self.at("sha=$(/bin/cat"), self.at('case $sha in "" | *[!0-9a-f]*)'),
+                 self.at('[ "${#sha}" -eq 40 ]'), self.at("get --max-filesize 60000000"), self.at("top=standards-$sha")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('bad "the answer from GitHub"', self.lines()[order[2]])
+        self.assertIn('bad "the answer from GitHub"', self.lines()[order[3]])
+
+    def test_the_tree_is_that_exact_sha_and_its_folder_must_be_named_for_it_before_anything_is_unpacked(self) -> None:
+        tarball = self.lines()[self.at("get --max-filesize 60000000")]
+        self.assertTrue(tarball.endswith('"https://codeload.github.com/branchLeft/standards/tar.gz/$sha"'))
+        order = [self.at("get --max-filesize 60000000"), self.at("top=standards-$sha"), self.at('/usr/bin/tar -tzf'),
+                 self.at('[ "$(/usr/bin/head -n 1'), self.at("/usr/bin/tar -xzf")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('= "$top/"', self.lines()[order[3]])
+        self.assertIn('bad "the folder name in the download"', self.lines()[order[3]])
+
+    def test_exactly_the_six_files_the_installer_reads_are_unpacked_and_nothing_else(self) -> None:
+        extract = self.lines()[self.at("/usr/bin/tar -xzf")]
+        self.assertIn("--strip-components 1 --no-same-owner", extract)
+        named = re.findall(r'"\$top/([^"]+)"', extract)
+        self.assertEqual(sorted(named), sorted(install.TREE_MEMBERS))
+        self.assertEqual(len(re.findall(r'"\$top/', extract)), len(install.TREE_MEMBERS))
+
+    def test_nothing_runs_before_the_commit_is_checked_and_the_installer_comes_from_the_unpacked_tree(self) -> None:
+        extract, assemble = self.at("/usr/bin/tar -xzf"), self.at('"$py" -I -B "$t/tree/guardrails/install/install.py" assemble')
+        plan, apply = self.at('"$py" -I -B "$t/package/install.py" plan'), self.at('"$py" -I -B "$t/package/install.py" apply')
+        self.assertLess(extract, assemble)
+        self.assertLess(assemble, plan)
+        self.assertLess(plan, apply)
+        self.assertEqual([i for i, line in enumerate(self.lines()) if "$py" in line and "py=" not in line],
+                         [assemble, plan, apply])
+        self.assertIn('--commit "$sha"', self.lines()[assemble])
+
+    def test_the_extra_word_is_checked_before_anything_is_made_or_fetched(self) -> None:
+        self.assertIn('case "$extra" in "" | --adopt) ;;', self.body())
+        self.assertLess(self.at('case "$extra"'), self.at("t=$(/usr/bin/mktemp"))
 
     def test_the_download_goes_to_a_root_only_folder_and_is_removed(self) -> None:
         body = self.body()
@@ -141,126 +164,118 @@ class OwnerCommand(unittest.TestCase):
         self.assertIn("\numask 077\n", body)
         self.assertNotIn("umask 022", body)
 
-    def test_nothing_is_unpacked_or_run_before_the_digest_matches(self) -> None:
-        lines = self.body().splitlines()
+    def test_every_download_ignores_curl_configuration_is_https_only_and_capped(self) -> None:
+        function = self.lines()[self.at("get() {")]
+        self.assertIn("/usr/bin/curl -q --proto =https ", function)
+        for flag in ("--proto =https", "--proto-redir =https", "--tlsv1.2", "--fail", "--max-redirs 5", "--max-time 300"):
+            self.assertIn(flag, function)
+        self.assertEqual([line for line in self.lines() if "/usr/bin/curl" in line], [function])
+        self.assertEqual(len([line for line in self.lines() if line.startswith("get --max-filesize ")]), 2)
 
-        def at(prefix: str) -> int:
-            hits = [i for i, line in enumerate(lines) if line.startswith(prefix)]
-            self.assertEqual(len(hits), 1, prefix)
-            return hits[0]
-
-        curl, check = at("/usr/bin/curl "), at('printf "%s  %s\\n" "$sum"')
-        unzip, plan = at("/usr/bin/unzip "), at('"$py" -I -B "$t/package/install.py" plan')
-        apply = at('"$py" -I -B "$t/package/install.py" apply')
-        self.assertLess(curl, check)
-        self.assertLess(check, unzip)
-        self.assertLess(unzip, plan)
-        self.assertLess(plan, apply)
-        self.assertIn("/usr/bin/shasum -a 256 -c -", lines[check])
-        self.assertEqual([i for i, line in enumerate(lines) if "$py" in line and i < unzip and "py=" not in line], [])
-
-    def test_the_download_ignores_curl_configuration_is_https_only_and_capped(self) -> None:
-        curl = [line for line in self.body().splitlines() if line.startswith("/usr/bin/curl ")][0]
-        self.assertTrue(curl.startswith("/usr/bin/curl -q --proto =https "), "-q must be curl's first argument")
-        for flag in ("--proto =https", "--proto-redir =https", "--tlsv1.2", "--fail", "--max-filesize", "--max-redirs 5",
-                     "--max-time 300"):
-            self.assertIn(flag, curl)
-        self.assertEqual(curl.count(" -q "), 1)
-        self.assertIn('"https://github.com/branchLeft/standards/releases/download/$tag/branchleft-guardrails.zip"', curl)
-
-    def test_it_uses_no_gh_no_secret_and_names_every_program_by_its_full_path(self) -> None:
+    def test_it_names_every_program_by_its_full_path(self) -> None:
         body = self.body()
-        self.assertNotRegex(body, r"\bgh\b")
-        self.assertNotRegex(body, r"(?i)token|password|secret")
         self.assertNotIn("sudo", body)
         self.assertIn(install.CLT_PYTHON, body)
         for program in re.findall(r"(?:^|[|(;&] *|\$\()(/[\w/.-]+)", body, re.M):
             self.assertTrue(program.startswith(("/usr/bin/", "/bin/", "/Library/Developer/")), program)
-        bare = re.findall(r"(?<![/\w.$-])(curl|shasum|unzip|mktemp|rm|cut|grep|cp|ditto|python3?(?:\.\d+)?|sh|bash)\b", body)
+        bare = re.findall(r"(?<![/\w.$-])(curl|shasum|unzip|mktemp|rm|cut|grep|cp|cat|head|tar|mkdir|ditto|python3?(?:\.\d+)?|sh|bash)\b",
+                          re.sub(r'"[^"]*"', "", body))
         self.assertEqual(bare, [], "every program is called by its absolute path")
 
-    def test_only_the_adopt_flag_may_follow_the_digest(self) -> None:
-        self.assertIn('case "$extra" in "" | --adopt) ;;', self.body())
+    def test_the_shape_checks_stop_a_bad_extra_word_before_the_network_is_touched(self) -> None:
+        for word in ("--force", "adopt", "x y", ""):
+            if not word:
+                continue
+            with self.subTest(word=word):
+                done = subprocess.run(["/bin/sh", str(OWNER_COMMAND), word], capture_output=True, text=True, check=False,
+                                      cwd=tempfile.gettempdir())
+                self.assertEqual(done.returncode, 1)
+                self.assertEqual(done.stderr.strip(), "STOP: only --adopt may follow")
+                self.assertEqual(done.stdout, "")
 
     def test_the_default_interpreter_in_the_script_is_the_installers(self) -> None:
         self.assertIn(f"py={install.CLT_PYTHON}", self.body())
 
+    def test_the_repository_and_host_names_are_this_repositorys_and_githubs(self) -> None:
+        urls = re.findall(r"https://[^\"/ ]+/[^\" ]*", self.body())
+        self.assertEqual(sorted(u.split("/")[2] for u in urls), ["api.github.com", "codeload.github.com"])
+        for url in urls:
+            self.assertIn("/branchLeft/standards/", url)
+
 
 class RtkLock(unittest.TestCase):
-    def test_the_lock_names_the_asset_the_workflow_fetches(self) -> None:
-        lock = fetch_rtk.read_lock(GUARDRAILS / "rtk.lock")
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("fetch_rtk.py --lock guardrails/rtk.lock", text)
-        self.assertEqual(lock["asset"], "rtk-aarch64-apple-darwin.tar.gz")  # the owner's Mac is arm64
+    def test_the_lock_is_valid_and_pins_the_arm64_asset_the_owners_mac_needs(self) -> None:
+        lock = install.read_lock((GUARDRAILS / "rtk.lock").read_bytes())
+        self.assertEqual(lock["asset"], "rtk-aarch64-apple-darwin.tar.gz")
         self.assertEqual(lock["licence"], "Apache-2.0")
 
 
 class Workflow(unittest.TestCase):
+    def text(self) -> str:
+        return WORKFLOW.read_text(encoding="utf-8")
+
     def jobs(self) -> Dict[str, str]:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        head, _, rest = text.partition("\njobs:\n")
+        head, _, rest = self.text().partition("\njobs:\n")
         pieces = re.split(r"(?m)^  ([a-z][a-z-]*):\n", rest)
         return {pieces[i]: pieces[i + 1] for i in range(1, len(pieces) - 1, 2)}
 
-    def test_it_has_a_build_a_rehearsal_and_a_publish_job(self) -> None:
-        self.assertEqual(sorted(self.jobs()), ["build", "publish", "rehearse"])
+    def test_it_has_one_rehearsal_job_and_no_publish_job(self) -> None:
+        self.assertEqual(sorted(self.jobs()), ["rehearse"])
+        for gone in ("publish_release", "fake_gh", "gh " + "release", "upload-artifact", "download-artifact",
+                     "build_manifest", "fetch_rtk", "branchleft-guardrails.zip"):
+            self.assertNotIn(gone, self.text())
+        for name in ("publish_release.py", "build_manifest.py", "fetch_rtk.py"):
+            self.assertFalse((GUARDRAILS / "install" / name).exists(), name)
+        self.assertFalse((GUARDRAILS / "tests" / "fake_gh.py").exists())
 
     def test_every_action_is_pinned_by_a_full_commit_sha(self) -> None:
-        uses = re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", WORKFLOW.read_text(encoding="utf-8"))
+        uses = re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", self.text())
         self.assertGreater(len(uses), 0)
         for use in uses:
             self.assertRegex(use, r"^[\w./-]+@[0-9a-f]{40}$", use)
 
-    def test_the_default_permission_is_read_only_and_only_publish_may_write(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        top = text.partition("\njobs:\n")[0]
+    def test_nothing_in_it_can_write_to_the_repository(self) -> None:
+        top = self.text().partition("\njobs:\n")[0]
         self.assertRegex(top, r"(?m)^permissions:\n  contents: read\n")
-        self.assertEqual(text.count("contents: write"), 1)
-        self.assertIn("contents: write", self.jobs()["publish"])
-        for name in ("build", "rehearse"):
-            self.assertNotRegex(self.jobs()[name], r"(?m)^    permissions:\n(?:      .*\n)*      contents: write")
+        self.assertNotIn("contents: write", self.text())
+        self.assertNotRegex(self.text(), r"(?m)^\s*(?:permissions:\n\s+)?\w+: write$")
 
-    def test_publish_runs_only_on_a_push_to_main_after_the_rehearsal(self) -> None:
-        publish = self.jobs()["publish"]
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", publish)
-        self.assertRegex(publish, r"needs: \[build, rehearse\]")
-        text = WORKFLOW.read_text(encoding="utf-8")
-        for name in ("build", "rehearse", "publish"):
-            self.assertNotIn("gh " + "release", self.jobs()[name])  # the publisher script is the only caller
-        # The real publisher runs once, in publish; the build job runs it only against the pretend gh.
-        runs = re.findall(r"(?m)^\s*(?:python3 -I -B )?guardrails/install/publish_release\.py.*$", text)
-        self.assertEqual(len([r for r in runs if "--gh" not in r]), 1)
-        self.assertIn("publish_release.py --repo", self.jobs()["publish"])
-        self.assertNotIn("publish_release.py", self.jobs()["rehearse"])
-        for line in re.findall(r"(?m)^.*publish_release\.py.*$", self.jobs()["build"]):
-            self.assertIn("--gh guardrails/tests/fake_gh.py", line)
+    def test_the_rehearsal_changes_exactly_one_line_of_the_owners_command_and_it_is_the_ref(self) -> None:
+        rehearse = self.jobs()["rehearse"]
+        self.assertIn('sed "s|^ref=main\\$|ref=$HEAD_SHA|" "$ORIG"', rehearse)
+        self.assertIn("grep -c '^<')\" = 1", rehearse)
+        self.assertIn("grep -c '^>')\" = 1", rehearse)
+        self.assertIn("github.event.pull_request.head.sha || github.sha", self.text())
+        self.assertIn("guardrails/install/owner-command.txt", rehearse)
 
     def test_the_rehearsal_has_a_red_and_a_green_for_each_thing_the_review_found(self) -> None:
         rehearse = self.jobs()["rehearse"]
         for words in ("curl does not read the invoking user's ~/.curlrc", "runs nothing it finds through the invoking user's PATH",
+                      "does not use a proxy the invoking user set",
                       "folder above Claude Code's that a group can write", "drop-in file beside the managed file",
                       "Claude Code folder at 0700", "drop-in that appears after the install",
                       "no history and no tee log"):
             self.assertIn(words, rehearse)
-        build = self.jobs()["build"]
-        for words in ("A licence that does not match its pinned digest", "without the licence or the source note",
-                      "cannot replace the asset"):
-            self.assertIn(words, build)
 
-    def test_the_curl_in_the_publish_job_also_ignores_curl_configuration(self) -> None:
-        for line in re.findall(r"(?m)^\s*curl .*$", WORKFLOW.read_text(encoding="utf-8")):
+    def test_the_rehearsal_has_a_red_for_each_thing_the_redesign_adds(self) -> None:
+        rehearse = self.jobs()["rehearse"]
+        for words in ("not exactly 40 hex digits is refused", "top folder is not named for the sha",
+                      "rtk.lock pins another digest, or another licence digest", "an older commit is then refused",
+                      "a changed commit record in the install makes verify fail",
+                      "a file, a folder or a link beyond the six"):
+            self.assertIn(words, rehearse)
+
+    def test_every_curl_in_the_workflow_ignores_curl_configuration(self) -> None:
+        for line in re.findall(r"(?m)^\s*curl .*$", self.text()):
             self.assertTrue(line.strip().startswith("curl -q "), line)
 
-    def test_no_secret_beyond_the_workflow_token_and_no_pull_request_target(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        for found in re.findall(r"secrets\.(\w+)", text):
-            self.assertEqual(found, "GITHUB_TOKEN")
-        self.assertNotIn("pull_request_target", text)
-        self.assertNotIn("workflow_run", text)
+    def test_no_secret_and_no_pull_request_target(self) -> None:
+        self.assertNotIn("secrets.", self.text())
+        self.assertNotIn("pull_request_target", self.text())
+        self.assertNotIn("workflow_run", self.text())
 
-    def test_the_rehearsal_runs_the_owners_command_file_and_the_unit_tests_run_the_real_rtk_check(self) -> None:
+    def test_the_unit_tests_run_the_real_rtk_check_on_the_installed_program(self) -> None:
         rehearse = self.jobs()["rehearse"]
-        self.assertIn("guardrails/install/owner-command.txt", rehearse)
         self.assertIn("RTK_PROGRAM", rehearse)
         self.assertIn("runs-on: macos-15", rehearse)
 
@@ -268,13 +283,13 @@ class Workflow(unittest.TestCase):
         for name, body in self.jobs().items():
             self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$", name)
 
-    def test_the_old_workflow_is_gone_and_the_new_one_is_owned_by_the_admin_team(self) -> None:
+    def test_the_workflow_is_owned_by_the_admin_team_and_so_is_everything_root_reads(self) -> None:
         self.assertFalse((REPO / ".github" / "workflows" / "guardrails-install.yml").exists())
         owners = (REPO / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
         self.assertIn("/.github/workflows/guardrails-package.yml  @branchLeft/branchleft-admin", owners)
         self.assertNotIn("guardrails-install.yml", owners)
         lines: List[str] = [line for line in owners.splitlines() if line.startswith("/guardrails/")]
-        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines, ["/guardrails/                         @branchLeft/branchleft-admin"])
 
 
 if __name__ == "__main__":
