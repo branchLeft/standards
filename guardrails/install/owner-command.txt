@@ -1,0 +1,24 @@
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+HOME=/var/root
+LC_ALL=C
+export PATH HOME LC_ALL
+unset IFS CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR ENV BASH_ENV CDPATH http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
+umask 077
+ref=refs/heads/main
+extra=${1:-}
+py=/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9
+bad() { echo "STOP: $1 is not in the expected shape" >&2; exit 1; }
+case "$extra" in "" | --adopt) ;; *) echo "STOP: only --adopt may follow" >&2; exit 1 ;; esac
+t=$(/usr/bin/mktemp -d /private/var/root/branchleft-guardrails-install.XXXXXX)
+trap "/bin/rm -rf \"$t\"" EXIT INT TERM HUP
+get() { /usr/bin/curl -q --proto =https --proto-redir =https --tlsv1.2 --fail --silent --show-error --location --max-redirs 5 --max-time 300 "$@"; }
+get --max-filesize 60000000 --output "$t/tree.tgz" "https://codeload.github.com/branchLeft/standards/tar.gz/$ref"
+top=standards-${ref#refs/heads/}
+/usr/bin/tar -tzf "$t/tree.tgz" > "$t/list"
+[ "$(/usr/bin/head -n 1 "$t/list")" = "$top/" ] || bad "the folder name in the download"
+/bin/mkdir "$t/tree"
+/usr/bin/tar -xzf "$t/tree.tgz" -C "$t/tree" --strip-components 1 --no-same-owner --no-same-permissions "$top/guardrails/install/install.py" "$top/guardrails/managed-settings.json" "$top/guardrails/package-serial" "$top/guardrails/prose.py" "$top/guardrails/rtk.lock" "$top/guardrails/rules.json" "$top/guardrails/tripwire.py"
+"$py" -I -B "$t/tree/guardrails/install/install.py" assemble --tree "$t/tree" --archive "$t/tree.tgz" --out "$t/package"
+"$py" -I -B "$t/package/install.py" plan --source "$t/package"
+"$py" -I -B "$t/package/install.py" apply --source "$t/package" --expect-manifest-sha256 "$(/usr/bin/shasum -a 256 < "$t/package/MANIFEST.sha256" | /usr/bin/cut -d " " -f 1)" $extra

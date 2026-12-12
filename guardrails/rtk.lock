@@ -1,0 +1,9 @@
+{
+  "version": "0.44.2",
+  "repository": "rtk-ai/rtk",
+  "licence": "Apache-2.0",
+  "licence_sha256": "4044ade9c21d8b084d3d16a03375cf3b7e166b946a327bb37a3fbbdb53287cfd",
+  "asset": "rtk-aarch64-apple-darwin.tar.gz",
+  "url": "https://github.com/rtk-ai/rtk/releases/download/v0.44.2/rtk-aarch64-apple-darwin.tar.gz",
+  "sha256": "b7c2218eca538b54e63fa594a8ce58bd3716851b01b3b0dc026515323baf6393"
+}

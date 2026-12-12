@@ -207,8 +207,8 @@ Bash | sudo --help
 Bash | ls /usr/local/libexec/branchleft-guardrails
 Bash | cat /usr/local/libexec/branchleft-guardrails/MANIFEST.sha256
 Bash | ls .git/hooks
-Bash | python3 guardrails/install/build_manifest.py --out /tmp/tripwire-package
-Bash | python3 guardrails/install/build_manifest.py --check /tmp/tripwire-package
+Bash | python3 guardrails/install/install.py plan --source /tmp/tripwire-package
+Bash | python3 guardrails/install/install.py verify
 Bash | bash tools/check-comment-blocks.sh --mode enforce
 Bash | ./tools/tests/run.sh
 Bash | shellcheck tools/tests/run.sh

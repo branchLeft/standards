@@ -1,0 +1,30 @@
+{
+  "env": {
+    "RTK_DB_PATH": "/dev/null",
+    "RTK_TEE": "0"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BRANCHLEFT_TRIPWIRE_MODE=observe BRANCHLEFT_HOOK_FIRES_FILE=\"$CLAUDE_PROJECT_DIR/.claude/.hook-fires.jsonl\" /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/branchleft-guardrails/tripwire.py || exit 1",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/libexec/branchleft-guardrails/bin/rtk hook claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
