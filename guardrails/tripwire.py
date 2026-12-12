@@ -149,7 +149,9 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
         from prose import read_rtk, strip_prose  # beside this file; if it is missing, main fails open
 
         views = [strip_prose(text)]
-        views.append(read_rtk(views[0]))  # a refusal in either the text or its rtk reading counts
+        rewritten = read_rtk(views[0])
+        if rewritten != views[0]:  # a refusal in either the text or its rtk reading counts
+            views.append(rewritten)
     for rule in rules:
         if not (rule.enabled and tool in rule.tools) or (rule.worktree_ok and in_worktree(text)):
             continue

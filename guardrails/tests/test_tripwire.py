@@ -96,6 +96,8 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "rtk read -n ~/.npmrc",
             "rtk json ~/.aws/credentials",
             "rtk log ~/.ssh/id_ed25519",
+            "rtk smart .env",
+            "rtk smart ~/.ssh/id_rsa",
             "rtk run 'rtk read .env'",
             "rtk run 'cat .env'",
             "rtk run -- rtk json ~/.aws/credentials",
@@ -116,6 +118,7 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "ls ~/.ssh",
             "cat README.md",
             "rtk read README.md",
+            "rtk smart README.md",
             "rtk read .env.example",
             # Bare grep and diff are not caught today, so the rtk forms are not either.
             "rtk grep TOKEN .env",

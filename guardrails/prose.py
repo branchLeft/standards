@@ -17,13 +17,13 @@ SHELLS = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|eval|source|graphql)\b"
 CLOSER = re.compile(r"[ \t]*(\w+)")
 PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\$`]|\\.)*"|'[^']*')""")
 # An rtk call at a command's start: 1 what precedes it, 2 its bare verb, 3 its arguments.
-VERB = {"read": "cat ", "json": "jq ", "log": "tail "}
+VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
 FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
 RTK_CALL = re.compile(
     r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*)"
     r"rtk(?:[ \t]+-[\w-]+)*[ \t]+"
     r"(?:(?:run|err|test|summary)[ \t]+" + FLAGS + r"|proxy[ \t]+" + FLAGS
-    + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|json|log)[ \t]+)?"
+    + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|smart|json|log)[ \t]+)?"
     r"([^;&|\n]*)"
 )
 
