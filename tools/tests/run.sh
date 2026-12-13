@@ -518,6 +518,23 @@ run "shape check: a checker that starts 11 seconds late is still judged on its e
 
 run "a fixture edit that matches nothing is rejected" unchanged_edit_is_rejected
 
+# REPO-6: the daily ruleset watch is the only scheduled audit, so it must still
+# run the drift reporter, and the reporter must still run the audit script.
+REAL_WATCH="$TOOLS/../.github/workflows/ruleset-watch.yml"
+daily_watch_runs_audit() {
+  local rc=0
+  grep -qE '^[[:space:]]*schedule:[[:space:]]*$' "$REAL_WATCH" \
+    || { echo "$REAL_WATCH has no schedule trigger"; rc=1; }
+  grep -qE "^[[:space:]]*-[[:space:]]+cron:[[:space:]]+'[^']+'" "$REAL_WATCH" \
+    || { echo "$REAL_WATCH has no cron entry"; rc=1; }
+  grep -qE '^[[:space:]]*run:[[:space:]]+python3 -P tools/ruleset_drift_issue\.py[[:space:]]*$' "$REAL_WATCH" \
+    || { echo "$REAL_WATCH does not run tools/ruleset_drift_issue.py"; rc=1; }
+  grep -qF 'ruleset-audit.sh' "$TOOLS/ruleset_drift_issue.py" \
+    || { echo "tools/ruleset_drift_issue.py does not run ruleset-audit.sh"; rc=1; }
+  return "$rc"
+}
+run "ruleset-watch.yml is scheduled and runs the drift reporter, which runs the audit" daily_watch_runs_audit
+
 # Wiring sabotage: each fixture is an edited copy of the real standards.yml
 # (edited_copy rejects a sed that matches nothing), so the wiring test is
 # shown red with a line deleted and green with it restored.
