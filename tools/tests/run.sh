@@ -61,6 +61,7 @@ run "check-coverage.sh"    bash "$TOOLS/check-coverage.sh" --self-test
 # green on the real one, so a release line cannot silently un-own a rule.
 run "codeowners_ownership.py" python3 "$TOOLS/tests/codeowners_ownership.py" --self-test
 run "CODEOWNERS owns what it should" python3 "$TOOLS/tests/codeowners_ownership.py"
+run "token-holding scripts ignore shadow stdlib modules" bash "$TOOLS/tests/check_shadow_stdlib.sh" "$TOOLS"
 # guardrails/: the tripwire's rule examples, runner protocol, line and rule budget
 # and package manifest. Its mypy test runs where mypy is installed and says so
 # where it is not.

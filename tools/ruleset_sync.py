@@ -32,7 +32,8 @@ import tempfile
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+# tools/ goes at the END of the path, so the standard library wins any name clash (REPO-13).
+sys.path.append(HERE)
 
 import ruleset_guard  # noqa: E402
 import workflow_approval  # noqa: E402

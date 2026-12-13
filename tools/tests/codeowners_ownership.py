@@ -375,6 +375,97 @@ def workflow_problems(rules: list[Rule], root: Path = ROOT) -> list[str]:
     return problems
 
 
+# REPO-13 (H3, H4): a job that holds the apply App's token runs only paths CODEOWNERS gives
+# to the owner, every python3 it runs is `python3 -P`, and the two jobs share no files (no
+# artifact or cache) so an unowned job cannot change what the token job runs.
+TOKEN_WORKFLOWS = ("ruleset-apply.yml", "ruleset-watch.yml")
+TOKEN_MARKERS = ("create-github-app-token", "GH_TOKEN")
+SHARED_FILES = ("download-artifact", "upload-artifact", "actions/cache")
+JOB_HEADER = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
+RUN_KEY = re.compile(r"^\s*(?:-\s+)?run:\s*(.*)$")
+LOCAL_USES = re.compile(r"\buses:\s*\./(\S+)")
+TOOL_PATH = re.compile(r"(?<![\w./-])(?:\./)?(tools/[\w./-]+)")
+PYTHON_WITHOUT_P = re.compile(r"\bpython3\b(?!\s+-P\b)")
+
+
+def job_bodies(text: str) -> dict[str, str]:
+    """The text of each job under the top-level `jobs:` key, by job name."""
+    bodies: dict[str, list[str]] = {}
+    current: str | None = None
+    in_jobs = False
+    for line in text.splitlines():
+        if line.strip() and not line.startswith(" "):
+            in_jobs, current = line.rstrip() == "jobs:", None
+            continue
+        if not in_jobs:
+            continue
+        header = JOB_HEADER.match(line)
+        if header:
+            current = header.group(1)
+            bodies[current] = []
+        elif current is not None:
+            bodies[current].append(line)
+    return {name: "\n".join(lines) for name, lines in bodies.items()}
+
+
+def run_blocks(body: str) -> list[str]:
+    """The script of each `run:` key: its inline text and the lines indented past it."""
+    lines = body.splitlines()
+    blocks: list[str] = []
+    for i, line in enumerate(lines):
+        match = RUN_KEY.match(line)
+        if not match:
+            continue
+        column = line.index("run:")
+        block = [match.group(1)]
+        for follow in lines[i + 1:]:
+            if follow.strip() and len(follow) - len(follow.lstrip()) <= column:
+                break
+            block.append(follow)
+        blocks.append("\n".join(block))
+    return blocks
+
+
+def token_problems(rules: list[Rule], name: str, text: str) -> list[str]:
+    """One line per token-job step that runs an unowned path or a python3 without -P."""
+    problems: list[str] = []
+    for job, body in job_bodies(text).items():
+        if not any(marker in body for marker in TOKEN_MARKERS):
+            continue
+        for block in run_blocks(body):
+            for path in TOOL_PATH.findall(block):
+                if OWNER_TEAM not in owners_of(rules, path):
+                    problems.append(f"{name}: job {job} runs {path}, which CODEOWNERS does not give to the owner")
+            if PYTHON_WITHOUT_P.search(block):
+                problems.append(f"{name}: job {job} runs python3 without -P")
+        for path in LOCAL_USES.findall(body):
+            if OWNER_TEAM not in owners_of(rules, path):
+                problems.append(f"{name}: job {job} uses the local action {path}, which CODEOWNERS does not give to the owner")
+    for word in SHARED_FILES:
+        if word in text:
+            problems.append(f"{name} shares files between jobs ({word})")
+    return problems
+
+
+def audit_python_problems(name: str, text: str) -> list[str]:
+    """Every python3 call in the audit script that the token holds is `-P`."""
+    return [
+        f"{name}: line {n} runs python3 without -P"
+        for n, line in enumerate(text.splitlines(), start=1)
+        if not line.lstrip().startswith("#") and PYTHON_WITHOUT_P.search(line)
+    ]
+
+
+def token_workflow_problems(rules: list[Rule], root: Path = ROOT) -> list[str]:
+    problems: list[str] = []
+    for name in TOKEN_WORKFLOWS:
+        text = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        problems.extend(token_problems(rules, name, text))
+    audit = (root / "tools" / "ruleset-audit.sh").read_text(encoding="utf-8")
+    problems.extend(audit_python_problems("tools/ruleset-audit.sh", audit))
+    return problems
+
+
 def check_structure(rules: list[Rule], text: str, repo: RepoProof | None = None) -> list[str]:
     """Rules that hold whatever the sample table says."""
     repo = repo or REPOS["standards"]
@@ -557,6 +648,41 @@ def self_test() -> int:
     if hold_reasons("env:\n  T: ${{ secrets.GITHUB_TOKEN }}\npermissions: {}\n", False):
         failures.append("hold rule: GITHUB_TOKEN alone must not match")
 
+    # REPO-13 (H3, H4): the real token jobs are green, and each sabotage of a copy is red.
+    if token_workflow_problems(parse(real_text)):
+        failures.append("green: a token job runs an unowned path, or python3 without -P")
+    wf_dir = ROOT / ".github" / "workflows"
+    apply_text = (wf_dir / "ruleset-apply.yml").read_text(encoding="utf-8")
+    watch_text = (wf_dir / "ruleset-watch.yml").read_text(encoding="utf-8")
+    audit_text = (ROOT / "tools" / "ruleset-audit.sh").read_text(encoding="utf-8")
+    generate_step = (
+        "      - name: Generate\n        env:\n          GH_TOKEN: x\n"
+        "        run: python3 -P tools/ruleset_generate.py\n"
+    )
+    probe_step = "      - name: Probe\n        run: python3 -P tools/ruleset_unowned.py\n"
+    sabotaged = [
+        ("the apply job runs python3 without -P", "ruleset-apply.yml",
+         apply_text.replace("python3 -P tools/ruleset_sync.py", "python3 tools/ruleset_sync.py"),
+         apply_text),
+        ("the apply job runs an unowned generate step", "ruleset-apply.yml",
+         apply_text.replace("      - name: Apply\n", generate_step + "      - name: Apply\n", 1),
+         apply_text),
+        ("the watch job runs an unowned probe", "ruleset-watch.yml",
+         watch_text.rstrip("\n") + "\n" + probe_step, watch_text),
+        ("the audit script runs python3 -c without -P", "tools/ruleset-audit.sh",
+         audit_text.replace("python3 -P -c", "python3 -c", 1), audit_text),
+    ]
+    for label, name, text, original in sabotaged:
+        if text == original:
+            failures.append(f"sabotage not applied: {label}")
+            continue
+        if name.endswith(".sh"):
+            caught = audit_python_problems(name, text)
+        else:
+            caught = token_problems(parse(real_text), name, text)
+        if not caught:
+            failures.append(f"sabotage: {label} was not caught")
+
     # The shared template must not own a whole .github directory again.
     template_text = SHARED_TEMPLATE.read_text(encoding="utf-8")
     if template_problems(template_text):
@@ -591,6 +717,7 @@ def main(argv: list[str]) -> int:
     if args.count:
         return count(args.codeowners, args.tree_ref)
     problems = run_checks(args.codeowners, repo)
+    problems += token_workflow_problems(parse(args.codeowners.read_text(encoding="utf-8")))
     for problem in problems:
         print(f"FAIL: {problem}")
     if problems:

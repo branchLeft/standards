@@ -74,7 +74,7 @@ STUB
   check "unparseable listing fails loudly" 0 'not json' 0 "$good" "" nonzero \
     "could not read the ruleset listing for demo"
   local deep_list
-  deep_list="$(python3 -c 'print("[" * 200000)')"
+  deep_list="$(python3 -P -c 'print("[" * 200000)')"
   check "a listing nested past the recursion limit fails loudly" 0 "$deep_list" 0 "$good" "" nonzero \
     "could not read the ruleset listing for demo"
   check "failed live read fails loudly" 0 "$list" 1 'HTTP 404' "" nonzero \
@@ -90,7 +90,7 @@ STUB
   # Deeply nested JSON blows the parser's stack. A crash must read as
   # unclassified, never as the reduction --allow-weakening may accept.
   local deep
-  deep="$(python3 -c 'print("[" * 200000)')"
+  deep="$(python3 -P -c 'print("[" * 200000)')"
   check "deeply nested live JSON is refused under --allow-weakening" 0 "$list" 0 "$deep" \
     "--allow-weakening" nonzero "REFUSED"
   check "deeply nested live JSON is refused without the override too" 0 "$list" 0 "$deep" \
@@ -125,7 +125,7 @@ STUB
 }
 
 if [ "${1:-}" = "--self-test" ]; then
-  python3 "$GUARD" --self-test || exit 1
+  python3 -P "$GUARD" --self-test || exit 1
   stubbed_apply_self_test || exit 1
   echo "ruleset-apply.sh: self-test passed"
   exit 0
@@ -161,7 +161,7 @@ fi
 for repo in "${repos[@]}"; do
   for payload in "$RULESETS/${repo}"/*.json; do
     [ -e "$payload" ] || continue
-    want_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
+    want_name=$(python3 -P -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
     echo "== ${repo}: ${want_name} =="
 
     # Not `--jq` straight into $id: a private repo on GitHub Free answers 403
@@ -180,7 +180,7 @@ for repo in "${repos[@]}"; do
       exit 1
     fi
     id_rc=0
-    id=$(printf '%s' "$listing" | python3 -c '
+    id=$(printf '%s' "$listing" | python3 -P -c '
 import json, sys
 want = sys.argv[1]
 print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "$want_name" 2>/dev/null) || id_rc=$?
@@ -201,7 +201,7 @@ print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "
         exit 1
       fi
       guard_rc=0
-      printf '%s' "$live" | python3 "$GUARD" "$payload" >&2 || guard_rc=$?
+      printf '%s' "$live" | python3 -P "$GUARD" "$payload" >&2 || guard_rc=$?
       # Only 0 (clean) and 1 (a reduction the operator can see) are decisions.
       # 3 is a finding the guard could not classify; any other status is a
       # crash, a usage error or a kill. None of those is something an override
@@ -240,5 +240,5 @@ print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "
   echo "== ${repo}: can approve pull requests =="
   wf_args=(apply)
   if [ "$dry_run" = true ]; then wf_args+=(--dry-run); fi
-  python3 "$WORKFLOW_APPROVAL" --config "$WORKFLOW_CONFIG" "${wf_args[@]}" "$repo" || exit 1
+  python3 -P "$WORKFLOW_APPROVAL" --config "$WORKFLOW_CONFIG" "${wf_args[@]}" "$repo" || exit 1
 done

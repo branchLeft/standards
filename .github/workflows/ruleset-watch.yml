@@ -63,4 +63,4 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RULESET_DRIFT_TRACKER: branchLeft/workspace
           RULESET_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 tools/ruleset_drift_issue.py
+        run: python3 -P tools/ruleset_drift_issue.py

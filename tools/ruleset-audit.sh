@@ -52,7 +52,7 @@ case "$2" in
 esac
 STUB
   chmod +x "$tmp/bin/gh"
-  deep="$(python3 -c 'print("[" * 200000)')"
+  deep="$(python3 -P -c 'print("[" * 200000)')"
 
   # check NAME BAD_LISTING WANT_CODE TEXT: the repo "bad" is audited first and
   # "ok" after it; TEXT must be in the output.
@@ -121,7 +121,7 @@ unreadable=0
 # run; a repo whose row says NOT AUDITED is reported and not judged.
 code_owner_check() { # committed|live repo value
   local out rc=0
-  out=$(python3 "$CODE_OWNER" judge --doc "$DOC" --repo "$2" --value "$3") || rc=$?
+  out=$(python3 -P "$CODE_OWNER" judge --doc "$DOC" --repo "$2" --value "$3") || rc=$?
   printf '  code owner (%s): %s\n' "$1" "$out"
   [ "$rc" -eq 0 ] || status=1
   return 0
@@ -132,7 +132,7 @@ code_owner_check() { # committed|live repo value
 # has no field to judge.
 code_owner_of() { # committed|live repo (body on stdin)
   local value rc=0
-  value=$(python3 "$CODE_OWNER" field) || rc=$?
+  value=$(python3 -P "$CODE_OWNER" field) || rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '  code owner (%s): %s\n' "$1" "$value"
     status=1
@@ -147,7 +147,7 @@ code_owner_of() { # committed|live repo (body on stdin)
 # ruleset_drift_issue.py carries into the issue. Exit 0 ok, 1 drift, 2 unreadable.
 workflow_setting_check() { # repo
   local rc=0
-  python3 "$WORKFLOW_APPROVAL" --config "$WORKFLOW_CONFIG" audit "$1" || rc=$?
+  python3 -P "$WORKFLOW_APPROVAL" --config "$WORKFLOW_CONFIG" audit "$1" || rc=$?
   case "$rc" in
     0) ;;
     1) status=1 ;;
@@ -171,12 +171,12 @@ for repo in "${repos[@]}"; do
 
   for payload in "$RULESETS/${repo}"/*.json; do
     [ -e "$payload" ] || continue
-    want_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
+    want_name=$(python3 -P -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
     # An unreadable listing is this repo's ERROR, not a crash. The `|| id_rc`
     # catches the parser's non-zero exit; without it `set -e` ends the audit and
     # the later repos are never checked. The listing is shown, not the traceback.
     id_rc=0
-    id=$(printf '%s' "$live" | python3 -c '
+    id=$(printf '%s' "$live" | python3 -P -c '
 import json, sys
 want = sys.argv[1]
 print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "$want_name" 2>/dev/null) || id_rc=$?
@@ -197,8 +197,8 @@ print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "
     live_one=$(gh api "repos/branchLeft/${repo}/rulesets/${id}") || true
     printf '%s\n' "$live_one" | code_owner_of live "$repo"
 
-    drift=$(diff <(python3 "$NORMALIZE" < "$payload") \
-                 <(printf '%s\n' "$live_one" | python3 "$NORMALIZE" --live) || true)
+    drift=$(diff <(python3 -P "$NORMALIZE" < "$payload") \
+                 <(printf '%s\n' "$live_one" | python3 -P "$NORMALIZE" --live) || true)
     if [ -z "$drift" ]; then
       echo "  ok: ${want_name} (${id})"
     else
