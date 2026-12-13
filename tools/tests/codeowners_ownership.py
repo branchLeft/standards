@@ -141,7 +141,6 @@ SAMPLES: tuple[Sample, ...] = (
     Sample(".github/workflows/publish.yml", True, "1 release workflow"),
     Sample(".github/workflows/standards.yml", True, "1 required check, shared line"),
     Sample(".github/workflows/docs-lint.yml", True, "1 required check, shared line"),
-    Sample(".github/workflows/repo-settings-audit.yml", True, "1 reads a repository secret"),
     Sample(".github/dependabot.yml", False, "released: update settings, never owned"),
     Sample(".github/actions/x/action.yml", False, "released: no action here is a gate"),
     # kept: CODEOWNERS and ruleset payloads
@@ -632,10 +631,10 @@ def self_test() -> int:
     # dropping the line that owns a matching workflow is red on that workflow.
     if workflow_problems(parse(real_text)):
         failures.append("green: a workflow that matches the hold rule is not owned")
-    audit_line = ["/.github/workflows/repo-settings-audit.yml"]
-    audit_dropped = "\n".join(ln for ln in real_text.splitlines() if ln.split()[:1] != audit_line)
-    if not any("repo-settings-audit.yml" in p for p in workflow_problems(parse(audit_dropped))):
-        failures.append("sabotage: releasing repo-settings-audit.yml was not caught")
+    watch_line = ["/.github/workflows/ruleset-watch.yml"]
+    watch_dropped = "\n".join(ln for ln in real_text.splitlines() if ln.split()[:1] != watch_line)
+    if not any("ruleset-watch.yml" in p for p in workflow_problems(parse(watch_dropped))):
+        failures.append("sabotage: releasing ruleset-watch.yml was not caught")
     reads = {
         "a secret": ("env:\n  T: ${{ secrets.TOKEN }}\n", "secrets"),
         "an environment": ("jobs:\n  a:\n    environment: prod\n", "environment"),
