@@ -257,3 +257,33 @@ describe('the promoted list, through the workflow command', () => {
     expect(run.status).toBe(0);
   }, 60000);
 });
+
+describe('STD-005 with a binary-hiding attribute in the same change', () => {
+  let repository: ScratchRepository | undefined;
+
+  afterEach(() => {
+    repository?.destroy();
+    repository = undefined;
+  });
+
+  it.each([
+    ['a diff attribute that unsets the diff', '* -diff\n'],
+    ['a binary attribute', '* binary\n'],
+  ])(
+    'still fails the added marker with %s',
+    (_name, attributes) => {
+      repository = ScratchRepository.create();
+      repository.write('README.md', 'readme\n');
+      repository.commit('base');
+      git(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git(repository, 'checkout', '-q', '-b', 'feature');
+      repository.write('.gitattributes', attributes);
+      repository.write('a.ts', `// ${['no', 'semgrep'].join('')}\nexport const a = 1;\n`);
+      repository.commit('feature');
+      const run = runAudit(repository, 'enforce');
+      expect(levelsFor(run, 'STD-005')).toContain('error');
+      expect(run.status).toBe(1);
+    },
+    60000
+  );
+});

@@ -181,3 +181,19 @@ describe('InlineExemptionGate', () => {
     expect(findings.map((finding) => finding.level)).toEqual(['advisory']);
   });
 });
+
+describe('the semgrep marker in each comment form', () => {
+  // The word is built from parts; the pattern is the bare word, case-insensitive.
+  const SEMGREP = ['no', 'semgrep'].join('');
+  it.each([
+    ['a hash comment', `# ${SEMGREP}`],
+    ['a slash comment', `// ${SEMGREP}`],
+    ['a block comment', `/* ${SEMGREP} */`],
+    ['an HTML comment', `<!-- ${SEMGREP} -->`],
+    ['an upper-case word', `// ${SEMGREP.toUpperCase()}`],
+  ])('fails %s', (_form, text) => {
+    const failed = errors(run({ base: BASE, patch: addedPatch('a.ts', [text]) }));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.message).toContain('semgrep ignore');
+  });
+});

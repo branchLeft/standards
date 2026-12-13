@@ -80,6 +80,10 @@ export class NodeGitClient implements GitClient {
           '--unified=0',
           '--no-color',
           '--no-ext-diff',
+          // A .gitattributes in the same change can mark a file binary or unset its diff,
+          // which would hide its added lines. --text reads every file as text.
+          '--text',
+          '--no-textconv',
           '--src-prefix=a/',
           '--dst-prefix=b/',
           base,
