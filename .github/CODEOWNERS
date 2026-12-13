@@ -54,6 +54,9 @@
 /tools/ruleset-audit.sh              @branchLeft/branchleft-admin
 /tools/ruleset_normalize.py          @branchLeft/branchleft-admin
 /tools/ruleset_code_owner.py         @branchLeft/branchleft-admin
+# The daily watch runs these with the same App token (administration write, issues write).
+/tools/ruleset_drift_issue.py        @branchLeft/branchleft-admin
+/tools/ruleset_register.py           @branchLeft/branchleft-admin
 /templates/org-rulesets/             @branchLeft/branchleft-admin
 /templates/codeowners                @branchLeft/branchleft-admin
 # The release pull request is an owner merge until AUTHORISATIONS grants agents a
