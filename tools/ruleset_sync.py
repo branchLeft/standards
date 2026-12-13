@@ -125,8 +125,8 @@ def plan_setting(repo: str, declared: bool, api: Api) -> Optional[str]:
                       % (repo, workflow_approval.SETTING, err))
 
 
-def write_setting(repo: str, body: str, api: Api) -> Tuple[int, str]:
-    """PUT the body, then read the value back; a write that did not take is a failure."""
+def write_setting(repo: str, body: str, declared: bool, api: Api) -> Tuple[int, str]:
+    """PUT the body, then read the value back; a value that is not the declared one is a failure."""
     path = "repos/%s/%s/actions/permissions/workflow" % (ORG, repo)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
         fh.write(body)
@@ -142,7 +142,7 @@ def write_setting(repo: str, body: str, api: Api) -> Tuple[int, str]:
     except workflow_approval.Unreadable as err:
         return 1, "the write returned, but the value could not be read back: %s" % err
     value = live.get(workflow_approval.SETTING)
-    if value is not False:
+    if not isinstance(value, bool) or value != declared:
         return 1, "the write did not take: live reads %s" % json.dumps(value)
     return 0, ""
 
@@ -167,13 +167,15 @@ def run(repos: List[str], rulesets: str, declared: Declared, api: Api,
                 out("== %s == skipped: a private repository on GitHub Free holds no ruleset" % repo)
                 break
             plans.append(plan)
-    settings: List[Tuple[str, Optional[str]]] = []
+    # Per repository: a value that cannot be settled is that repository's failure only, so
+    # it does not hold back the payloads or the other repositories' settings.
+    settings: List[Tuple[str, Optional[str], Optional[str]]] = []
     if setting is not None:
         for repo in repos:
             try:
-                settings.append((repo, plan_setting(repo, setting, api)))
+                settings.append((repo, plan_setting(repo, setting, api), None))
             except Refused as err:
-                refusals.append(str(err))
+                settings.append((repo, None, str(err)))
     if refusals:
         for reason in refusals:
             out("REFUSED: %s" % reason)
@@ -197,20 +199,25 @@ def run(repos: List[str], rulesets: str, declared: Declared, api: Api,
             out("%s FAILED: %s" % (head, text.strip()[:300]))
         else:
             out("%s %s" % (head, "updated %s" % plan.live_id if plan.live_id else "created"))
-    for repo, body in settings:
+    want = "true" if setting else "false"
+    for repo, body, problem in settings:
         head = "== %s: %s ==" % (repo, workflow_approval.SETTING)
+        if problem is not None:
+            failed += 1
+            out("%s FAILED: %s; this repository's setting was not written" % (head, problem))
+            continue
         if body is None:
-            out("%s ok: already false; nothing written" % head)
+            out("%s ok: already %s; nothing written" % (head, want))
             continue
         if dry_run:
-            out("%s dry run: would set false, keeping default_workflow_permissions" % head)
+            out("%s dry run: would set %s, keeping default_workflow_permissions" % (head, want))
             continue
-        code, reason = write_setting(repo, body, api)
+        code, reason = write_setting(repo, body, bool(setting), api)
         if code:
             failed += 1
             out("%s FAILED: %s" % (head, reason))
         else:
-            out("%s set; read back: false" % head)
+            out("%s set; read back: %s" % (head, want))
     return 1 if failed else 0
 
 
@@ -240,7 +247,7 @@ def self_test() -> int:
                      settings: Optional[Dict[str, bool]] = None,
                      setting: Optional[bool] = None,
                      put_takes: bool = True, put_fails: bool = False,
-                     setting_read_fails: bool = False):
+                     setting_unreadable: Tuple[str, ...] = ()):
             writes: List[str] = []
             lines: List[str] = []
             state: Dict[str, bool] = dict(settings or {"one": False, "two": False})
@@ -249,15 +256,18 @@ def self_test() -> int:
                 repo = path.split("/")[2]
                 if "/actions/permissions/workflow" in path:
                     if method == "GET":
-                        if setting_read_fails:
+                        if repo in setting_unreadable:
                             return 1, "HTTP 403: Resource not accessible"
                         return 0, json.dumps({"default_workflow_permissions": "read",
                                               "can_approve_pull_request_reviews": state[repo]})
-                    writes.append("%s %s" % (method, path))
+                    with open(body or "", encoding="utf-8") as sent:
+                        sent_body = json.load(sent)
+                    writes.append("%s %s body=%s" % (method, path,
+                                                     json.dumps(sent_body, sort_keys=True)))
                     if put_fails:
                         return 1, "HTTP 422: refused"
                     if put_takes:
-                        state[repo] = False
+                        state[repo] = bool(sent_body["can_approve_pull_request_reviews"])
                     return 0, "{}"
                 live = live_one if repo == "one" else live_two
                 if method != "GET":
@@ -309,13 +319,25 @@ def self_test() -> int:
         # REPO-14 in the CI apply: a setting that differs is set and read back; one that
         # agrees is not written; a write refused or not taken fails the run; an unreadable
         # setting refuses the whole run before the first write.
-        setting_puts = lambda writes: [w for w in writes if "/actions/permissions/workflow" in w]  # noqa: E731
+        setting_puts = lambda writes: [w.split(" body=")[0] for w in writes  # noqa: E731
+                                       if "/actions/permissions/workflow" in w]
         code, writes, text = scenario(same, same, {}, setting=False,
                                       settings={"one": True, "two": False})
         expect("a setting that reads true is set and read back",
                code == 0 and setting_puts(writes) == [
                    "PUT repos/branchLeft/one/actions/permissions/workflow"]
                and "read back: false" in text)
+        # The PUT carries the declared value and keeps default_workflow_permissions as read.
+        expect("the PUT body is the declared false, default kept as read",
+               any('body={"can_approve_pull_request_reviews": false, '
+                   '"default_workflow_permissions": "read"}' in w for w in writes))
+        code, writes, text = scenario(same, same, {}, setting=True,
+                                      settings={"one": False, "two": True})
+        expect("a declared true is written as true, not as false",
+               code == 0 and setting_puts(writes) == [
+                   "PUT repos/branchLeft/one/actions/permissions/workflow"]
+               and any('"can_approve_pull_request_reviews": true' in w for w in writes)
+               and "read back: true" in text)
         code, writes, text = scenario(same, same, {}, setting=False)
         expect("a setting that already reads false is not written",
                code == 0 and setting_puts(writes) == [] and "already false" in text)
@@ -326,9 +348,23 @@ def self_test() -> int:
                                       settings={"one": True, "two": False}, put_takes=False)
         expect("a setting write that did not take fails the run",
                code == 1 and "did not take" in text)
-        code, writes, text = scenario(same, same, {}, setting=False, setting_read_fails=True)
-        expect("an unreadable setting refuses the run with no write",
-               code == 1 and writes == [] and "REFUSED" in text)
+        # One repository whose value cannot be read skips only its own setting write; the
+        # other repository's setting is still written, and the run ends red naming it.
+        code, writes, text = scenario(same, same, {}, setting=False,
+                                      settings={"one": True, "two": True},
+                                      setting_unreadable=("two",))
+        expect("an unreadable setting skips only its repository and ends red naming it",
+               code == 1 and setting_puts(writes) == [
+                   "PUT repos/branchLeft/one/actions/permissions/workflow"]
+               and len([w for w in writes if w.startswith("PUT repos/branchLeft/one/rulesets")
+                        or w.startswith("PUT repos/branchLeft/two/rulesets")]) == 2
+               and "two" in text and "could not be settled" in text)
+        code, writes, text = scenario(same, same, {}, setting=False,
+                                      settings={"one": True, "two": True},
+                                      setting_unreadable=("one", "two"))
+        expect("unreadable settings on every repository still write the rulesets, ends red",
+               code == 1 and setting_puts(writes) == []
+               and len([w for w in writes if w.startswith("PUT repos/branchLeft/")]) == 2)
         code, writes, text = scenario(same, stronger, {}, setting=False,
                                       settings={"one": True, "two": True})
         expect("a refused payload stops the setting write too",
