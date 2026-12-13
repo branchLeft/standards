@@ -21,8 +21,8 @@ HELPER = re.compile(r"""([ \t]-c[ \t]+)(?:"credential\.[\w.-]*helper=BODY"|crede
 VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
 FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
 RTK_CALL = re.compile(
-    r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=(?:\$\([^()\n]{0,300}\)\S*|(?!\$\()\S*)[ \t]+)*)"
-    r"(?:[\w./~-]*/)?rtk(?:[ \t]+-[\w-]+)*[ \t]+"
+    r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:(?:[A-Za-z_]\w*=(?:\$\([^()\n]{0,300}\)\S{0,100}|[\"'][^\"'\n]{0,300}[\"']\S{0,100}|(?!\$\(|[\"'])\S{0,500})|(?:then|do|else|elif|if|while|until|time|exec|nohup|command|builtin|!|\{)"
+    r"|(?:[\w./~-]*/)?env(?:[ \t]+-\S{1,40})*|timeout(?:[ \t]+(?:-[ks]|--kill-after|--signal)[ \t]+\S{1,20}|[ \t]+-\S{1,40})*[ \t]+\d\S{0,20}|xargs(?:[ \t]+-\S{1,20})*)[ \t]+)*)" r"(?:[\w./~-]*/)?rtk(?:[ \t]+-[\w-]+)*[ \t]+"
     r"(?:(?:run|err|test|summary)[ \t]+" + FLAGS + r"|proxy[ \t]+" + FLAGS
     + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|smart|json|log)[ \t]+)?"
     r"([^;&|\n]*)"

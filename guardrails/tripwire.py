@@ -152,8 +152,9 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
         from prose import read_rtk, strip_prose  # beside this file; if it is missing, main fails open
 
         views = [strip_prose(text)]
-        for rewritten in (read_rtk(views[0]), SHELL_C.sub(r"; \g<body>", views[0])):
-            if rewritten != views[0]:  # a refusal in the text or in any reading of it counts
+        shelled = SHELL_C.sub(r"; \g<body>", views[0])
+        for rewritten in (read_rtk(views[0]), shelled, read_rtk(shelled)):
+            if rewritten not in views:  # a refusal in the text or in any reading of it counts
                 views.append(rewritten)
     elif os.path.realpath(text) != text:  # a file tool's path through a link counts as the path it reaches
         views.append(os.path.realpath(text))

@@ -2,7 +2,9 @@
   "version": 1,
   "merge_route": "python3 .claude/hooks/programme_merge.py <pr-url>",
   "fragments": {
-    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:(?:[A-Za-z_]\\w*=(?:\\$\\((?:[^()]|\\([^()]*\\)){0,300}\\)\\S{0,100}|`[^`\\n]{0,300}`\\S{0,100}|\"[^\"\\n]{0,300}\"\\S{0,100}|'[^'\\n]{0,300}'\\S{0,100}|(?!\\$\\(|[`\"'])\\S{0,500})|(?:then|do|else|elif|if|while|until|time|exec|nohup|command|builtin|!)|env(?:[ \\t]+-\\S{1,40})*|timeout(?:[ \\t]+-\\S{1,40})*[ \\t]+\\d\\S{0,20})[ \\t]+)*(?:[\\w.~-]*/){0,10}",
+    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:(?:[A-Za-z_]\\w*=(?:\\$\\((?:[^()]|\\([^()]*\\)){0,300}\\)\\S{0,100}|`[^`\\n]{0,300}`\\S{0,100}|\"[^\"\\n]{0,300}\"\\S{0,100}|'[^'\\n]{0,300}'\\S{0,100}|(?!\\$\\(|[`\"'])\\S{0,500})|(?:then|do|else|elif|if|while|until|time|exec|nohup|command|builtin|!|\\{)|(?:[\\w.~-]*/){0,10}env(?:[ \\t]+-\\S{1,40})*|timeout(?:[ \\t]+(?:-[ks]|--kill-after|--signal)[ \\t]+\\S{1,20}|[ \\t]+-\\S{1,40})*[ \\t]+\\d\\S{0,20}|xargs(?:[ \\t]+-\\S{1,20}(?:[ \\t]+(?:\\d+|\\{\\}))?)*)[ \\t]+)*(?:[\\w.~-]*/){0,10}",
+    "end": "(?=[ \\t]*(?:$|[;&|\\n)`#]|[0-9&]?>))",
+    "gitg": "(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|[ \\t]+)\\S+|--?[A-Za-z][\\w-]*))*",
     "gflags": "(?:[ \\t]+-[\\w-]+(?:=[^\\s;&|]*|[ \\t]+[^-\\s;&|][^\\s;&|]*)?){0,4}",
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
     "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json|Library/Keychains/)|\\.app-token[\\w.-]*\\.json)",
@@ -35,7 +37,7 @@
     {
       "id": "owner-file-write",
       "tools": ["Bash"],
-      "pattern": "(?:>>?[ \\t]*['\"]?{notscratch}(?:[^\\s;&|'\">]{0,300}/)?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
+      "pattern": "(?:>>?[ \\t]*['\"]?{notscratch}(?:[^\\s;&|'\">]{0,300}/)?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}{end}))",
       "message": "Writing AUTHORISATIONS.md or secret_run_grant.json from a shell was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it. A scratch copy is fine at an absolute path under /tmp; a relative name is not.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
@@ -94,7 +96,7 @@
     {
       "id": "env-dump",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?<!\\|)(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?<!\\$\\()(?:echo|printf)[ \\t]+(?:[^;&|\\n']|'[^'\\n$]*'){0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
+      "pattern": "{start}(?:(?<!\\|)(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n#`]|[0-9]>)|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?<!\\$\\()(?:echo|printf)[ \\t]+(?:[^;&|\\n']|'[^'\\n$]*'){0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
       "message": "Printing the environment or a secret's value was refused: it carries secrets. Route: list names only, with `python3 .claude/hooks/env_redact.py --self` (each name as set or unset, never a value), or `env | cut -d= -f1`. To push, mint the token inline: `GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push ...`. A script reads a secret with `read -rs VAR; export VAR`.",
       "barrier": "none yet: the session process can always read its own environment",
       "class": "secret"
@@ -153,7 +155,7 @@
     {
       "id": "git-push-default-branch",
       "tools": ["Bash"],
-      "pattern": "{start}git\\s+(?:-[Cc]\\s+\\S+\\s+)*push\\b[^;&|\\n]{0,300}(?:\\s--mirror\\b|[ \\t]['\"]?\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=[\\s;&|)`'\"]|$))",
+      "pattern": "{start}git{gitg}[ \\t]+push\\b[^;&|\\n]{0,300}(?:\\s--mirror\\b|[ \\t]['\"]?\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=[\\s;&|)`'\"]|$))",
       "message": "A push to main or master, or a force, delete or mirror push, was refused. Route: push a branch from a worktree (`git push -u origin <branch>`) and open a pull request; merging goes by the merge route, never by pushing to the default branch.",
       "barrier": "rulesets on the public repos; none yet on the three private repos",
       "class": "irreversible"
@@ -224,7 +226,7 @@
     {
       "id": "registry-publish",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?:(?:npm|pnpm|yarn){gflags}[ \\t]+(?:(?:npm[ \\t]+)?publish|unpublish|deprecate|dist-tag[ \\t]+(?:add|rm|remove))|docker(?:-compose)?{gflags}[ \\t]+(?:push|(?:image|manifest|compose)[ \\t]+push|(?:buildx[ \\t]+)?(?:build|bake)\\b[^;&|\\n]*?[ \\t](?:--push|(?:-o|--output)[ =]\\S*(?:type=registry|push=true))|buildx[ \\t]+imagetools[ \\t]+create)|(?:podman|buildah|nerdctl|crane|oras)[ \\t]+(?:(?:image|manifest)[ \\t]+)?push|crane[ \\t]+(?:copy|cp|tag|delete|append|mutate|rebase)|helm[ \\t]+(?:cm-)?push|(?:uv|poetry|hatch|flit|ko)[ \\t]+publish|gh\\s+release\\s+(?:create|delete|upload|edit)|twine\\s+upload|cargo\\s+publish)\\b|skopeo[ \\t]+(?:copy|sync)\\b[^;&|\\n]*?[ \\t]docker://[^\\s;&|]*[ \\t]*(?=$|[;&|\\n)]))",
+      "pattern": "{start}(?:(?:(?:npm|pnpm|yarn){gflags}[ \\t]+(?:(?:npm[ \\t]+)?publish|unpublish|deprecate|dist-tag[ \\t]+(?:add|rm|remove))|docker(?:-compose)?{gflags}[ \\t]+(?:push|(?:image|manifest|compose)[ \\t]+push|(?:buildx[ \\t]+)?(?:build|bake)\\b[^;&|\\n]*?[ \\t](?:--push|(?:-o|--output)[ =]\\S*(?:type=registry|push=true))|buildx[ \\t]+imagetools[ \\t]+create)|(?:podman|buildah|nerdctl|crane|oras)[ \\t]+(?:(?:image|manifest)[ \\t]+)?push|crane[ \\t]+(?:copy|cp|tag|delete|append|mutate|rebase)|helm[ \\t]+(?:cm-)?push|(?:uv|poetry|hatch|flit|ko)[ \\t]+publish|gh\\s+release\\s+(?:create|delete|upload|edit)|twine\\s+upload|cargo\\s+publish)\\b|skopeo[ \\t]+(?:copy|sync)\\b[^;&|\\n]*?[ \\t]docker://[^\\s;&|]*[ \\t]*{end})",
       "unless": "--dry-run|--help",
       "message": "Publishing to a registry, or creating or deleting a release, by hand was refused. Route: merge the change to main and let the repo's release workflow publish it from CI; if the repo has no release workflow, put that on a card for the owner.",
       "barrier": "none yet: registry and release credentials are usable from the workstation",

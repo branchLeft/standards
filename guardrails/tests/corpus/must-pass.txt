@@ -370,3 +370,31 @@ Bash | ansible-playbook -i h, -c docker p.yml
 # Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
 Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git push origin feature
 Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git status
+# Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
+Bash | env FOO=1 make 2>&1
+Bash | printenv HOME 2>&1
+Bash | set -e # strict mode
+Bash | echo `date`
+Bash | cp AUTHORISATIONS.md /tmp/copy.md 2>&1
+Bash | cp AUTHORISATIONS.md /tmp/copy.md # keep a copy
+Bash | skopeo copy docker://a dir:/tmp/x 2>&1
+Bash | skopeo inspect docker://a 2>&1
+Bash | timeout -k 5 30 make test
+Bash | timeout -s KILL 30 make test
+Bash | { echo hi; }
+Bash | { git status; }
+Bash | echo x | xargs echo
+Bash | ls | xargs -n 1 ls -l
+Bash | echo ${HOME}
+Bash | echo {a,b}
+Bash | f() { echo hi; }; f
+Bash | git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f" push origin feature
+Bash | git --no-pager push origin feature
+Bash | git --no-pager log main
+Bash | git -c core.pager=cat status
+Bash | git --no-pager diff main
+Bash | /usr/bin/env python3 script.py
+Bash | /usr/bin/env -i FOO=1 make
+Bash | time rtk git status
+Bash | env X=1 rtk git push origin feature
+Bash | X="a b" rtk git status
