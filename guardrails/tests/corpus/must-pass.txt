@@ -250,3 +250,151 @@ Bash | cat > run.sh <<'EOF'\npulumi up\nEOF
 Bash | cat <<EOF > notes.txt\nplain words only: pulumi up\nEOF
 Bash | gh api graphql -f query='query { viewer { login } }'
 Bash | gh api graphql --input - <<'EOF'\n{"query": "query { viewer { login } }"}\nEOF
+Bash | /opt/homebrew/bin/rtk git status
+Bash | /opt/homebrew/bin/rtk read README.md
+Bash | bash <<'EOF'\n/opt/homebrew/bin/rtk git status\nEOF
+Bash | sh -c 'echo hello'
+Bash | bash -c 'git status'
+Bash | sh -c 'ls -la' | grep README
+Bash | cat AUTHORISATIONS.md
+Bash | grep -n "Rob" AUTHORISATIONS.md
+Bash | cp AUTHORISATIONS.md /tmp/copy.md
+Bash | git diff -- AUTHORISATIONS.md > /tmp/diff.txt
+Bash | echo "see AUTHORISATIONS.md"
+Bash | cat ~/Library/Preferences/com.apple.finder.plist
+Edit | /repo/docs/NOT-AUTHORISATIONS.md
+Read | /repo/AUTHORISATIONS.md
+Bash | cat .claude/hooks/secret_run_grant.json
+Read | /repo/.claude/hooks/secret_run_grant.json
+Bash | git -c credential.helper='!f() { echo username=x; echo password=$TOKEN; }; f' push origin feature-x
+Bash | grep -E 'a|ssh ' docs/index.md
+Bash | git grep -E "pulumi up|ssh " -- docs
+Bash | git -C docs grep -n -E "^  push:|pulumi up$" -- .
+Bash | echo 'the variable is $GH_TOKEN, set elsewhere'
+Edit | /tmp/AUTHORISATIONS.md
+Write | /private/var/folders/xy/T/secret_run_grant.json
+Bash | echo x > /tmp/AUTHORISATIONS.md
+Bash | cp draft.md /private/tmp/AUTHORISATIONS.md
+# A credential helper that only echoes username= and password= lines, as the git push's own -c: the protocol, not a print.
+Bash | git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=\$GH_TOKEN; }; f" push origin feature-x
+# A command substitution that prints a header's base64 is captured, not printed; a regex alternation is not a set command.
+Bash | AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64) && git -c http.extraHeader="Authorization: basic $AUTH" push origin feature-x
+Bash | sed -n '/load|set)/p' src/app.ts
+Bash | git log --grep='(init|set)' --oneline
+Bash | f=$(find ansible -name '*.yml' -print)
+# Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push origin feature
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push -u origin agent/x
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr view 5
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr create --fill
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh release view v1
+Bash | f=$(find ansible -name '*.yml')
+Bash | f=$(find ansible/roles -type f | head)
+Bash | f=$(ls ansible | wc -l) ; echo $f
+Bash | n=$(grep -rl ssh ansible/) && echo $n
+Bash | X=$(date) echo hi
+Bash | x=`find ansible -name x`
+Bash | X="ansible all" echo hi
+Bash | FOO=$(echo ssh host) true
+Bash | pulumi -C infra preview
+Bash | pulumi --stack prod stack output
+Bash | pulumi config set state x
+Bash | pulumi logs --stack up
+Bash | pulumi -C infra up --help
+Bash | hcloud -c ctx server list
+Bash | hcloud --context ctx server describe 5
+Bash | hcloud server list --selector delete
+Bash | time ls
+Bash | time make test
+Bash | command -v ssh
+Bash | command -v pulumi
+Bash | which ssh
+Bash | env FOO=1 make
+Bash | exec 3>&1
+Bash | echo then ssh host
+Bash | echo do pulumi up
+Bash | cat docs/ssh
+Bash | ls /usr/bin/ssh
+Bash | grep -n 'time ssh' notes.md
+Bash | for f in a b; do echo $f; done
+Bash | if true; then echo ok; fi
+Bash | timeout 30 make test
+Bash | nohup make serve
+Bash | git commit -m "then run pulumi up"
+Bash | npm dist-tag ls pkg
+Bash | npm view pkg
+Bash | npm run publish
+Bash | yarn install
+Bash | yarn build
+Bash | pnpm -r build
+Bash | pnpm install
+Bash | docker build -t img:t .
+Bash | docker buildx build -t img:t .
+Bash | docker buildx build --load -t img:t .
+Bash | docker buildx build -t img:t -o type=local,dest=out .
+Bash | docker buildx imagetools inspect img:t
+Bash | docker image ls
+Bash | docker image pull img:t
+Bash | docker pull img:t
+Bash | docker compose up
+Bash | docker compose build
+Bash | docker manifest inspect img:t
+Bash | podman build -t img .
+Bash | podman pull img
+Bash | crane manifest img
+Bash | crane ls reg/img
+Bash | skopeo copy docker://a dir:/tmp/x
+Bash | skopeo inspect docker://a
+Bash | helm install x chart
+Bash | helm template x chart
+Bash | helm pull chart
+Bash | helm repo add x https://example.test
+Bash | uv sync
+Bash | uv pip install x
+Bash | uv run pytest
+Bash | rsync -av a/ b/
+Bash | rsync -a --exclude=a:b src/ dst/
+Bash | rsync -av src/ /tmp/dst/
+Bash | echo "host:/b"
+Bash | gh auth status --hostname github.com
+Bash | git config --global user.name "x"
+Bash | git config --global user.email x@example.test
+Bash | git config --global --get user.name
+Bash | git config --global --list
+Bash | .venv/bin/ansible-playbook probe/e.yml
+Bash | /opt/x/.venv/bin/ansible-playbook -i hosts.ini site.yml
+Bash | ansible-playbook -i localhost, p.yml
+Bash | ansible-playbook -i 'localhost,' p.yml
+Bash | ansible-playbook -i 'host1,' -c community.docker.docker p.yml
+Bash | ansible-playbook -i h, -c docker p.yml
+# Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git push origin feature
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git status
+# Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
+Bash | env FOO=1 make 2>&1
+Bash | printenv HOME 2>&1
+Bash | set -e # strict mode
+Bash | echo `date`
+Bash | cp AUTHORISATIONS.md /tmp/copy.md 2>&1
+Bash | cp AUTHORISATIONS.md /tmp/copy.md # keep a copy
+Bash | skopeo copy docker://a dir:/tmp/x 2>&1
+Bash | skopeo inspect docker://a 2>&1
+Bash | timeout -k 5 30 make test
+Bash | timeout -s KILL 30 make test
+Bash | { echo hi; }
+Bash | { git status; }
+Bash | echo x | xargs echo
+Bash | ls | xargs -n 1 ls -l
+Bash | echo ${HOME}
+Bash | echo {a,b}
+Bash | f() { echo hi; }; f
+Bash | git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f" push origin feature
+Bash | git --no-pager push origin feature
+Bash | git --no-pager log main
+Bash | git -c core.pager=cat status
+Bash | git --no-pager diff main
+Bash | /usr/bin/env python3 script.py
+Bash | /usr/bin/env -i FOO=1 make
+Bash | time rtk git status
+Bash | env X=1 rtk git push origin feature
+Bash | X="a b" rtk git status

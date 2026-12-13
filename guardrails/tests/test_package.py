@@ -60,13 +60,15 @@ class ManagedSettings(unittest.TestCase):
         self.assertEqual(tripwire[0]["timeout"], 10)
         self.assertEqual(
             tripwire[0]["command"],
-            'BRANCHLEFT_TRIPWIRE_MODE=observe BRANCHLEFT_HOOK_FIRES_FILE="$CLAUDE_PROJECT_DIR/.claude/.hook-fires.jsonl" '
+            'BRANCHLEFT_HOOK_FIRES_FILE="$CLAUDE_PROJECT_DIR/.claude/.hook-fires.jsonl" '
             f"{install.CLT_PYTHON} -I -B {install.DEFAULT_DEST}/tripwire.py || exit 1")
         self.assertEqual(rtk[0]["command"], f"{install.DEFAULT_DEST}/bin/rtk hook claude")
         self.assertEqual(rtk[0]["timeout"], 10)
 
-    def test_the_tripwire_stays_in_observe_mode(self) -> None:
-        self.assertIn("BRANCHLEFT_TRIPWIRE_MODE=observe", (GUARDRAILS / "managed-settings.json").read_text())
+    def test_the_tripwire_refuses_and_keeps_its_fire_log(self) -> None:
+        text = (GUARDRAILS / "managed-settings.json").read_text(encoding="utf-8")
+        self.assertNotIn("BRANCHLEFT_TRIPWIRE_MODE", text)  # unset means enforce
+        self.assertIn("BRANCHLEFT_HOOK_FIRES_FILE=", text)
 
     def test_it_is_the_file_the_installer_installs_where_it_installs_it(self) -> None:
         item = [i for i in install.PAYLOAD if i.name == install.MANAGED_NAME]
