@@ -16,6 +16,16 @@ MASKED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$\(\([^)]*\)\)""")
 SHELLS = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|eval|source|graphql)\b")
 CLOSER = re.compile(r"[ \t]*(\w+)")
 PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\$`]|\\.)*"|'[^']*')""")
+# An rtk call at a command's start: 1 what precedes it, 2 its bare verb, 3 its arguments.
+VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
+FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
+RTK_CALL = re.compile(
+    r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*)"
+    r"rtk(?:[ \t]+-[\w-]+)*[ \t]+"
+    r"(?:(?:run|err|test|summary)[ \t]+" + FLAGS + r"|proxy[ \t]+" + FLAGS
+    + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|smart|json|log)[ \t]+)?"
+    r"([^;&|\n]*)"
+)
 
 
 def strip_heredocs(command: str) -> str:
@@ -50,6 +60,17 @@ def strip_heredocs(command: str) -> str:
         kept.append(lines[later[at]].lstrip(" \t")[len(name):])
         number = later[at] + 1
     return "\n".join(kept)
+
+
+def _read_rtk(found: "re.Match[str]") -> str:
+    return found.group(1) + VERB.get(found.group(2) or "", "") + found.group(3).replace("'", "").replace('"', "")
+
+
+def read_rtk(command: str) -> str:
+    """Rewrite each `rtk` call at a command's start as the text it runs, innermost first."""
+    for _ in range(command.count("rtk") + 1):  # each pass removes one `rtk`, so this ends
+        command = RTK_CALL.sub(_read_rtk, command)
+    return command
 
 
 def strip_prose(command: str) -> str:
