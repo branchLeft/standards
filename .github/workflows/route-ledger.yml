@@ -8,8 +8,6 @@ on:
   schedule:
     - cron: '37 4 * * *'
   workflow_dispatch:
-  push:
-    branches: [ci/nightly-route-ledger]
 
 permissions: {}
 
