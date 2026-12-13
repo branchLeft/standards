@@ -5,6 +5,8 @@ name: route-ledger
 # branchLeft/github-workflows. The job writes nothing; a red run is the signal.
 
 on:
+  push:
+    branches: [ci/nightly-route-ledger]
   schedule:
     - cron: '37 4 * * *'
   workflow_dispatch:
@@ -22,8 +24,8 @@ jobs:
       statuses: read
     uses: branchLeft/github-workflows/.github/workflows/ledger.yml@v1.8.0
     with:
-      repos: 'branchLeft/standards,branchLeft/shared-infra,branchLeft/website,branchLeft/components,branchLeft/ghost-platform,branchLeft/ghost-platform-tenant-template,branchLeft/ghost-tenant-blog,branchLeft/github-workflows'
+      repos: 'branchLeft/standards,branchLeft/shared-infra,branchLeft/website,branchLeft/components,branchLeft/ghost-platform,branchLeft/ghost-platform-tenant-template,branchLeft/ghost-tenant-blog,branchLeft/github-workflows,branchLeft/control-plane,branchLeft/content-safety,branchLeft/publicpress-website'
       owner-logins: 'Rob-branchLeft,RobMurray98'
       owner-ids: '311375434,20224212'
-      deploy-workflows: '{"branchLeft/shared-infra": ["ci.yml", "ansible-delivery.yml", "tenants-preview.yml", "tenants-state-rewrap.yml"], "branchLeft/ghost-platform": ["infra-hosts-ci.yml", "infra-demo-host-ci.yml", "release-record.yml"]}'
+      deploy-workflows: '{"branchLeft/shared-infra": ["ci.yml", "ansible-delivery.yml", "tenants-preview.yml", "tenants-state-rewrap.yml", "ovh-copy2-probe.yml"], "branchLeft/ghost-platform": ["infra-hosts-ci.yml", "infra-demo-host-ci.yml", "release-record.yml", "mollie-test-charge.yml"]}'
       gated-environments: '{"branchLeft/shared-infra": ["ansible-hosts", "control-plane-step", "ovh-copy2-probe", "production", "production-dns", "production-free", "production-mail"], "branchLeft/ghost-platform": ["production", "production-demo-host", "production-free", "tenant-provisioning"]}'
