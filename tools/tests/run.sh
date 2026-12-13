@@ -11,12 +11,14 @@ TOOLS="$HERE/.."
 pass=0 fail=0
 
 run() {
-  local name="$1"; shift
-  if "$@" >/dev/null 2>&1; then
+  # Runs the test once and keeps its output, so a failure shows the run that failed.
+  local name="$1" out rc=0; shift
+  out=$("$@" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
     printf '  ok    %s\n' "$name"; pass=$((pass + 1))
   else
-    printf '  FAIL  %s\n' "$name"; fail=$((fail + 1))
-    "$@" 2>&1 | sed 's/^/        /'
+    printf '  FAIL  %s (exit %s)\n' "$name" "$rc"; fail=$((fail + 1))
+    printf '%s\n' "$out" | sed 's/^/        /'
   fi
 }
 
