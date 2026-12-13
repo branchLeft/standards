@@ -58,6 +58,10 @@ native and already carry the reason. A parallel mechanism would mean two greps
 to inventory the fleet's exemptions, which is precisely what this design exists
 to avoid.
 
+## STD-005 — a branch may not add an exemption marker
+
+The rule and its reasoning are in [index.md](index.md) under Meta. The gate reads only the lines a branch adds, so the base need not be clean. It fails whatever `.standards.mode` says. The one route for a new exemption is a `.standardsignore` line for that file and clause, with a reason, which the owner merges.
+
 ## Why exemptions are inventoried, not just honoured
 
 `standards-audit.sh` reports every exemption in the repo with its reason, and
@@ -110,6 +114,8 @@ advisory unless its clause is a row of `tools/ts-promoted.tsv`:
    has signed the value off, and the `docs/index.md` row becomes `auto` naming
    the gate file. `check-clause-index.sh` only checks that a file under `tools/`
    names the clause, which is why the end-to-end test is what makes the row true.
+
+A gate whose clause fails whatever the mode says, because it reads only the lines a branch adds (STD-005), has no per-file mode to grade by. It takes its level from `ratchet.isPromoted` instead, and the unit tests allow that one shape by name.
 
 The unit tests refuse a row whose index row is not `auto`, whose gate file does
 not report through `findingPromotable`, or whose threshold is still

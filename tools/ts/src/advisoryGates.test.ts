@@ -33,11 +33,9 @@ function unwiredClauses(gates: readonly Gate[], clauses: readonly string[]): rea
 
 function buildGates(promoted: ReadonlySet<string> = new Set()): readonly Gate[] {
   const fs = new FakeFileSystem();
-  const ratchet = Ratchet.init(new FakeGitClient({ root: '/repo', files: [] }), fs, '/repo', {
-    mode: 'enforce',
-    promoted,
-  });
-  return buildAdvisoryGates(ratchet, fs, new FakeProcessRunner(), TOOLS_ROOT);
+  const git = new FakeGitClient({ root: '/repo', files: [] });
+  const ratchet = Ratchet.init(git, fs, '/repo', { mode: 'enforce', promoted });
+  return buildAdvisoryGates(ratchet, fs, new FakeProcessRunner(), TOOLS_ROOT, git);
 }
 
 function readIndexGate(clause: string): string | undefined {
@@ -112,13 +110,21 @@ describe('the promoted list (tools/ts-promoted.tsv)', () => {
     expect(readIndexGate(clause)).toBe('auto');
   });
 
+  // A clause that fails whatever `.standards.mode` says reads only the lines a branch adds,
+  // so it has no per-file mode to grade by. It takes its level from `isPromoted` alone.
+  const MODE_INDEPENDENT_CLAUSES: ReadonlySet<string> = new Set(['STD-005']);
+
   it.each(promotedRows)(
     '$clause: $gateFile names the clause and reports through findingPromotable',
     ({ clause, gateFile }) => {
       const source = readFileSync(join(TOOLS_ROOT, 'ts', 'src', gateFile), 'utf8');
       expect(source).toContain(`'${clause}'`);
-      expect(source).toContain('findingPromotable(');
       expect(source).not.toContain('findingAdvisory(');
+      if (MODE_INDEPENDENT_CLAUSES.has(clause)) {
+        expect(source).toContain('isPromoted(');
+        return;
+      }
+      expect(source).toContain('findingPromotable(');
     }
   );
 });

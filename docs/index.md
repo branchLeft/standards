@@ -63,13 +63,14 @@ the corollary on PRIN-1 and the honesty clause on PRIN-4.
 
 ## Meta
 
-| ID      | Gate     | Encoded by                 |
-| ------- | -------- | -------------------------- |
-| STD-000 | `auto`   | `tools/standards-audit.sh` |
-| STD-001 | `review` | —                          |
-| STD-002 | `auto`   | `tools/standards-audit.sh` |
-| STD-003 | `review` | —                          |
-| STD-004 | `review` | —                          |
+| ID      | Gate     | Encoded by                            |
+| ------- | -------- | ------------------------------------- |
+| STD-000 | `auto`   | `tools/standards-audit.sh`            |
+| STD-001 | `review` | —                                     |
+| STD-002 | `auto`   | `tools/standards-audit.sh`            |
+| STD-003 | `review` | —                                     |
+| STD-004 | `review` | —                                     |
+| STD-005 | `auto`   | `tools/ts/src/inlineExemptionGate.ts` |
 
 **STD-003 sets the reach of everything below.** A rule here binds code
 branchLeft writes and owns. Upstream software the estate runs keeps its own
@@ -79,6 +80,8 @@ standards, because a rule nobody there agreed to is not a standard there.
 **STD-004 is how a rule becomes real.** A written policy is not a control,
 and a standard nothing checks is not enforced. Where a rule has neither, the
 finding is to build the control or the check, never to go and look by hand.
+
+**STD-005 keeps an exemption a decision.** A pull request that adds a line carrying an inline exemption marker fails, whatever `.standards.mode` says, because only the lines it adds are read. A marker already on `origin/main` never fails a branch that leaves it alone. The marker list is read from the tools that honour each marker, and includes the clause allow comment, the lint tools' own next-line disables and the secret and infrastructure scanners' ignore comments; a marker cannot exempt STD-005 itself. The route for a new exemption is a `.standardsignore` line for that file and clause, with a reason, which the owner merges. **Why:** an inline marker is invisible to the file-level list that the owner reviews, so an agent could switch a gate off on the same line that adds the violation, and no reviewer would see it in the file list. The gate reads the diff from the merge base with `origin/main`, and it fails rather than passes when that base or the diff cannot be read.
 
 ## TypeScript
 

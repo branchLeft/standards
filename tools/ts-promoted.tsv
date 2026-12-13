@@ -16,3 +16,4 @@ CON-10	composeResourceGate.ts	# values are the clause's three limits, see thresh
 CON-14	healthcheckGate.ts	# value is the Dockerfile instruction the clause names, see thresholds.tsv
 DEP-8	dependabotEcosystemGate.ts	# value is GitHub's fixed config path, see thresholds.tsv
 TYP-5	pythonConfigGate.ts	# values are the config file names mypy itself reads, see thresholds.tsv
+STD-005	inlineExemptionGate.ts	# the marker list is read from the tools that honour each marker; only added lines are read

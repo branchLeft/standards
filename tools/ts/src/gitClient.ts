@@ -15,6 +15,11 @@ export interface GitClient {
   diffNameOnly(cwd: string, range: string): readonly string[];
   /** Short SHA of `HEAD`, or `?` outside a repository — matches the bash fallback. */
   headShortSha(cwd: string): string;
+  /**
+   * The zero-context patch from `base` to `HEAD`, or `undefined` when git cannot
+   * produce it. Read by {@link parseAddedLines}; a caller must treat `undefined` as a failure.
+   */
+  diffPatch(cwd: string, base: string): string | undefined;
 }
 
 function runGit(cwd: string, commandArguments: readonly string[]): string | undefined {
@@ -59,5 +64,36 @@ export class NodeGitClient implements GitClient {
   headShortSha(cwd: string): string {
     const out = runGit(cwd, ['rev-parse', '--short', 'HEAD']);
     return out?.trim() || '?';
+  }
+
+  diffPatch(cwd: string, base: string): string | undefined {
+    // Fixed prefixes, so a user's diff.noprefix cannot change how paths read.
+    // A large diff is allowed to be large: a limit that truncates is a failure
+    // the caller reports, never a silent short read.
+    try {
+      return execFileSync(
+        'git',
+        [
+          '-c',
+          'core.quotePath=false',
+          'diff',
+          '--unified=0',
+          '--no-color',
+          '--no-ext-diff',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
+          base,
+          'HEAD',
+        ],
+        {
+          cwd,
+          encoding: 'utf8',
+          maxBuffer: 1024 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }
+      );
+    } catch {
+      return undefined;
+    }
   }
 }

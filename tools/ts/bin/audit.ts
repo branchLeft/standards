@@ -66,7 +66,7 @@ function main(): void {
   const coveredClauses = options.advisoryOnly
     ? new Set([...COVERED_CLAUSES].filter((clause) => !GATE_ONLY_CLAUSES.has(clause)))
     : COVERED_CLAUSES;
-  const advisoryGates = buildAdvisoryGates(ratchet, fs, processRunner, TOOLS_ROOT);
+  const advisoryGates = buildAdvisoryGates(ratchet, fs, processRunner, TOOLS_ROOT, git);
 
   const audit = new Audit(
     ratchet,

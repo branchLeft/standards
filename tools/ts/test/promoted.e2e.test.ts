@@ -22,6 +22,12 @@ interface Fixture {
   readonly offender: string;
   /** Appended to the offender on the feature branch, keeping the violation. */
   readonly touch: string;
+  /**
+   * A clause that reads only the lines a branch adds, so the base need not break it and
+   * a branch that leaves a file alone is not refused in any mode. Its breaking change is
+   * `touch`, so the enforce case is the offender change, not the README change.
+   */
+  readonly onlyAddedLines?: boolean;
 }
 
 const DEPENDABOT_NPM_ONLY = 'version: 2\nupdates:\n  - package-ecosystem: "npm"\n';
@@ -76,6 +82,14 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
     files: { 'a.ts': '// one\n// two\n// three\nexport const a = 1;\n' },
     offender: 'a.ts',
     touch: 'export const b = 2;\n',
+  },
+  // An exemption marker the branch adds. The marker text is assembled from parts so
+  // that this file adds none itself.
+  'STD-005': {
+    files: { 'a.ts': 'export const a = 1;\n' },
+    offender: 'a.ts',
+    touch: `// ${['standards', 'allow-next-line TS-9 a reason'].join('-')}\nexport const b = 2;\n`,
+    onlyAddedLines: true,
   },
   'CON-3': {
     files: {
@@ -168,6 +182,9 @@ function branchedRepository(
     repository.write(path, content);
   }
   repository.commit('base');
+  // The gates that read the branch's own changes compare against origin/main, as a CI
+  // checkout with full history does. Here origin/main is the base commit.
+  git(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(repository, 'checkout', '-q', '-b', 'feature');
   const [path, appended] = change;
   const existing = files[path] ?? 'readme\n';
@@ -199,7 +216,10 @@ describe('the promoted list, through the workflow command', () => {
 
     it('exits non-zero in enforce mode', () => {
       if (!fixture) throw new Error(`no fixture for ${clause}`);
-      repository = branchedRepository(fixture.files, ['README.md', 'more\n']);
+      const breaking: [string, string] = fixture.onlyAddedLines
+        ? [fixture.offender, fixture.touch]
+        : ['README.md', 'more\n'];
+      repository = branchedRepository(fixture.files, breaking);
       const run = runAudit(repository, 'enforce');
       expect(levelsFor(run, clause)).toContain('error');
       expect(run.status).toBe(1);
@@ -217,7 +237,7 @@ describe('the promoted list, through the workflow command', () => {
       if (!fixture) throw new Error(`no fixture for ${clause}`);
       repository = branchedRepository(fixture.files, ['README.md', 'more\n']);
       const run = runAudit(repository, 'warn');
-      expect(levelsFor(run, clause)).toEqual(['warning']);
+      expect(levelsFor(run, clause)).toEqual(fixture.onlyAddedLines ? [] : ['warning']);
       expect(run.status).toBe(0);
     }, 60000);
   });
