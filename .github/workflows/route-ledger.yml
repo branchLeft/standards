@@ -20,7 +20,7 @@ jobs:
       deployments: read
       pull-requests: read
       statuses: read
-    uses: branchLeft/github-workflows/.github/workflows/ledger.yml@v1.8.0
+    uses: branchLeft/github-workflows/.github/workflows/ledger.yml@v1.9.0
     with:
       repos: 'branchLeft/standards,branchLeft/shared-infra,branchLeft/website,branchLeft/components,branchLeft/ghost-platform,branchLeft/ghost-platform-tenant-template,branchLeft/ghost-tenant-blog,branchLeft/github-workflows,branchLeft/control-plane,branchLeft/content-safety,branchLeft/publicpress-website'
       owner-logins: 'Rob-branchLeft,RobMurray98'
