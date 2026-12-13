@@ -21,6 +21,13 @@ invocation, including in repos nobody was thinking about. It cannot wave
 through a finding the guard could not classify (exit 3) — an override
 expresses intent about a reduction someone can see.
 
+After the payloads of each repo, it sets that repo's Actions setting
+`can_approve_pull_request_reviews` to the value declared in
+`templates/ruleset-config/workflow-approval.json` (`REPO-14`), with
+`default_workflow_permissions` kept as it reads live. It refuses a repo whose
+live value cannot be read, and the run stops there. The same step runs under
+`--dry-run`, which reports what it would set.
+
 `--dry-run` runs every check and reports the decision without calling PUT or
 POST. Use it to exercise this script: there is otherwise no way to see what
 the guard makes of a payload except by performing the write, and a run that

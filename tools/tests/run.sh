@@ -43,6 +43,8 @@ run "ruleset_register.py"   python3 "$TOOLS/ruleset_register.py" --self-test
 # REPO-12 (offline half): the managed list equals the payload directories.
 run "ruleset register matches the payload directories" python3 "$TOOLS/ruleset_register.py"
 run "ruleset_sync.py"       python3 "$TOOLS/ruleset_sync.py" --self-test
+# REPO-14: the declared Actions setting is false, and the audit and apply judge and set it.
+run "workflow_approval.py"  python3 "$TOOLS/workflow_approval.py" --self-test
 run "ruleset_drift_issue.py" python3 "$TOOLS/ruleset_drift_issue.py" --self-test
 run "check-caller-drift.sh" bash "$TOOLS/check-caller-drift.sh" --self-test
 run "check-shield-licence.py" python3 "$TOOLS/check-shield-licence.py" --self-test
@@ -87,6 +89,7 @@ print(json.dumps(d))' "$TOOLS/../templates/rulesets/standards/main.json" "$2")" 
 #!/usr/bin/env bash
 case "\$*" in
   *"--method"*) echo "\$*" >> "$dir/writes"; echo "updated 1" ;;
+  *"/actions/permissions/workflow") echo '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}' ;;
   *"/rulesets/1") cat "$dir/live.json" ;;
   *"/rulesets") echo '[{"id": 1, "name": "Protect default branch"}]' ;;
 esac
@@ -791,6 +794,7 @@ co_stub() {
 # Stub gh: answers the audit's two GET calls from STUB_LIVE_DIR.
 case "$*" in
   *"/rulesets/"*) cat "$STUB_LIVE_DIR/detail.json" ;;
+  *"/actions/permissions/workflow"*) echo '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}' ;;
   *"/rulesets"*) cat "$STUB_LIVE_DIR/list.json" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac

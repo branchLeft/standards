@@ -9,6 +9,10 @@ RULESETS="${RULESET_AUDIT_PAYLOADS:-$HERE/../templates/rulesets}"
 DOC="${RULESET_AUDIT_DOC:-$HERE/../docs/repo-settings.md}"
 NORMALIZE="$HERE/ruleset_normalize.py"
 CODE_OWNER="$HERE/ruleset_code_owner.py"
+WORKFLOW_APPROVAL="$HERE/workflow_approval.py"
+WORKFLOW_CONFIG="$HERE/../templates/ruleset-config/workflow-approval.json"
+WF_FALSE='{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}'
+WF_TRUE='{"default_workflow_permissions":"read","can_approve_pull_request_reviews":true}'
 
 # Runs a copy of this script against a stubbed API client: a listing that cannot
 # be read must be an ERROR for its repo, never a traceback that ends the audit
@@ -20,6 +24,8 @@ stubbed_audit_self_test() {
   cp "${BASH_SOURCE[0]}" "$tmp/tools/ruleset-audit.sh"
   cp "$NORMALIZE" "$tmp/tools/ruleset_normalize.py"
   cp "$CODE_OWNER" "$tmp/tools/ruleset_code_owner.py"
+  cp "$WORKFLOW_APPROVAL" "$tmp/tools/workflow_approval.py"
+  mkdir -p "$tmp/templates/ruleset-config" && cp "$WORKFLOW_CONFIG" "$tmp/templates/ruleset-config/"
   mkdir -p "$tmp/docs" && cp "$DOC" "$tmp/docs/repo-settings.md"
   for d in bad ok; do
     mkdir -p "$tmp/templates/rulesets/$d"
@@ -40,6 +46,8 @@ case "$2" in
   repos/branchLeft/bad/rulesets/7) cat "$STUB_DIR/live.json" ;;
   repos/branchLeft/ok/rulesets) echo '[{"id":7,"name":"demo"}]' ;;
   repos/branchLeft/ok/rulesets/7) cat "$STUB_DIR/live.json" ;;
+  repos/branchLeft/bad/actions/permissions/workflow) cat "$STUB_DIR/wf_bad.out" ;;
+  repos/branchLeft/ok/actions/permissions/workflow) cat "$STUB_DIR/wf_ok.out" ;;
   *) exit 99 ;;
 esac
 STUB
@@ -51,6 +59,8 @@ STUB
   check() {
     local name="$1" body="$2" want="$3" text="$4"
     printf '%s' "$body" > "$tmp/stub/bad.out"
+    printf '%s' "${WF_BAD_BODY:-$WF_FALSE}" > "$tmp/stub/wf_bad.out"
+    printf '%s' "$WF_FALSE" > "$tmp/stub/wf_ok.out"
     code=0
     out=$(STUB_DIR="$tmp/stub" PATH="$tmp/bin:$PATH" bash "$tmp/tools/ruleset-audit.sh" bad ok 2>&1) || code=$?
     if [ "$code" -ne "$want" ]; then
@@ -71,6 +81,16 @@ STUB
     "ERROR: could not read the ruleset listing for bad"
   check "a listing nested past the recursion limit is an ERROR" "$deep" 2 \
     "ERROR: could not read the ruleset listing for bad"
+
+  # REPO-14: a repository whose Actions setting reads true is DRIFT, and the run fails.
+  # A setting that cannot be read is ERROR (exit 2), never a quiet pass.
+  WF_BAD_BODY="$WF_TRUE" check "a workflow setting that reads true is DRIFT" \
+    '[{"id":7,"name":"demo"}]' 1 \
+    "DRIFT: can_approve_pull_request_reviews is true live, declared false"
+  WF_BAD_BODY='HTTP 403: Resource not accessible' check \
+    "a workflow setting that cannot be read is an ERROR" \
+    '[{"id":7,"name":"demo"}]' 2 \
+    "ERROR: could not read can_approve_pull_request_reviews for bad"
 
   rm -rf "$tmp"
   return $rc
@@ -122,8 +142,23 @@ code_owner_of() { # committed|live repo (body on stdin)
   return 0
 }
 
+# REPO-14: judge one repo's Actions setting that lets a workflow approve a pull request,
+# read live and judged against the declaration. Its lines start DRIFT or ERROR, which
+# ruleset_drift_issue.py carries into the issue. Exit 0 ok, 1 drift, 2 unreadable.
+workflow_setting_check() { # repo
+  local rc=0
+  python3 "$WORKFLOW_APPROVAL" --config "$WORKFLOW_CONFIG" audit "$1" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) status=1 ;;
+    *) unreadable=1 ;;
+  esac
+  return 0
+}
+
 for repo in "${repos[@]}"; do
   echo "== ${repo} =="
+  workflow_setting_check "$repo"
   live=$(gh api "repos/branchLeft/${repo}/rulesets" 2>&1) || true
   if grep -q "Upgrade to GitHub Pro" <<< "$live"; then
     echo "  live: blocked (GitHub Free) — payloads not applied"
