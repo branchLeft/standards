@@ -30,7 +30,7 @@ const INLINE_MARKERS: readonly MarkerKind[] = [
     pattern: /kics-sca[n][ \t]+(?:igno[r]e-line|igno[r]e-block|disable[ \t]*=)/i,
   },
   { name: 'trivy ignore', pattern: /triv[y]:igno[r]e/i },
-  { name: 'semgrep ignore', pattern: /#[ \t]*nosemgre[p]\b/i },
+  { name: 'semgrep ignore', pattern: /nosemgre[p]\b/i },
 ];
 
 /** The name of the first inline allow or ignore marker `line` carries, or `undefined`. */

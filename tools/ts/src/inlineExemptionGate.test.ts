@@ -20,7 +20,7 @@ const MARKERS: ReadonlyArray<readonly [string, string]> = [
   ['gitleaks allow', ['gitleaks', ':allow'].join('')],
   ['kics ignore', ['kics-scan', 'ignore-line'].join(' ')],
   ['trivy ignore', ['trivy', ':ignore:AVD-1'].join('')],
-  ['semgrep ignore', ['# ', 'nosemgrep'].join('')],
+  ['semgrep ignore', ['no', 'semgrep'].join('')],
 ];
 
 function addedPatch(file: string, added: readonly string[]): string {
