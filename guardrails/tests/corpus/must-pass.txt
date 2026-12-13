@@ -266,3 +266,12 @@ Edit | /repo/docs/NOT-AUTHORISATIONS.md
 Read | /repo/AUTHORISATIONS.md
 Bash | cat .claude/hooks/secret_run_grant.json
 Read | /repo/.claude/hooks/secret_run_grant.json
+Bash | git -c credential.helper='!f() { echo username=x; echo password=$TOKEN; }; f' push origin feature-x
+Bash | grep -E 'a|ssh ' docs/index.md
+Bash | git grep -E "pulumi up|ssh " -- docs
+Bash | git -C docs grep -n -E "^  push:|pulumi up$" -- .
+Bash | echo 'the variable is $GH_TOKEN, set elsewhere'
+Edit | /tmp/AUTHORISATIONS.md
+Write | /private/var/folders/xy/T/secret_run_grant.json
+Bash | echo x > /tmp/AUTHORISATIONS.md
+Bash | cp draft.md /private/tmp/AUTHORISATIONS.md

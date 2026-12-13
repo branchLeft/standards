@@ -15,7 +15,7 @@ OPENER = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1")
 MASKED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$\(\([^)]*\)\)""")
 SHELLS = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|eval|source|graphql)\b")
 CLOSER = re.compile(r"[ \t]*(\w+)")
-PROSE_ARG = re.compile(r"""([ \t](?:-m|--message|--body|-b|--title)[ =])(?:"(?:[^"\\$`]|\\.)*"|'[^']*')""")
+PROSE_ARG = re.compile(r"""(([ \t](?:-m|--message|--body|-b|--title)[ =])|(?:^|[;&|(`\n])[ \t]*(?:git[ \t]+(?:-C[ \t]+\S+[ \t]+)?)?(?:(?:e|f)?grep|rg)[ \t]+(?:-{1,2}[\w=-]+[ \t]+)*)(?:"(?:[^"\\$`]|\\.|\$(?![({\w]))*"|'[^']*')""")
 # An rtk call at a command's start: 1 what precedes it, 2 its bare verb, 3 its arguments.
 VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
 FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"

@@ -6,6 +6,7 @@
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
     "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json|Library/Keychains/)|\\.app-token[\\w.-]*\\.json)",
     "ownerfile": "(?<![\\w.-])(?:AUTHORISATIONS\\.md|secret_run_grant\\.json)(?![\\w.-])",
+    "notscratch": "(?!/(?:private/)?(?:tmp|var/folders)/(?![^\\s;&|'\">]*\\.\\.))",
     "pem": "(?<![\\w./~-])(?:[\\w./~-]{0,200}/)?(?!(?:ca|cert|chain|fullchain|public|pub)\\.pem\\b)[\\w.-]{1,100}\\.pem(?![\\w-]|\\.\\w)",
     "env": "(?<![\\w-])\\.env(?!\\.(?:example|sample|template|test|ya?ml|md)\\b)(?:\\.[\\w-]{1,50}){0,5}(?![\\w/-])",
     "cred": "(?:{homecred}|{pem}|{env})",
@@ -33,7 +34,7 @@
     {
       "id": "owner-file-write",
       "tools": ["Bash"],
-      "pattern": "(?:>>?[ \\t]*['\"]?(?:[^\\s;&|'\">]{0,300}/)?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t](?:[^\\s;&|]{0,300}/)?{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
+      "pattern": "(?:>>?[ \\t]*['\"]?{notscratch}(?:[^\\s;&|'\">]{0,300}/)?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
       "message": "Writing AUTHORISATIONS.md or secret_run_grant.json from a shell was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
@@ -42,6 +43,7 @@
       "id": "owner-file-write-tool",
       "tools": ["Write", "Edit", "MultiEdit"],
       "pattern": "{ownerfile}",
+      "unless": "^/(?:private/)?(?:tmp|var/folders)/(?!.*\\.\\.)",
       "message": "Editing or writing AUTHORISATIONS.md or secret_run_grant.json was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it. Reading either file is fine.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
@@ -91,7 +93,7 @@
     {
       "id": "env-dump",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?:echo|printf)[ \\t]+[^;&|\\n]{0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
+      "pattern": "{start}(?:(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?:echo|printf)[ \\t]+(?!password=\\$\\{?\\w+\\}?; \\}; f' push\\b)(?:[^;&|\\n']|'[^'\\n$]*'){0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
       "message": "Printing the environment, or a secret variable's value, was refused: it carries secrets. Route: list variable names only, with `python3 .claude/hooks/env_redact.py --self`, which prints each name as set or unset and never a value; `env | cut -d= -f1` also prints names only.",
       "barrier": "none yet: the session process can always read its own environment",
       "class": "secret"

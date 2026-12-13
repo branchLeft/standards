@@ -775,6 +775,7 @@ jobs:
           printf '%s\n' "$out" | grep -q 'permissionDecision": "deny"'
           test "$(wc -l < "$P/.claude/.hook-fires.jsonl" | tr -d ' ')" = 1
           grep -q pulumi-live-change "$P/.claude/.hook-fires.jsonl"
+          grep -q '"verdict": "deny"' "$P/.claude/.hook-fires.jsonl"
           H=$(mktemp -d)
           printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | env HOME="$H" RTK_DB_PATH=/dev/null RTK_TEE=0 /bin/sh -c "$RTK_CMD" | tee "$RUNNER_TEMP/rtk-hook.txt"
           grep -q 'rtk git status' "$RUNNER_TEMP/rtk-hook.txt"
