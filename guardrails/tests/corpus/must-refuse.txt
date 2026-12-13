@@ -180,3 +180,7 @@ owner-file-write | Bash | rm AUTHORISATIONS.md
 owner-file-write-tool | Edit | /Users/someone/branchLeft/AUTHORISATIONS.md
 owner-file-write-tool | Write | /repo/AUTHORISATIONS.md
 owner-file-write-tool | MultiEdit | /repo/worktree/AUTHORISATIONS.md
+# The owner-only grant file: a shell write, and an Edit or Write of it.
+owner-file-write | Bash | echo '{}' > .claude/hooks/secret_run_grant.json
+owner-file-write-tool | Write | /repo/.claude/hooks/secret_run_grant.json
+owner-file-write-tool | Edit | /repo/.claude/hooks/secret_run_grant.json

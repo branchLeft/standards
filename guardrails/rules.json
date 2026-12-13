@@ -5,7 +5,7 @@
     "start": "(?:^|[;&|(`\\n])[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*",
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
     "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json|Library/Keychains/)|\\.app-token[\\w.-]*\\.json)",
-    "ownerfile": "(?<![\\w.-])AUTHORISATIONS\\.md(?![\\w.-])",
+    "ownerfile": "(?<![\\w.-])(?:AUTHORISATIONS\\.md|secret_run_grant\\.json)(?![\\w.-])",
     "pem": "(?<![\\w./~-])(?:[\\w./~-]{0,200}/)?(?!(?:ca|cert|chain|fullchain|public|pub)\\.pem\\b)[\\w.-]{1,100}\\.pem(?![\\w-]|\\.\\w)",
     "env": "(?<![\\w-])\\.env(?!\\.(?:example|sample|template|test|ya?ml|md)\\b)(?:\\.[\\w-]{1,50}){0,5}(?![\\w/-])",
     "cred": "(?:{homecred}|{pem}|{env})",
@@ -33,8 +33,8 @@
     {
       "id": "owner-file-write",
       "tools": ["Bash"],
-      "pattern": "(?:>>?[ \\t]*['\"]?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t]{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
-      "message": "Writing AUTHORISATIONS.md from a shell was refused: the owner's page changes only by the owner's hand. Route: propose the wording to the owner on a card; they make the change.",
+      "pattern": "(?:>>?[ \\t]*['\"]?(?:[^\\s;&|'\">]{0,300}/)?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t](?:[^\\s;&|]{0,300}/)?{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
+      "message": "Writing AUTHORISATIONS.md or secret_run_grant.json from a shell was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
     },
@@ -42,7 +42,7 @@
       "id": "owner-file-write-tool",
       "tools": ["Write", "Edit", "MultiEdit"],
       "pattern": "{ownerfile}",
-      "message": "Editing or writing AUTHORISATIONS.md was refused: the owner's page changes only by the owner's hand. Route: propose the wording to the owner on a card; they make the change. Reading it is fine.",
+      "message": "Editing or writing AUTHORISATIONS.md or secret_run_grant.json was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it. Reading either file is fine.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
     },

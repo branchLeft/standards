@@ -264,3 +264,5 @@ Bash | echo "see AUTHORISATIONS.md"
 Bash | cat ~/Library/Preferences/com.apple.finder.plist
 Edit | /repo/docs/NOT-AUTHORISATIONS.md
 Read | /repo/AUTHORISATIONS.md
+Bash | cat .claude/hooks/secret_run_grant.json
+Read | /repo/.claude/hooks/secret_run_grant.json
