@@ -155,6 +155,8 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
         for rewritten in (read_rtk(views[0]), SHELL_C.sub(r"; \g<body>", views[0])):
             if rewritten != views[0]:  # a refusal in the text or in any reading of it counts
                 views.append(rewritten)
+    elif os.path.realpath(text) != text:  # a file tool's path through a link counts as the path it reaches
+        views.append(os.path.realpath(text))
     for rule in rules:
         if not (rule.enabled and tool in rule.tools) or (rule.worktree_ok and in_worktree(text)):
             continue

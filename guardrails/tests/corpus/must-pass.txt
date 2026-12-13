@@ -275,3 +275,10 @@ Edit | /tmp/AUTHORISATIONS.md
 Write | /private/var/folders/xy/T/secret_run_grant.json
 Bash | echo x > /tmp/AUTHORISATIONS.md
 Bash | cp draft.md /private/tmp/AUTHORISATIONS.md
+# A credential helper that only echoes username= and password= lines, as the git push's own -c: the protocol, not a print.
+Bash | git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=\$GH_TOKEN; }; f" push origin feature-x
+# A command substitution that prints a header's base64 is captured, not printed; a regex alternation is not a set command.
+Bash | AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64) && git -c http.extraHeader="Authorization: basic $AUTH" push origin feature-x
+Bash | sed -n '/load|set)/p' src/app.ts
+Bash | git log --grep='(init|set)' --oneline
+Bash | f=$(find ansible -name '*.yml' -print)

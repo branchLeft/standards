@@ -2,7 +2,7 @@
   "version": 1,
   "merge_route": "python3 .claude/hooks/programme_merge.py <pr-url>",
   "fragments": {
-    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*",
+    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:[A-Za-z_]\\w*=(?!\\$\\(|`)\\S*[ \\t]+)*",
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
     "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json|Library/Keychains/)|\\.app-token[\\w.-]*\\.json)",
     "ownerfile": "(?<![\\w.-])(?:AUTHORISATIONS\\.md|secret_run_grant\\.json)(?![\\w.-])",
@@ -35,7 +35,7 @@
       "id": "owner-file-write",
       "tools": ["Bash"],
       "pattern": "(?:>>?[ \\t]*['\"]?{notscratch}(?:[^\\s;&|'\">]{0,300}/)?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t]['\"]?{notscratch}(?:[^\\s;&|]{0,300}/)?{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
-      "message": "Writing AUTHORISATIONS.md or secret_run_grant.json from a shell was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it.",
+      "message": "Writing AUTHORISATIONS.md or secret_run_grant.json from a shell was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it. A scratch copy is fine at an absolute path under /tmp; a relative name is not.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
     },
@@ -44,7 +44,7 @@
       "tools": ["Write", "Edit", "MultiEdit"],
       "pattern": "{ownerfile}",
       "unless": "^/(?:private/)?(?:tmp|var/folders)/(?!.*\\.\\.)",
-      "message": "Editing or writing AUTHORISATIONS.md or secret_run_grant.json was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it. Reading either file is fine.",
+      "message": "Editing or writing AUTHORISATIONS.md or secret_run_grant.json was refused: the owner makes these changes by hand. Route: put the exact change on a card for the owner; they make it. Reading either file is fine. A scratch copy is fine at an absolute path under /tmp; a relative name is not.",
       "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
     },
@@ -53,7 +53,7 @@
       "tools": ["Bash"],
       "pattern": "{start}sudo\\b(?!\\s+-n\\s+-u\\s+_branchleftrunbook\\b)",
       "unless": "\\s(?:--help|-h|--version|-V)(?:\\s|$)",
-      "message": "sudo was refused. Route: the only sudo a session runs is the runbook wrapper form `sudo -n -u _branchleftrunbook ...` inside a runbook step; anything else that needs root is a step for the owner, put on a card.",
+      "message": "sudo was refused. Route: the only sudo a session runs is the runbook wrapper form `sudo -n -u _branchleftrunbook ...` inside a runbook step; anything else that needs root is a step for the owner, put on a card. A quoted search pattern that holds the word: use `grep -f <file>`.",
       "barrier": "none yet: the session user's sudo rights are whatever the machine grants; a narrow sudoers file is the barrier to build",
       "class": "self-modification"
     },
@@ -93,8 +93,8 @@
     {
       "id": "env-dump",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?:echo|printf)[ \\t]+(?!password=\\$\\{?\\w+\\}?; \\}; f' push\\b)(?:[^;&|\\n']|'[^'\\n$]*'){0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
-      "message": "Printing the environment, or a secret variable's value, was refused: it carries secrets. Route: list variable names only, with `python3 .claude/hooks/env_redact.py --self`, which prints each name as set or unset and never a value; `env | cut -d= -f1` also prints names only.",
+      "pattern": "{start}(?:(?<!\\|)(?:env|printenv|set)[ \\t]*(?:$|[;&>)\\n])|(?:env|printenv)[ \\t]*\\|(?![ \\t]*(?:cut[ \\t]+-d=?[ \\t]*-f1|wc|grep[ \\t]+-c))|printenv[ \\t]+\\w*(?i:token|key|secret|pass)\\w*|(?<!\\$\\()(?:echo|printf)[ \\t]+(?:[^;&|\\n']|'[^'\\n$]*'){0,200}\\$\\{?\\w*(?i:token|secret|passw|api_?key))",
+      "message": "Printing the environment or a secret's value was refused: it carries secrets. Route: list names only, with `python3 .claude/hooks/env_redact.py --self` (each name as set or unset, never a value), or `env | cut -d= -f1`. To push, mint the token inline: `GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push ...`. A script reads a secret with `read -rs VAR; export VAR`.",
       "barrier": "none yet: the session process can always read its own environment",
       "class": "secret"
     },
@@ -216,7 +216,7 @@
       "tools": ["Bash"],
       "pattern": "{start}(?:(?:ssh|scp|sftp|ansible|ansible-playbook)[ \\t]|hcloud[ \\t]+server[ \\t]+ssh\\b|rsync[ \\t][^;&|\\n]*(?:(?:-e|--rsh)[ =]*['\"]?ssh\\b|[ \\t][\\w.-]+@[\\w.-]+:))",
       "unless": "[ \\t](?:-V|-G|--version|--help|--syntax-check|--list-hosts|--list-tasks|--list-tags)(?:[ \\t]|$)|[ \\t]-c[ \\t]*local\\b|[ \\t]--connection[ =]local\\b",
-      "message": "Reaching a host from a session with ssh, scp, sftp, rsync or ansible was refused. Route: for a read-only look run `gh workflow run host-look.yml --repo branchLeft/shared-infra -f host=<host> -f check=<check>`, then read its result with `gh run list --workflow host-look.yml` and `gh run view <id> --log`. Changes merge to main and the Ansible delivery applies them.",
+      "message": "Reaching a host with ssh, scp, sftp, rsync or ansible was refused. Route: for a read-only look run `gh workflow run host-look.yml --repo branchLeft/shared-infra -f host=<host> -f check=<check>`, then read its result with `gh run list --workflow host-look.yml` and `gh run view <id> --log`. Changes merge to main and the Ansible delivery applies them. A quoted search pattern: use `grep -f <file>`.",
       "barrier": "none yet: private keys are readable by the session user",
       "class": "live-system"
     },

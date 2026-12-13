@@ -16,6 +16,7 @@ MASKED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$\(\([^)]*\)\)""")
 SHELLS = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|eval|source|graphql)\b")
 CLOSER = re.compile(r"[ \t]*(\w+)")
 PROSE_ARG = re.compile(r"""(([ \t](?:-m|--message|--body|-b|--title)[ =])|(?:^|[;&|(`\n])[ \t]*(?:git[ \t]+(?:-C[ \t]+\S+[ \t]+)?)?(?:(?:e|f)?grep|rg)[ \t]+(?:-{1,2}[\w=-]+[ \t]+)*)(?:"(?:[^"\\$`]|\\.|\$(?![({\w]))*"|'[^']*')""")
+HELPER = re.compile(r"""([ \t]-c[ \t]+)(?:"credential\.[\w.-]*helper=BODY"|credential\.[\w.-]*helper=(?:'BODY'|"BODY"))(?=[ \t]+(?:push|fetch|pull|ls-remote)\b)""".replace("BODY", r"""!f\(\)[ \t]*\{(?:[ \t]*echo[ \t]+\\?"?(?:username|password)=\\?[\w${}.-]+\\?"?[ \t]*;?)+[ \t]*\}[ \t]*;[ \t]*f"""))
 # An rtk call at a command's start: 1 what precedes it, 2 its bare verb, 3 its arguments.
 VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
 FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
@@ -75,5 +76,5 @@ def read_rtk(command: str) -> str:
 
 
 def strip_prose(command: str) -> str:
-    """Drop heredoc bodies and quoted message text, keeping the command line."""
-    return PROSE_ARG.sub(r'\1""', strip_heredocs(command))
+    """Drop heredoc bodies, quoted message text and a git helper's echo-only quoted body: it is a protocol, not a print."""
+    return HELPER.sub(r'\1""', PROSE_ARG.sub(r'\1""', strip_heredocs(command)))

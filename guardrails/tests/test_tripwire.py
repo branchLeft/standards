@@ -502,6 +502,15 @@ class RuleTable(unittest.TestCase):
         others = [r.id for r in self.rules if r.id != "merge-route" and header in r.message]
         self.assertEqual(others, [])
 
+    def test_the_refusals_agents_hit_name_the_way_on(self) -> None:
+        message = {r.id: r.message for r in self.rules}
+        self.assertIn("agent_token.py token", message["env-dump"])
+        self.assertIn("read -rs", message["env-dump"])
+        for rule_id in ("owner-file-write", "owner-file-write-tool"):
+            self.assertIn("/tmp", message[rule_id])
+        for rule_id in ("host-session", "sudo-outside-wrapper"):
+            self.assertIn("grep -f", message[rule_id])
+
 
 class RefusedAndAllowed(unittest.TestCase):
     def setUp(self) -> None:
@@ -573,6 +582,15 @@ class Runner(unittest.TestCase):
     def test_a_file_tool_is_judged_by_its_path(self) -> None:
         payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": "/repo/.env"}})
         self.assertIn("credential-file-write", run_hook(payload).stdout)
+
+    def test_a_file_tool_is_judged_by_the_path_a_link_reaches_as_well(self) -> None:
+        # A link in a scratch folder to the checkout's page is the page, so the write is refused; a plain scratch path is not.
+        link, reached = "/private/tmp/scratch-link/AUTHORISATIONS.md", "/Users/someone/branchLeft/AUTHORISATIONS.md"
+        real = os.path.realpath
+        rules = tripwire.load_table(str(TABLE))
+        with mock.patch.object(os.path, "realpath", lambda path: reached if path == link else real(path)):
+            self.assertEqual(decide("Write", link, rules), "owner-file-write-tool")
+        self.assertIsNone(decide("Write", "/private/tmp/scratch-link/AUTHORISATIONS.md", rules))
 
     def test_a_bad_payload_fails_open_loudly_without_blocking(self) -> None:
         for payload in ("not json", "[]", json.dumps({"tool_name": "Bash", "tool_input": {}}), ""):
