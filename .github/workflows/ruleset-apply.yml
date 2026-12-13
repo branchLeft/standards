@@ -19,6 +19,8 @@ on:
       - 'templates/rulesets/**'
       - 'templates/ruleset-config/reductions.json'
       - 'templates/ruleset-config/register.json'
+      - 'templates/ruleset-config/workflow-approval.json'
+      - 'tools/workflow_approval.py'
   workflow_dispatch:
     inputs:
       dry_run:

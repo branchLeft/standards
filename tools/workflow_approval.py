@@ -89,20 +89,34 @@ def audit(runner: Runner, repo: str, declared: bool) -> Tuple[int, str]:
     return 0, "  ok: %s is %s" % (SETTING, _word(value))
 
 
+def planned_write(live: Dict[str, Any], declared: bool) -> Optional[str]:
+    """The body that sets the value, or None when live already agrees with it.
+
+    Raises Unreadable when default_workflow_permissions cannot be kept as it reads,
+    because a PUT replaces both fields and must send the one it read back."""
+    default = live.get(DEFAULT_PERMISSIONS)
+    if default not in ("read", "write"):
+        raise Unreadable("%s is not read or write, so it cannot be kept" % DEFAULT_PERMISSIONS)
+    value = live.get(SETTING)
+    if isinstance(value, bool) and value == declared:
+        return None
+    return json.dumps({DEFAULT_PERMISSIONS: default, SETTING: declared}, sort_keys=True)
+
+
 def apply(runner: Runner, repo: str, declared: bool, dry_run: bool) -> Tuple[int, str]:
     try:
         live = read_live(runner, repo)
     except Unreadable as problem:
         return 1, ("  FAILED: could not read the workflow permissions for %s, so nothing was "
                    "written: %s" % (repo, problem))
+    try:
+        payload = planned_write(live, declared)
+    except Unreadable as problem:
+        return 1, ("  REFUSED: could not settle %s for %s, so nothing was written: %s"
+                   % (SETTING, repo, problem))
     default = live.get(DEFAULT_PERMISSIONS)
-    if default not in ("read", "write"):
-        return 1, ("  REFUSED: %s for %s is not read or write, so it cannot be kept; nothing "
-                   "was written" % (DEFAULT_PERMISSIONS, repo))
-    value = live.get(SETTING)
-    if isinstance(value, bool) and value == declared:
+    if payload is None:
         return 0, "  ok: %s is already %s; nothing to write" % (SETTING, _word(declared))
-    payload = json.dumps({DEFAULT_PERMISSIONS: default, SETTING: declared}, sort_keys=True)
     if dry_run:
         return 0, ("  dry run: would set %s to %s and keep %s as %s"
                    % (SETTING, _word(declared), DEFAULT_PERMISSIONS, default))

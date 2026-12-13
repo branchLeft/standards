@@ -134,7 +134,9 @@ Every repository on the register's `managed` list has GitHub's Actions setting `
 
 **Check:** `tools/ruleset-audit.sh` reads `GET repos/branchLeft/<repo>/actions/permissions/workflow` for each repository and reports a `true` value as `DRIFT`, the same way it reports a ruleset. A value it cannot read is reported as `ERROR` and exits 2, never as fine. `tools/ruleset-apply.sh` sets the value with `PUT` on the same endpoint and writes `default_workflow_permissions` back exactly as it read it. `tools/workflow_approval.py --self-test` proves both, and `tools/tests/run.sh` runs it.
 
-The apply is the platform owner's privileged run, as for `REPO-6`: `tools/ruleset-apply.sh --dry-run`, then `tools/ruleset-apply.sh`. It is not part of `tools/ruleset_sync.py`, the CI apply on merge (`REPO-13`).
+The CI apply on merge (`REPO-13`, `tools/ruleset_sync.py`) sets it too. In the same planning pass as the payloads, it reads each managed repository's value and refuses the run if one cannot be read, before any write. A repository whose value differs is set with `PUT` and read back, and a value that does not read back as false fails the run. A repository already false is not written. The by-hand `tools/ruleset-apply.sh` is the way back if CI cannot run.
+
+Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. `workspace` and `ops-docs` are not on the register, so they are a known limit until the register names them.
 
 ## Live settings win (owner ruling, 25 Oct 2026)
 
