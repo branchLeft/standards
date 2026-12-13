@@ -770,9 +770,9 @@ jobs:
           TRIPWIRE_CMD=$(plutil -extract hooks.PreToolUse.0.hooks.0.command raw -o - "$MANAGED")
           RTK_CMD=$(plutil -extract hooks.PreToolUse.1.hooks.0.command raw -o - "$MANAGED")
           printf '%s\n' "$TRIPWIRE_CMD" "$RTK_CMD"
-          # Observe mode: the call is allowed, empty stdout, and one line is logged.
+          # Enforce (the managed file sets no mode): the call is denied on stdout, and one line is logged.
           out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"pulumi up --yes"}}' | env CLAUDE_PROJECT_DIR="$P" /bin/sh -c "$TRIPWIRE_CMD")
-          test -z "$out"
+          printf '%s\n' "$out" | grep -q 'permissionDecision": "deny"'
           test "$(wc -l < "$P/.claude/.hook-fires.jsonl" | tr -d ' ')" = 1
           grep -q pulumi-live-change "$P/.claude/.hook-fires.jsonl"
           H=$(mktemp -d)
