@@ -7,6 +7,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RULESETS="$HERE/../templates/rulesets"
 GUARD="$HERE/ruleset_guard.py"
+WORKFLOW_APPROVAL="$HERE/workflow_approval.py"
+WORKFLOW_CONFIG="$HERE/../templates/ruleset-config/workflow-approval.json"
+WF_HEALTHY='{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}'
 
 # Runs a copy of this script against a stubbed API client, so the failure paths
 # that need a failing API (a 403 listing, a failed live read, a live ruleset
@@ -17,6 +20,8 @@ stubbed_apply_self_test() {
   mkdir -p "$tmp/tools" "$tmp/bin" "$tmp/stub" "$tmp/templates/rulesets/demo"
   cp "${BASH_SOURCE[0]}" "$tmp/tools/ruleset-apply.sh"
   cp "$GUARD" "$tmp/tools/ruleset_guard.py"
+  cp "$WORKFLOW_APPROVAL" "$tmp/tools/workflow_approval.py"
+  mkdir -p "$tmp/templates/ruleset-config" && cp "$WORKFLOW_CONFIG" "$tmp/templates/ruleset-config/"
   cat > "$tmp/templates/rulesets/demo/main.json" <<'JSON'
 {"name":"demo","target":"branch","enforcement":"active",
  "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
@@ -27,6 +32,7 @@ JSON
 #!/usr/bin/env bash
 if [ "$2" = "--method" ]; then : > "$STUB_DIR/wrote"; echo "updated 7"; exit 0; fi
 case "$2" in
+  */actions/permissions/workflow) cat "$STUB_DIR/wf.out"; exit "$(cat "$STUB_DIR/wf.rc")" ;;
   */rulesets/*) cat "$STUB_DIR/live.out"; exit "$(cat "$STUB_DIR/live.rc")" ;;
   */rulesets) cat "$STUB_DIR/listing.out"; exit "$(cat "$STUB_DIR/listing.rc")" ;;
 esac
@@ -43,6 +49,7 @@ STUB
     local name="$1" lrc="$2" lbody="$3" vrc="$4" vbody="$5" flags="$6" want="$7" text="$8"
     printf '%s' "$lrc" > "$tmp/stub/listing.rc"; printf '%s' "$lbody" > "$tmp/stub/listing.out"
     printf '%s' "$vrc" > "$tmp/stub/live.rc"; printf '%s' "$vbody" > "$tmp/stub/live.out"
+    printf '%s' "${WF_BODY:-$WF_HEALTHY}" > "$tmp/stub/wf.out"; printf '%s' "${WF_RC:-0}" > "$tmp/stub/wf.rc"
     rm -f "$tmp/stub/wrote"
     code=0
     # shellcheck disable=SC2086
@@ -67,7 +74,7 @@ STUB
   check "unparseable listing fails loudly" 0 'not json' 0 "$good" "" nonzero \
     "could not read the ruleset listing for demo"
   local deep_list
-  deep_list="$(python3 -c 'print("[" * 200000)')"
+  deep_list="$(python3 -P -c 'print("[" * 200000)')"
   check "a listing nested past the recursion limit fails loudly" 0 "$deep_list" 0 "$good" "" nonzero \
     "could not read the ruleset listing for demo"
   check "failed live read fails loudly" 0 "$list" 1 'HTTP 404' "" nonzero \
@@ -83,7 +90,7 @@ STUB
   # Deeply nested JSON blows the parser's stack. A crash must read as
   # unclassified, never as the reduction --allow-weakening may accept.
   local deep
-  deep="$(python3 -c 'print("[" * 200000)')"
+  deep="$(python3 -P -c 'print("[" * 200000)')"
   check "deeply nested live JSON is refused under --allow-weakening" 0 "$list" 0 "$deep" \
     "--allow-weakening" nonzero "REFUSED"
   check "deeply nested live JSON is refused without the override too" 0 "$list" 0 "$deep" \
@@ -105,12 +112,20 @@ STUB
 
   check "private repo on Free is skipped, not failed" 1 'Upgrade to GitHub Pro' 0 "$good" "" 0 "skipped"
 
+  # REPO-14: the Actions setting is judged in the dry run too, and a live read that fails
+  # stops the run rather than being taken as set.
+  WF_BODY='{"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}' \
+    check "a dry run names the workflow setting it would change" 0 "$list" 0 "$good" "" 0 \
+    "dry run: would set can_approve_pull_request_reviews to false and keep default_workflow_permissions as write"
+  WF_RC=1 WF_BODY='HTTP 403' check "an unreadable workflow setting fails the run" 0 "$list" 0 "$good" "" \
+    nonzero "could not read the workflow permissions for demo"
+
   rm -rf "$tmp"
   return $rc
 }
 
 if [ "${1:-}" = "--self-test" ]; then
-  python3 "$GUARD" --self-test || exit 1
+  python3 -P "$GUARD" --self-test || exit 1
   stubbed_apply_self_test || exit 1
   echo "ruleset-apply.sh: self-test passed"
   exit 0
@@ -146,7 +161,7 @@ fi
 for repo in "${repos[@]}"; do
   for payload in "$RULESETS/${repo}"/*.json; do
     [ -e "$payload" ] || continue
-    want_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
+    want_name=$(python3 -P -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$payload")
     echo "== ${repo}: ${want_name} =="
 
     # Not `--jq` straight into $id: a private repo on GitHub Free answers 403
@@ -165,7 +180,7 @@ for repo in "${repos[@]}"; do
       exit 1
     fi
     id_rc=0
-    id=$(printf '%s' "$listing" | python3 -c '
+    id=$(printf '%s' "$listing" | python3 -P -c '
 import json, sys
 want = sys.argv[1]
 print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "$want_name" 2>/dev/null) || id_rc=$?
@@ -186,7 +201,7 @@ print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "
         exit 1
       fi
       guard_rc=0
-      printf '%s' "$live" | python3 "$GUARD" "$payload" >&2 || guard_rc=$?
+      printf '%s' "$live" | python3 -P "$GUARD" "$payload" >&2 || guard_rc=$?
       # Only 0 (clean) and 1 (a reduction the operator can see) are decisions.
       # 3 is a finding the guard could not classify; any other status is a
       # crash, a usage error or a kill. None of those is something an override
@@ -218,4 +233,12 @@ print(next((r["id"] for r in json.load(sys.stdin) if r["name"] == want), ""))' "
         --jq '"created \(.id)"'
     fi
   done
+
+  # REPO-14: the repo's Actions setting that lets a workflow approve a pull request is set to
+  # the declaration, with default_workflow_permissions kept as it reads live. A repo whose
+  # live value cannot be read is refused, and that stops the run.
+  echo "== ${repo}: can approve pull requests =="
+  wf_args=(apply)
+  if [ "$dry_run" = true ]; then wf_args+=(--dry-run); fi
+  python3 -P "$WORKFLOW_APPROVAL" --config "$WORKFLOW_CONFIG" "${wf_args[@]}" "$repo" || exit 1
 done

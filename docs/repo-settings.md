@@ -126,6 +126,18 @@ The credential is an installation token of a GitHub App that holds `Administrati
 
 **Check:** `tools/ruleset_sync.py --self-test`, and the audit step that follows every apply.
 
+## REPO-14 — no workflow can approve a pull request
+
+Every repository on the register's `managed` list has GitHub's Actions setting `can_approve_pull_request_reviews` set to `false`. The value is declared once, in `templates/ruleset-config/workflow-approval.json`, for every such repository, and no repository has an exception.
+
+**Why:** with the setting on, a workflow's own token can approve a pull request, so a change to a workflow could approve itself, and that approval would count on every path CODEOWNERS does not give to the owner. With it off, `GITHUB_TOKEN` cannot open a pull request either, so a workflow that opens one must use an App token.
+
+**Check:** `tools/ruleset-audit.sh` reads `GET repos/branchLeft/<repo>/actions/permissions/workflow` for each repository and reports a `true` value as `DRIFT`, the same way it reports a ruleset. A value it cannot read is reported as `ERROR` and exits 2, never as fine. `tools/ruleset-apply.sh` sets the value with `PUT` on the same endpoint and writes `default_workflow_permissions` back exactly as it read it. `tools/workflow_approval.py --self-test` proves both, and `tools/tests/run.sh` runs it.
+
+The CI apply on merge (`REPO-13`, `tools/ruleset_sync.py`) sets it too. In the same planning pass as the payloads, it reads each managed repository's value and refuses the run if one cannot be read, before any write. A repository whose value differs is set with `PUT` and read back, and a value that does not read back as false fails the run. A repository already false is not written. The by-hand `tools/ruleset-apply.sh` is the way back if CI cannot run.
+
+Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. `workspace` and `ops-docs` are not on the register, so they are a known limit until the register names them.
+
 ## Live settings win (owner ruling, 25 Oct 2026)
 
 On 25 Oct 2026 the owner ruled that, where GitHub's live settings differ from

@@ -43,10 +43,23 @@
 /templates/rulesets/                 @branchLeft/branchleft-admin
 # What CI applies on merge is decided by these: the standard the payloads are
 # generated from, the register of repositories and the declared reductions.
-# The scripts that judge and apply are gate code, released like the rest.
+# The scripts that judge payloads are gate code, released like the rest. The code the
+# apply App's token runs, which writes repository settings, is the owner's (below).
 /templates/ruleset-config/standard.json     @branchLeft/branchleft-admin
 /templates/ruleset-config/register.json     @branchLeft/branchleft-admin
 /templates/ruleset-config/reductions.json   @branchLeft/branchleft-admin
+/templates/ruleset-config/workflow-approval.json @branchLeft/branchleft-admin
+# Code that can write repository settings: the apply App's token runs it, and the owner
+# rules that agents do not loosen barriers by themselves.
+/tools/ruleset_sync.py               @branchLeft/branchleft-admin
+/tools/workflow_approval.py          @branchLeft/branchleft-admin
+/tools/ruleset_guard.py              @branchLeft/branchleft-admin
+/tools/ruleset-audit.sh              @branchLeft/branchleft-admin
+/tools/ruleset_normalize.py          @branchLeft/branchleft-admin
+/tools/ruleset_code_owner.py         @branchLeft/branchleft-admin
+# The daily watch runs these with the same App token (administration write, issues write).
+/tools/ruleset_drift_issue.py        @branchLeft/branchleft-admin
+/tools/ruleset_register.py           @branchLeft/branchleft-admin
 /templates/org-rulesets/             @branchLeft/branchleft-admin
 /templates/codeowners                @branchLeft/branchleft-admin
 # The release pull request is an owner merge until AUTHORISATIONS grants agents a

@@ -181,7 +181,7 @@ def main(argv: List[str]) -> int:
         return 2
     run_url = os.environ.get("RULESET_RUN_URL", "(not a workflow run)")
     audit = run_command(["bash", os.path.join(HERE, "ruleset-audit.sh")])
-    register = run_command([sys.executable, os.path.join(HERE, "ruleset_register.py"), "--live"])
+    register = run_command([sys.executable, "-P", os.path.join(HERE, "ruleset_register.py"), "--live"])
     print(audit[1])
     print(register[1])
     try:
