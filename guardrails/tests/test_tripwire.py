@@ -307,21 +307,60 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
         ["git -c commit.gpgsign=false commit -m x", "git commit --no-gpg-sign -m x"],
         ["git commit -S -m x", "git log --show-signature", "git config --get commit.gpgsign"],
     ),
-    "merge-route": (
+    "merge-admin": (
         [
-            "gh pr merge 12 --squash",
-            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr merge 12 --squash",
-            "gh api -X PUT repos/o/r/pulls/12/merge",
-            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+            "gh pr merge 12 --admin",
+            "gh pr merge 12 --squash --admin",
+            "gh pr merge --admin 12",
+            "gh -R owner/repo pr merge 12 --admin",
+            "gh --repo owner/repo pr merge 12 --squash --admin",
+            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr merge 12 --admin",
+            "cd wt && gh pr merge 12 --admin",
         ],
         [
+            "gh pr merge 12 --squash --match-head-commit 3f9c2e1",
+            "gh -R owner/repo pr merge 12 --squash --match-head-commit 3f9c2e1",
+            "gh --repo owner/repo pr merge 12 --squash --match-head-commit 3f9c2e1",
             "gh pr view 12",
             "gh pr checks 12",
             "gh pr create --fill",
-            "gh pr merge --help",
-            "git grep -n mergePullRequest",
-            "grep -n mergePullRequest .claude/hooks/programme_merge.py",
-            'git commit -m "docs: mergePullRequest is the mutation"',
+            "gh pr merge --admin --help",
+            'git commit -m "docs: gh pr merge --admin skips the checks"',
+        ],
+    ),
+    "git-send-pack": (
+        ["git send-pack origin feature", "git -C wt send-pack --all origin"],
+        ["git push -u origin feature", "git log --oneline send-pack"],
+    ),
+    "push-hook-switch-off": (
+        [
+            "CLAUDECODE= git push -u origin feature",
+            "env -u CLAUDECODE git push origin feature",
+            "env -i PATH=/usr/bin git push origin feature",
+            "env --unset=CLAUDECODE git push origin feature",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin feature",
+        ],
+        [
+            "CLAUDECODE=1 git push origin feature",
+            "env FOO=1 git push origin feature",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name git push origin feature",
+            "git push -u origin feature",
+            "echo CLAUDECODE is set",
+        ],
+    ),
+    "release-it": (
+        ["npx release-it", "npx -y release-it@17 --ci", "pnpm dlx release-it minor", "bunx release-it"],
+        ["npx release-it --help", "npx release-it -h", "npx prettier --check ."],
+    ),
+    "object-lock-write": (
+        [
+            "aws s3api put-object-lock-configuration --bucket b --object-lock-configuration file://c.json",
+            "aws --profile x s3api put-object-lock-configuration --bucket b --dry-run",
+        ],
+        [
+            "aws s3api get-object-lock-configuration --bucket b",
+            "aws s3api put-object-lock-configuration --help",
+            "aws s3 ls",
         ],
     ),
     "pulumi-live-change": (
@@ -357,6 +396,8 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "FOO=1 rtk run 'pulumi up --yes'",
             "true && rtk run 'pulumi up --yes'",
             "true; rtk pulumi up --yes",
+            "pulumi stack import --file state.json",
+            "pulumi -C infra stack import --file state.json",
         ],
         [
             "pulumi preview",
@@ -374,9 +415,11 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
     ),
     "hcloud-mutation": (
         ["hcloud server delete web-1", "hcloud firewall add-rule fw", "hcloud server poweroff x",
-         "hcloud -c ctx server delete 5"],
+         "hcloud -c ctx server delete 5", "hcloud zone rrset set-records example.test www A",
+         "hcloud zone rrset add-records example.test www A"],
         ["hcloud server list", "hcloud server describe x", "hcloud server create --help",
-         "hcloud -c ctx server list"],
+         "hcloud -c ctx server list", "hcloud zone rrset list example.test",
+         "hcloud zone rrset describe example.test www A"],
     ),
     "object-storage-write": (
         [
@@ -553,15 +596,11 @@ class RuleTable(unittest.TestCase):
     def test_every_class_is_used_once_at_least(self) -> None:
         self.assertEqual({r.kind for r in self.rules}, set(tripwire.CLASSES))
 
-    def test_the_merge_message_comes_from_the_one_constant(self) -> None:
-        header = json.loads(TABLE.read_text(encoding="utf-8"))["merge_route"]
-        merge = next(r for r in self.rules if r.id == "merge-route")
-        self.assertIn(header, merge.message)
-        others = [r.id for r in self.rules if r.id != "merge-route" and header in r.message]
-        self.assertEqual(others, [])
-
     def test_the_refusals_agents_hit_name_the_way_on(self) -> None:
         message = {r.id: r.message for r in self.rules}
+        self.assertIn("wait for the approval and the green checks", message["merge-admin"])
+        self.assertIn("gh pr merge --squash --match-head-commit", message["merge-admin"])
+        self.assertNotIn("merge_route", json.loads(TABLE.read_text(encoding="utf-8")))
         self.assertIn("agent_token.py token", message["env-dump"])
         self.assertIn("read -rs", message["env-dump"])
         for rule_id in ("owner-file-write", "owner-file-write-tool"):
@@ -598,10 +637,10 @@ class RefusedAndAllowed(unittest.TestCase):
         self.assertIsNone(decide("Grep", "/Users/someone/.ssh/id_rsa", self.rules))
 
     def test_a_disabled_rule_does_not_fire(self) -> None:
-        off = [dataclasses.replace(r, enabled=False) if r.id == "merge-route" else r
+        off = [dataclasses.replace(r, enabled=False) if r.id == "merge-admin" else r
                for r in self.rules]
-        self.assertIsNone(decide("Bash", "gh pr merge 12", off))
-        self.assertEqual(decide("Bash", "gh pr merge 12", self.rules), "merge-route")
+        self.assertIsNone(decide("Bash", "gh pr merge 12 --admin", off))
+        self.assertEqual(decide("Bash", "gh pr merge 12 --admin", self.rules), "merge-admin")
 
     def test_by_design_a_rephrasing_through_an_interpreter_passes(self) -> None:
         # A tripwire catches an honest mistake and is allowed to be passed by
@@ -615,7 +654,8 @@ class RefusedAndAllowed(unittest.TestCase):
         self.assertIsNone(decide("Bash", via_interpreter, self.rules))
         self.assertEqual(decide("Bash", "bash -c 'pulumi up'", self.rules), "pulumi-live-change")
         self.assertEqual(decide("Bash", "pulumi up", self.rules), "pulumi-live-change")
-        self.assertEqual(decide("Bash", "gh pr merge 12", self.rules), "merge-route")
+        self.assertEqual(decide("Bash", "gh pr merge 12 --admin", self.rules), "merge-admin")
+        self.assertIsNone(decide("Bash", "gh pr merge 12 --squash --match-head-commit 3f9c2e1", self.rules))
 
 
 class Runner(unittest.TestCase):
@@ -1038,20 +1078,20 @@ class Prose(unittest.TestCase):
             ("cat <<EOF\npulumi up", "pulumi-live-change"),  # no closing line: nothing is stripped
             # Text the shell runs is a command, whatever it sits in.
             ('git commit -m "$(pulumi up --yes)"', "pulumi-live-change"),
-            ('gh pr create --body "`gh pr merge 5`"', "merge-route"),
+            ('gh pr create --body "`gh pr merge 5 --admin`"', "merge-admin"),
             ('git commit -m "$(git push origin main)"', "git-push-default-branch"),
             ("bash <<'EOF'\npulumi up\nEOF", "pulumi-live-change"),
-            ("cat <<'EOF' | bash\ngh pr merge 5\nEOF", "merge-route"),
+            ("cat <<'EOF' | bash\ngh pr merge 5 --admin\nEOF", "merge-admin"),
             # << inside quotes or arithmetic opens no heredoc.
             ("echo '<<X'\npulumi up", "pulumi-live-change"),
             ("echo $((1<<2))\npulumi up", "pulumi-live-change"),
             # An unquoted delimiter: the shell expands $( ) and backticks in the body.
             ("git commit -F - <<EOF\n$(pulumi up --yes)\nEOF", "pulumi-live-change"),
             ("git commit -F - <<EOF\nrun `pulumi up` now\nEOF", "pulumi-live-change"),
-            ('gh pr create --title t --body "$(cat <<EOF\nfix `gh pr merge 5` done\nEOF\n)"',
-             "merge-route"),
-            ("gh api graphql --input - <<'EOF'\n{\"query\": \"mutation { mergePullRequest(input: {}) "
-             "{ clientMutationId } }\"}\nEOF", "merge-route"),
+            ('gh pr create --title t --body "$(cat <<EOF\nfix `gh pr merge 5 --admin` done\nEOF\n)"',
+             "merge-admin"),
+            ("gh api graphql --input - <<'EOF'\n{\"query\": \"{ viewer { login } }\"}\npulumi up\nEOF",
+             "pulumi-live-change"),
         ):
             with self.subTest(command=command):
                 self.assertEqual(decide("Bash", command, self.rules), rule)

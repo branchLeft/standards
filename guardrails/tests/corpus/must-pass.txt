@@ -398,3 +398,41 @@ Bash | /usr/bin/env -i FOO=1 make
 Bash | time rtk git status
 Bash | env X=1 rtk git push origin feature
 Bash | X="a b" rtk git status
+# A plain merge is the route: GitHub alone decides. Merges with the head commit named pass too.
+Bash | gh pr merge 12 --squash
+Bash | gh pr merge 12 --squash --match-head-commit 3f9c2e1
+Bash | gh -R owner/repo pr merge 12 --squash --match-head-commit 3f9c2e1
+Bash | gh --repo owner/repo pr merge 12 --squash --match-head-commit 3f9c2e1
+Bash | gh pr merge --auto 12
+Bash | gh api -X PUT repos/o/r/pulls/12/merge
+Bash | cd wt && gh pr merge 12 --squash --match-head-commit 3f9c2e1
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr merge 5 --squash --match-head-commit 3f9c2e1
+Bash | { gh pr merge 5 --squash; }
+Bash | gh pr merge --admin --help
+# A shell's -c string that runs nothing refused, a flag group that holds c, a shell in a shell, nice and caffeinate around a plain command.
+Bash | bash -lc 'echo hello'
+Bash | zsh -ic 'ls -la'
+Bash | ksh -c 'make test'
+Bash | sh -c 'sh -c "make test"'
+Bash | bash -c 'git status'
+Bash | sh -c 'echo sudo'
+Bash | zsh -ic 'git status && make test'
+Bash | rtk ksh -c 'git status'
+Bash | nice -n 5 make test
+Bash | nice make test
+Bash | nice -n 5 git status
+Bash | caffeinate -d make test
+Bash | caffeinate -t 3600 npm test
+Bash | caffeinate -dis true
+Bash | git log --oneline send-pack
+Bash | git push -u origin feature
+Bash | CLAUDECODE=1 git push origin feature
+Bash | env FOO=1 git push origin feature
+Bash | echo CLAUDECODE is set
+Bash | npx release-it --help
+Bash | npx release-it -h
+Bash | aws s3api get-object-lock-configuration --bucket b
+Bash | pulumi stack export --file state.json
+Bash | pulumi stack import --help
+Bash | hcloud zone rrset list example.test
+Bash | hcloud zone rrset describe example.test www A
