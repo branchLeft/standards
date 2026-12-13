@@ -5,8 +5,6 @@ name: route-ledger
 # branchLeft/github-workflows. The job writes nothing; a red run is the signal.
 
 on:
-  push:
-    branches: [ci/nightly-route-ledger]
   schedule:
     - cron: '37 4 * * *'
   workflow_dispatch:
