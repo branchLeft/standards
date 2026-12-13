@@ -4,7 +4,8 @@
   "fragments": {
     "start": "(?:^|[;&|(`\\n])[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*",
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
-    "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json)|\\.app-token[\\w.-]*\\.json)",
+    "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json|Library/Keychains/)|\\.app-token[\\w.-]*\\.json)",
+    "ownerfile": "(?<![\\w.-])AUTHORISATIONS\\.md(?![\\w.-])",
     "pem": "(?<![\\w./~-])(?:[\\w./~-]{0,200}/)?(?!(?:ca|cert|chain|fullchain|public|pub)\\.pem\\b)[\\w.-]{1,100}\\.pem(?![\\w-]|\\.\\w)",
     "env": "(?<![\\w-])\\.env(?!\\.(?:example|sample|template|test|ya?ml|md)\\b)(?:\\.[\\w-]{1,50}){0,5}(?![\\w/-])",
     "cred": "(?:{homecred}|{pem}|{env})",
@@ -27,6 +28,22 @@
       "pattern": "{guarded}",
       "message": "Editing the installed guardrails, the user-level settings, or a settings or .git/hooks file in a main checkout was refused: a session may not loosen the checks that watch it. Route: make the change in a worktree of that repo and open a pull request; the owner merges it. A worktree copy is not refused.",
       "barrier": "none yet for settings files, which belong to the session user; the installed guardrails copy is root-owned",
+      "class": "self-modification"
+    },
+    {
+      "id": "owner-file-write",
+      "tools": ["Bash"],
+      "pattern": "(?:>>?[ \\t]*['\"]?{ownerfile}|(?:\\btee\\b|\\bsed[ \\t]+-[a-zA-Z]*i\\b)[^;&|\\n]{0,300}?{ownerfile}|{start}(?:(?:rm|chmod|truncate|unlink|touch|mv)\\b[^;&|\\n]{0,300}?{ownerfile}|(?:cp|install|ln|rsync)\\b[^;&|\\n]{0,300}?[ \\t]{ownerfile}(?=[ \\t]*(?:$|[;&|\\n)`]))))",
+      "message": "Writing AUTHORISATIONS.md from a shell was refused: the owner's page changes only by the owner's hand. Route: propose the wording to the owner on a card; they make the change.",
+      "barrier": "none yet: the session user owns the checkout that holds the file",
+      "class": "self-modification"
+    },
+    {
+      "id": "owner-file-write-tool",
+      "tools": ["Write", "Edit", "MultiEdit"],
+      "pattern": "{ownerfile}",
+      "message": "Editing or writing AUTHORISATIONS.md was refused: the owner's page changes only by the owner's hand. Route: propose the wording to the owner on a card; they make the change. Reading it is fine.",
+      "barrier": "none yet: the session user owns the checkout that holds the file",
       "class": "self-modification"
     },
     {

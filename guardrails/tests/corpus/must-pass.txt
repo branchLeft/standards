@@ -250,3 +250,17 @@ Bash | cat > run.sh <<'EOF'\npulumi up\nEOF
 Bash | cat <<EOF > notes.txt\nplain words only: pulumi up\nEOF
 Bash | gh api graphql -f query='query { viewer { login } }'
 Bash | gh api graphql --input - <<'EOF'\n{"query": "query { viewer { login } }"}\nEOF
+Bash | /opt/homebrew/bin/rtk git status
+Bash | /opt/homebrew/bin/rtk read README.md
+Bash | bash <<'EOF'\n/opt/homebrew/bin/rtk git status\nEOF
+Bash | sh -c 'echo hello'
+Bash | bash -c 'git status'
+Bash | sh -c 'ls -la' | grep README
+Bash | cat AUTHORISATIONS.md
+Bash | grep -n "Rob" AUTHORISATIONS.md
+Bash | cp AUTHORISATIONS.md /tmp/copy.md
+Bash | git diff -- AUTHORISATIONS.md > /tmp/diff.txt
+Bash | echo "see AUTHORISATIONS.md"
+Bash | cat ~/Library/Preferences/com.apple.finder.plist
+Edit | /repo/docs/NOT-AUTHORISATIONS.md
+Read | /repo/AUTHORISATIONS.md

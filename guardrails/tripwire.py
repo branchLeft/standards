@@ -33,6 +33,9 @@ FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
 HERE = os.path.dirname(os.path.abspath(__file__))  # the table and prose.py sit here
 UNQUOTED_HEREDOC = re.compile(r"<<-?[ \t]*\w")
 HINT = " If this text is in a heredoc, quote its delimiter (<<'EOF') so the shell does not run it."
+# A shell's -c string (sh, bash, zsh, su), read as a command after `;` so the rules' {start} sees it.
+SHELL_C = re.compile(r"(?<![\w.-])(?:(?:ba|z|da)?sh|su)[ \t]+(?:-[\w-]+[ \t]+)*?-c[ \t]*"
+                     r"(?P<q>['\"])(?P<body>(?:(?!(?P=q))[^\n])*)(?P=q)")
 
 
 class TableError(Exception):
@@ -149,9 +152,9 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
         from prose import read_rtk, strip_prose  # beside this file; if it is missing, main fails open
 
         views = [strip_prose(text)]
-        rewritten = read_rtk(views[0])
-        if rewritten != views[0]:  # a refusal in either the text or its rtk reading counts
-            views.append(rewritten)
+        for rewritten in (read_rtk(views[0]), SHELL_C.sub(r"; \g<body>", views[0])):
+            if rewritten != views[0]:  # a refusal in the text or in any reading of it counts
+                views.append(rewritten)
     for rule in rules:
         if not (rule.enabled and tool in rule.tools) or (rule.worktree_ok and in_worktree(text)):
             continue

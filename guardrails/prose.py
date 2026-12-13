@@ -21,7 +21,7 @@ VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
 FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
 RTK_CALL = re.compile(
     r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*)"
-    r"rtk(?:[ \t]+-[\w-]+)*[ \t]+"
+    r"(?:[\w./~-]*/)?rtk(?:[ \t]+-[\w-]+)*[ \t]+"
     r"(?:(?:run|err|test|summary)[ \t]+" + FLAGS + r"|proxy[ \t]+" + FLAGS
     + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|smart|json|log)[ \t]+)?"
     r"([^;&|\n]*)"
@@ -68,8 +68,9 @@ def _read_rtk(found: "re.Match[str]") -> str:
 
 def read_rtk(command: str) -> str:
     """Rewrite each `rtk` call at a command's start as the text it runs, innermost first."""
-    for _ in range(command.count("rtk") + 1):  # each pass removes one `rtk`, so this ends
-        command = RTK_CALL.sub(_read_rtk, command)
+    before = ""
+    while before != command:  # a pass that changes nothing ends it; each change removes an `rtk`
+        before, command = command, RTK_CALL.sub(_read_rtk, command)
     return command
 
 

@@ -8,7 +8,7 @@ A tripwire catches an honest mistake early and tells the agent the right route. 
 
 It is **not** a barrier, and it is allowed to be passed by rephrasing. It does not parse shell, follow quoting, wrappers, aliases or encodings, or look inside `bash -c`, `eval` or an interpreter. Chasing those is how a guard grows to thousands of lines and still leaks. The authority is a permission the session does not hold; natural language, a refusal message included, is never the authority.
 
-Two small pieces of reading are done, because without them honest text is refused. A third: an `rtk` call at a command's start (`rtk git status`, `rtk run 'git status'`, `rtk proxy sh -c '...'`) is judged both as written and as the text it runs, and a refusal in either counts: `rtk run 'pulumi up'` is refused as `pulumi up`. `rtk read` and `rtk smart` are judged as `cat`, `rtk json` as `jq` and `rtk log` as `tail`; `rtk grep` and `rtk diff` as the bare `grep` and `diff` are, which the rules do not catch. `rtk` by a path or through a variable is not read. Before matching a Bash command, heredoc bodies and the quoted text of `-m`, `--message`, `--body`, `-b` and `--title` are dropped, so a commit message or pull request body that mentions `pulumi up` is not a command. And a command rule is anchored with `{start}` (the start of the text, or after `;`, `&`, `|`, `(`, a backtick or a newline), so `echo "sudo"` is not `sudo`.
+Two small pieces of reading are done, because without them honest text is refused. A third: an `rtk` call at a command's start (`rtk git status`, `rtk run 'git status'`, `rtk proxy sh -c '...'`) is judged both as written and as the text it runs, and a refusal in either counts: `rtk run 'pulumi up'` is refused as `pulumi up`. `rtk read` and `rtk smart` are judged as `cat`, `rtk json` as `jq` and `rtk log` as `tail`; `rtk grep` and `rtk diff` as the bare `grep` and `diff` are, which the rules do not catch. `rtk` by a literal path (`/opt/homebrew/bin/rtk proxy ...`) is read like plain `rtk`; `rtk` through a variable is not read. A shell's `-c` string (`sh`, `bash`, `zsh`, `su`) is also read as a command, one level deep, and also inside `{ ...; }` and `$( ... )`. Before matching a Bash command, heredoc bodies and the quoted text of `-m`, `--message`, `--body`, `-b` and `--title` are dropped, so a commit message or pull request body that mentions `pulumi up` is not a command. And a command rule is anchored with `{start}` (the start of the text, or after `;`, `&`, `|`, `(`, a backtick or a newline), so `echo "sudo"` is not `sudo`.
 
 The stripping has limits, and the principle is that when it is unsure whether text is a message or a command, it treats it as a command, because a false refusal names the route and a miss does not:
 
@@ -16,7 +16,7 @@ The stripping has limits, and the principle is that when it is unsure whether te
 - A heredoc body is kept when its opener line names `bash`, `sh`, `zsh`, `dash`, `ksh`, `eval`, `source` or `graphql` (including after a pipe on that line), since a shell runs it, or `gh api graphql` sends it as the request. A file name such as `run.sh` does not count. A body fed to anything else, such as `python3 -`, is stripped, and a command in it passes.
 - A heredoc with an unquoted delimiter (`<<EOF`) is kept when its body holds `$(` or a backtick, since the shell expands those. The cure is to quote the delimiter (`<<'EOF'`), and a refusal that sees an unquoted delimiter says so.
 - A `<<` inside quotes or in `$((1<<2))` opens no heredoc. A heredoc with no closing line is not stripped.
-- Any other quoting or shell form is not understood, and passes by design: `bash -c "..."`, a command built in an interpreter, an interpreter heredoc (`python3`, `perl`, `node`), a shell the list does not name (`. /dev/stdin`, `rbash`, `fish`), a here-string (`<<<`), and an opener inside a comment or a multi-line quote.
+- Any other quoting or shell form is not understood, and passes by design: a `-c` string nested inside another quote, a command built in an interpreter, an interpreter heredoc (`python3`, `perl`, `node`), a shell the list does not name (`. /dev/stdin`, `rbash`, `fish`), a here-string (`<<<`), and an opener inside a comment or a multi-line quote.
 
 Known gaps, left out because no pattern can be both cheap and precise: a bare `git push --force` pushes the current branch, which the command does not name, so the default-branch rule cannot tell it from a push of a feature branch; the pre-push shim and the rulesets stand behind it. A secret read through an interpreter, a symlink with an innocent name, or a variable that expands to a credential path also passes.
 
@@ -55,7 +55,7 @@ Leave a thing out rather than make a pattern clever. Not covered, on purpose: co
 
 ## Editing the guarded files
 
-`self-mod-files` refuses a Write, Edit or MultiEdit of a settings file that wires hooks, or of `.git/hooks`, in a **main checkout**, and of the installed guardrails directory and the user-level settings anywhere. It does not refuse the same file in a **linked worktree**, so an agent can build the pull request that changes it. The test is on the real path (symlinks resolved): the nearest `.git` above the file is a directory for a main checkout and a file for a worktree. No home path is written down. Bash commands that write a guarded path are refused wherever they run; use the Edit tool in a worktree instead.
+`self-mod-files` refuses a Write, Edit or MultiEdit of a settings file that wires hooks, or of `.git/hooks`, in a **main checkout**, and of the installed guardrails directory and the user-level settings anywhere. It does not refuse the same file in a **linked worktree**, so an agent can build the pull request that changes it. The test is on the real path (symlinks resolved): the nearest `.git` above the file is a directory for a main checkout and a file for a worktree. No home path is written down. Bash commands that write a guarded path are refused wherever they run; use the Edit tool in a worktree instead. The owner's page, `AUTHORISATIONS.md`, is refused in every checkout: a Write, Edit or MultiEdit of it, and a shell write to it (a redirect, `tee`, `sed -i`, `rm`, `mv`, `touch`, `chmod`, or `cp`, `install`, `ln`, `rsync` with it last). Reading it is fine. Route: propose the wording to the owner on a card, and they make the change. Its name is the `ownerfile` fragment of `rules.json`, so the list of owner-only names is data.
 
 ## The budget, and why
 
@@ -79,7 +79,7 @@ The managed settings file (`managed-settings.json`, below) is the wiring. Any se
 - the command in the form `<interpreter> -I -B <installed>/tripwire.py || exit 1`, where `<interpreter>` is the real path `install.py plan` printed (never a symbolic link to it: the installer refuses a link, and a link in the hook's command could be repointed) and `<installed>` is the root-owned install. The `|| exit 1` is load-bearing: Python exits 2 when it cannot open its script, and exit 2 blocks the tool call, so `|| exit 1` keeps that failure non-blocking;
 - a timeout, so a slow call fails open instead of hanging the session.
 
-The whole line, with the observe mode and the fire log a soak wants (drop `BRANCHLEFT_TRIPWIRE_MODE=observe` to enforce):
+The whole line, as the managed file has it: no mode variable, so the tripwire enforces (the default), with the fire log:
 
 ```json
 {
@@ -87,7 +87,7 @@ The whole line, with the observe mode and the fire log a soak wants (drop `BRANC
   "hooks": [
     {
       "type": "command",
-      "command": "BRANCHLEFT_TRIPWIRE_MODE=observe BRANCHLEFT_HOOK_FIRES_FILE=\"$CLAUDE_PROJECT_DIR/.claude/.hook-fires.jsonl\" /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/branchleft-guardrails/tripwire.py || exit 1",
+      "command": "BRANCHLEFT_HOOK_FIRES_FILE=\"$CLAUDE_PROJECT_DIR/.claude/.hook-fires.jsonl\" /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/bin/python3.9 -I -B /usr/local/libexec/branchleft-guardrails/tripwire.py || exit 1",
       "timeout": 10
     }
   ]
@@ -98,7 +98,7 @@ The whole line, with the observe mode and the fire log a soak wants (drop `BRANC
 
 `BRANCHLEFT_TRIPWIRE_MODE` is read from the hook command's environment on every call.
 
-- Unset or `enforce`: a matched rule denies the call (the protocol above). This is the default.
+- Unset or `enforce`: a matched rule denies the call (the protocol above). This is the default, and the managed settings file relies on it: it sets no mode, so a matched rule refuses on every session where the file is installed. Before this change it set `observe`.
 - `observe`: a matched rule is logged and the call is allowed, with empty stdout and exit 0, so a tripwire can run beside another hook and be compared without blocking anything.
 - Any other value, an empty one included, is a mistake in the wiring: the program allows the call, prints the one stderr line from "Fail open, loudly", and exits 1. A typo therefore never looks like a clean run. This is deliberate and stays: an unknown mode could be read as either enforce or observe, and a guess in either direction is worse than failing open loudly. The cost is that anyone who can set a hook command's environment can switch the tripwire off by setting a bad value; the same hand could remove the hook, so the mode adds no new reach, and the hook command lives in a settings file the wiring change owns.
 
@@ -116,9 +116,9 @@ The workflow `.github/workflows/guardrails-package.yml` rehearses the owner comm
 
 ## The managed settings file
 
-`managed-settings.json` is installed as `/Library/Application Support/ClaudeCode/managed-settings.json`, which Claude Code reads on every session and which no user, project or local settings file can override. It holds the two hooks (the tripwire in observe mode, then the rtk rewrite) and an `env` block, `RTK_DB_PATH=/dev/null` and `RTK_TEE=0`, that stops rtk keeping a history database or tee files. It sets neither `allowManagedHooksOnly` nor `disableBypassPermissionsMode`: the first is left off on purpose because the checkouts still carry hooks they need and `.claude/settings.json` is merged by the owner; the second is a later tightening. A golden copy sits at `tests/golden/managed-settings.json`, and a test fails on any difference, so a change to the file is a change to the golden in the same pull request.
+`managed-settings.json` is installed as `/Library/Application Support/ClaudeCode/managed-settings.json`, which Claude Code reads on every session and which no user, project or local settings file can override. It holds the two hooks (the tripwire, enforcing, then the rtk rewrite) and an `env` block, `RTK_DB_PATH=/dev/null` and `RTK_TEE=0`, that stops rtk keeping a history database or tee files. It sets neither `allowManagedHooksOnly` nor `disableBypassPermissionsMode`: the first is left off on purpose because the checkouts still carry hooks they need and `.claude/settings.json` is merged by the owner; the second is a later tightening. A golden copy sits at `tests/golden/managed-settings.json`, and a test fails on any difference, so a change to the file is a change to the golden in the same pull request.
 
-While the checkout's own `.claude/settings.json` still wires the same tripwire command, a session runs it from both places. Claude Code runs an identical command once, and in observe mode a double run would only add a second log line and refuse nothing.
+While the checkout's own `.claude/settings.json` still wires the same tripwire command, a session runs it from both places. Claude Code runs an identical command once, so a refused call is refused once.
 
 The file is installed as a real copy, `root:wheel`, mode `0644`, never a link. Claude Code skips an unreadable managed file without a word, so `verify` opens it as an account that is not root.
 
