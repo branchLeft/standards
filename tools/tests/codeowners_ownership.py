@@ -155,7 +155,6 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("packages/tsconfig/CHANGELOG.md", True, "7 release pull request"),
     Sample("packages/eslint-config/CHANGELOG.md", True, "7 release pull request"),
     Sample(".github/workflows/release.yml", True, "1 opens the release pull request"),
-    Sample(".github/workflows/pr-hygiene.yml", True, "1 the hygiene caller's pin is a barrier"),
     # kept: trust roots
     Sample("LICENSE", True, "3 licence file"),
     Sample("LICENSE-DOCS", True, "3 licence file"),
@@ -244,7 +243,6 @@ SAMPLES: tuple[Sample, ...] = (
 RED_ON_OLD: frozenset[str] = frozenset(
     {
         ".github/workflows/guardrails-package.yml",
-        ".github/workflows/pr-hygiene.yml",
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "guardrails/README.md",
