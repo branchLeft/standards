@@ -34,9 +34,6 @@
 # The nightly report of changes that did not come by the delivery route: a pull
 # request could drop a repository, or name another approver, so it is the owner's.
 /.github/workflows/route-ledger.yml  @branchLeft/branchleft-admin
-# The pull request hygiene caller: a pull request could repoint its pin at an
-# older release that predates the checks, so the file is the owner's.
-/.github/workflows/pr-hygiene.yml    @branchLeft/branchleft-admin
 # Ruleset payloads and the CODEOWNERS template.
 /templates/rulesets/                 @branchLeft/branchleft-admin
 # What CI applies on merge is decided by these: the standard the payloads are
