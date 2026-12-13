@@ -33,6 +33,9 @@
 # These two hold the App that can change every repository's ruleset.
 /.github/workflows/ruleset-apply.yml  @branchLeft/branchleft-admin
 /.github/workflows/ruleset-watch.yml  @branchLeft/branchleft-admin
+# The nightly report of changes that did not come by the delivery route: a pull
+# request could drop a repository, or name another approver, so it is the owner's.
+/.github/workflows/route-ledger.yml  @branchLeft/branchleft-admin
 # The pull request hygiene caller: a pull request could repoint its pin at an
 # older release that predates the checks, so the file is the owner's.
 /.github/workflows/pr-hygiene.yml    @branchLeft/branchleft-admin
