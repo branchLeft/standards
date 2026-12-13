@@ -189,6 +189,7 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "gh auth login",
             "gh auth token",
             "gh auth setup-git",
+            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh auth setup-git",
             "gh ssh-key add k.pub",
             "gh auth status --show-token",
         ],
@@ -235,6 +236,8 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
     "git-push-default-branch": (
         [
             "git push origin main",
+            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push origin main",
+            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git push origin main",
             "git push -u origin HEAD:main",
             "git push --force origin master",
             "git push origin +HEAD:refs/heads/main",
@@ -252,6 +255,7 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
         ],
         [
             "git push origin feature",
+            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push origin feature",
             "rtk git status",
             "rtk run 'git status'",
             "rtk run 'git push origin feature'",
@@ -279,6 +283,9 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "git config --local --get core.hooksPath",
             "git config --show-origin --get core.hooksPath",
             "git config core.hooksPath",
+            # A global identity is the agents' own to set on their account: no rule reads it.
+            "git config --global user.name x",
+            "git config --global user.email x@example.test",
         ],
     ),
     "git-no-signing": (
@@ -288,6 +295,7 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
     "merge-route": (
         [
             "gh pr merge 12 --squash",
+            "GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr merge 12 --squash",
             "gh api -X PUT repos/o/r/pulls/12/merge",
             "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
         ],
@@ -304,6 +312,12 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
     "pulumi-live-change": (
         [
             "pulumi up --yes",
+            "pulumi -C infra up",
+            "pulumi --stack prod up",
+            "/usr/local/bin/pulumi up",
+            "if true; then pulumi up -y; fi",
+            "env pulumi up",
+            "X=$(date) pulumi up --yes",
             "cd infra && pulumi destroy",
             "PULUMI_CONFIG_PASSPHRASE=x pulumi refresh",
             "pulumi stack rm dev",
@@ -331,6 +345,9 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
         ],
         [
             "pulumi preview",
+            "pulumi -C infra preview",
+            "f=$(find ansible -name x.yml)",
+            "command -v pulumi",
             "pulumi stack output",
             "rtk run 'pulumi preview'",
             "rtk proxy pulumi stack output",
@@ -341,8 +358,10 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
         ],
     ),
     "hcloud-mutation": (
-        ["hcloud server delete web-1", "hcloud firewall add-rule fw", "hcloud server poweroff x"],
-        ["hcloud server list", "hcloud server describe x", "hcloud server create --help"],
+        ["hcloud server delete web-1", "hcloud firewall add-rule fw", "hcloud server poweroff x",
+         "hcloud -c ctx server delete 5"],
+        ["hcloud server list", "hcloud server describe x", "hcloud server create --help",
+         "hcloud -c ctx server list"],
     ),
     "object-storage-write": (
         [
@@ -372,6 +391,11 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "ansible all -m ping",
             "hcloud server ssh web-1",
             "rsync -a src deploy@example-host:/dst",
+            "rsync -a src example-host:/dst",
+            "/usr/bin/ssh deploy@example-host uptime",
+            "time ssh example-host uptime",
+            "for h in a b; do ssh $h uptime; done",
+            "GH_TOKEN=$(date) ssh example-host",
             "scp f user@example-host:/x",
         ],
         [
@@ -385,6 +409,10 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "ansible-playbook -i localhost, -c local --check t.yml",
             "ansible-playbook --connection local t.yml",
             "rsync -av a/ b/",
+            "ansible-playbook -i localhost, p.yml",
+            "ansible-playbook -i h, -c docker p.yml",
+            ".venv/bin/ansible-playbook p.yml",
+            "command -v ssh",
         ],
     ),
     "registry-publish": (
@@ -394,8 +422,22 @@ BASH: Dict[str, Tuple[List[str], List[str]]] = {
             "gh release create v1",
             "twine upload dist/*",
             "cargo publish",
+            "npm unpublish pkg@1",
+            "npm dist-tag add pkg@1 latest",
+            "yarn publish",
+            "docker image push img:t",
+            "docker buildx build --push -t img:t .",
+            "docker buildx imagetools create -t a:1 a:2",
+            "crane copy a b",
+            "skopeo copy docker://a docker://b",
+            "helm push chart.tgz oci://reg/charts",
+            "uv publish",
+            "GH_TOKEN=$(date) gh release create v1",
         ],
-        ["docker pull img", "npm publish --dry-run", "gh release view v1", "npm install", "cargo build"],
+        [
+            "docker pull img", "npm publish --dry-run", "gh release view v1", "npm install", "cargo build",
+            "npm dist-tag ls pkg", "docker buildx build -t img:t .", "skopeo copy docker://a dir:/tmp/x", "uv sync",
+        ],
     ),
 }
 

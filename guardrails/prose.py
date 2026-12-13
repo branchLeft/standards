@@ -21,7 +21,7 @@ HELPER = re.compile(r"""([ \t]-c[ \t]+)(?:"credential\.[\w.-]*helper=BODY"|crede
 VERB = {"read": "cat ", "smart": "cat ", "json": "jq ", "log": "tail "}
 FLAGS = r"(?:-{1,2}[\w-]+=?[ \t]*)*"
 RTK_CALL = re.compile(
-    r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*)"
+    r"((?:^|(?<=[;&|(`\n]))[ \t]*(?:[A-Za-z_]\w*=(?:\$\([^()\n]{0,300}\)\S*|(?!\$\()\S*)[ \t]+)*)"
     r"(?:[\w./~-]*/)?rtk(?:[ \t]+-[\w-]+)*[ \t]+"
     r"(?:(?:run|err|test|summary)[ \t]+" + FLAGS + r"|proxy[ \t]+" + FLAGS
     + r"(?:(?:ba|z)?sh[ \t]+-c[ \t]*)?|(read|smart|json|log)[ \t]+)?"

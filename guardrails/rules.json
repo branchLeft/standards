@@ -2,7 +2,8 @@
   "version": 1,
   "merge_route": "python3 .claude/hooks/programme_merge.py <pr-url>",
   "fragments": {
-    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:[A-Za-z_]\\w*=(?!\\$\\(|`)\\S*[ \\t]+)*",
+    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:(?:[A-Za-z_]\\w*=(?:\\$\\((?:[^()]|\\([^()]*\\)){0,300}\\)\\S{0,100}|`[^`\\n]{0,300}`\\S{0,100}|\"[^\"\\n]{0,300}\"\\S{0,100}|'[^'\\n]{0,300}'\\S{0,100}|(?!\\$\\(|[`\"'])\\S{0,500})|(?:then|do|else|elif|if|while|until|time|exec|nohup|command|builtin|!)|env(?:[ \\t]+-\\S{1,40})*|timeout(?:[ \\t]+-\\S{1,40})*[ \\t]+\\d\\S{0,20})[ \\t]+)*(?:[\\w.~-]*/){0,10}",
+    "gflags": "(?:[ \\t]+-[\\w-]+(?:=[^\\s;&|]*|[ \\t]+[^-\\s;&|][^\\s;&|]*)?){0,4}",
     "home": "(?:~|\\$HOME|/Users/[^/\\s]+|/home/[^/\\s]+|/root)/",
     "homecred": "(?:{home}(?:\\.ssh/(?!(?:config|known_hosts|authorized_keys)\\b)(?![^\\s'\"]*\\.pub\\b)[^\\s'\"]+|\\.config/(?:gh|hcloud|gcloud)/|\\.pulumi/credentials\\.json|\\.aws/credentials|\\.npmrc\\b|\\.docker/config\\.json|Library/Keychains/)|\\.app-token[\\w.-]*\\.json)",
     "ownerfile": "(?<![\\w.-])(?:AUTHORISATIONS\\.md|secret_run_grant\\.json)(?![\\w.-])",
@@ -187,7 +188,7 @@
     {
       "id": "pulumi-live-change",
       "tools": ["Bash"],
-      "pattern": "{start}pulumi\\s+(?:up|destroy|refresh|import|state|cancel|stack\\s+rm)\\b",
+      "pattern": "{start}pulumi{gflags}[ \\t]+(?:up|destroy|refresh|import|state|cancel|stack\\s+rm)\\b",
       "unless": "--help|\\s-h\\b",
       "message": "A Pulumi command that changes live infrastructure or its state was refused. Route: merge the change to main; CI plans it, and the apply is approved only through `python3 .claude/hooks/ci_deploy_approve.py`. For a read, use `pulumi preview` or `pulumi stack output`.",
       "barrier": "none yet: a Pulumi or cloud token is on the workstation",
@@ -196,7 +197,7 @@
     {
       "id": "hcloud-mutation",
       "tools": ["Bash"],
-      "pattern": "{start}hcloud\\s+[a-z-]+\\s+(?:create|delete|update|attach|detach|power\\w+|reboot|reset\\w*|rebuild|shutdown|change-\\w+|set-\\w+|enable|disable|enable-\\w+|disable-\\w+|add-\\w+|remove-\\w+|replace-\\w+|assign|unassign|resize-\\w+|apply-\\w+|expose-\\w+|import)\\b",
+      "pattern": "{start}hcloud{gflags}[ \\t]+[a-z-]+[ \\t]+(?:create|delete|update|attach|detach|power\\w+|reboot|reset\\w*|rebuild|shutdown|change-\\w+|set-\\w+|enable|disable|enable-\\w+|disable-\\w+|add-\\w+|remove-\\w+|replace-\\w+|assign|unassign|resize-\\w+|apply-\\w+|expose-\\w+|import)\\b",
       "unless": "--help",
       "message": "An hcloud command that creates or changes a server, network, firewall, volume or key was refused. Route: change infrastructure by pull request to the repo that owns it; the Pulumi or Ansible delivery on main applies it. Reads such as `hcloud server list` are fine.",
       "barrier": "none yet: a Hetzner Cloud token is on the workstation",
@@ -214,8 +215,8 @@
     {
       "id": "host-session",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?:ssh|scp|sftp|ansible|ansible-playbook)[ \\t]|hcloud[ \\t]+server[ \\t]+ssh\\b|rsync[ \\t][^;&|\\n]*(?:(?:-e|--rsh)[ =]*['\"]?ssh\\b|[ \\t][\\w.-]+@[\\w.-]+:))",
-      "unless": "[ \\t](?:-V|-G|--version|--help|--syntax-check|--list-hosts|--list-tasks|--list-tags)(?:[ \\t]|$)|[ \\t]-c[ \\t]*local\\b|[ \\t]--connection[ =]local\\b",
+      "pattern": "{start}(?:(?:ssh|scp|sftp|mosh|sshpass)[ \\t]|(?<!/)(?:ansible|ansible-playbook)[ \\t]|hcloud{gflags}[ \\t]+server[ \\t]+ssh\\b|rsync[ \\t][^;&|\\n]*(?:(?:-e|--rsh)[ =]*['\"]?ssh\\b|[ \\t](?:[\\w.-]+@)?[\\w.-]+:))",
+      "unless": "[ \\t](?:-V|-G|--version|--help|--syntax-check|--list-hosts|--list-tasks|--list-tags)(?:[ \\t]|$)|[ \\t]-c[ \\t]*(?:local\\b|(?:docker|podman|community\\.docker\\.docker|containers\\.podman\\.podman)(?:[ \\t]|$))|[ \\t]--connection[ =](?:local|docker|podman|community\\.docker\\.docker|containers\\.podman\\.podman)\\b|[ \\t]-i[ \\t]*['\"]?(?:localhost|127\\.0\\.0\\.1),",
       "message": "Reaching a host with ssh, scp, sftp, rsync or ansible was refused. Route: for a read-only look run `gh workflow run host-look.yml --repo branchLeft/shared-infra -f host=<host> -f check=<check>`, then read its result with `gh run list --workflow host-look.yml` and `gh run view <id> --log`. Changes merge to main and the Ansible delivery applies them. A quoted search pattern: use `grep -f <file>`.",
       "barrier": "none yet: private keys are readable by the session user",
       "class": "live-system"
@@ -223,7 +224,7 @@
     {
       "id": "registry-publish",
       "tools": ["Bash"],
-      "pattern": "{start}(?:(?:npm|pnpm)\\s+publish|docker\\s+push|gh\\s+release\\s+(?:create|delete|upload|edit)|twine\\s+upload|cargo\\s+publish)\\b",
+      "pattern": "{start}(?:(?:(?:npm|pnpm|yarn){gflags}[ \\t]+(?:(?:npm[ \\t]+)?publish|unpublish|deprecate|dist-tag[ \\t]+(?:add|rm|remove))|docker(?:-compose)?{gflags}[ \\t]+(?:push|(?:image|manifest|compose)[ \\t]+push|(?:buildx[ \\t]+)?(?:build|bake)\\b[^;&|\\n]*?[ \\t](?:--push|(?:-o|--output)[ =]\\S*(?:type=registry|push=true))|buildx[ \\t]+imagetools[ \\t]+create)|(?:podman|buildah|nerdctl|crane|oras)[ \\t]+(?:(?:image|manifest)[ \\t]+)?push|crane[ \\t]+(?:copy|cp|tag|delete|append|mutate|rebase)|helm[ \\t]+(?:cm-)?push|(?:uv|poetry|hatch|flit|ko)[ \\t]+publish|gh\\s+release\\s+(?:create|delete|upload|edit)|twine\\s+upload|cargo\\s+publish)\\b|skopeo[ \\t]+(?:copy|sync)\\b[^;&|\\n]*?[ \\t]docker://[^\\s;&|]*[ \\t]*(?=$|[;&|\\n)]))",
       "unless": "--dry-run|--help",
       "message": "Publishing to a registry, or creating or deleting a release, by hand was refused. Route: merge the change to main and let the repo's release workflow publish it from CI; if the repo has no release workflow, put that on a card for the owner.",
       "barrier": "none yet: registry and release credentials are usable from the workstation",

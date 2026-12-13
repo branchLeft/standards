@@ -282,3 +282,91 @@ Bash | AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64) && git -c http.ex
 Bash | sed -n '/load|set)/p' src/app.ts
 Bash | git log --grep='(init|set)' --oneline
 Bash | f=$(find ansible -name '*.yml' -print)
+# Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push origin feature
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) git push -u origin agent/x
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr view 5
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr create --fill
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh release view v1
+Bash | f=$(find ansible -name '*.yml')
+Bash | f=$(find ansible/roles -type f | head)
+Bash | f=$(ls ansible | wc -l) ; echo $f
+Bash | n=$(grep -rl ssh ansible/) && echo $n
+Bash | X=$(date) echo hi
+Bash | x=`find ansible -name x`
+Bash | X="ansible all" echo hi
+Bash | FOO=$(echo ssh host) true
+Bash | pulumi -C infra preview
+Bash | pulumi --stack prod stack output
+Bash | pulumi config set state x
+Bash | pulumi logs --stack up
+Bash | pulumi -C infra up --help
+Bash | hcloud -c ctx server list
+Bash | hcloud --context ctx server describe 5
+Bash | hcloud server list --selector delete
+Bash | time ls
+Bash | time make test
+Bash | command -v ssh
+Bash | command -v pulumi
+Bash | which ssh
+Bash | env FOO=1 make
+Bash | exec 3>&1
+Bash | echo then ssh host
+Bash | echo do pulumi up
+Bash | cat docs/ssh
+Bash | ls /usr/bin/ssh
+Bash | grep -n 'time ssh' notes.md
+Bash | for f in a b; do echo $f; done
+Bash | if true; then echo ok; fi
+Bash | timeout 30 make test
+Bash | nohup make serve
+Bash | git commit -m "then run pulumi up"
+Bash | npm dist-tag ls pkg
+Bash | npm view pkg
+Bash | npm run publish
+Bash | yarn install
+Bash | yarn build
+Bash | pnpm -r build
+Bash | pnpm install
+Bash | docker build -t img:t .
+Bash | docker buildx build -t img:t .
+Bash | docker buildx build --load -t img:t .
+Bash | docker buildx build -t img:t -o type=local,dest=out .
+Bash | docker buildx imagetools inspect img:t
+Bash | docker image ls
+Bash | docker image pull img:t
+Bash | docker pull img:t
+Bash | docker compose up
+Bash | docker compose build
+Bash | docker manifest inspect img:t
+Bash | podman build -t img .
+Bash | podman pull img
+Bash | crane manifest img
+Bash | crane ls reg/img
+Bash | skopeo copy docker://a dir:/tmp/x
+Bash | skopeo inspect docker://a
+Bash | helm install x chart
+Bash | helm template x chart
+Bash | helm pull chart
+Bash | helm repo add x https://example.test
+Bash | uv sync
+Bash | uv pip install x
+Bash | uv run pytest
+Bash | rsync -av a/ b/
+Bash | rsync -a --exclude=a:b src/ dst/
+Bash | rsync -av src/ /tmp/dst/
+Bash | echo "host:/b"
+Bash | gh auth status --hostname github.com
+Bash | git config --global user.name "x"
+Bash | git config --global user.email x@example.test
+Bash | git config --global --get user.name
+Bash | git config --global --list
+Bash | .venv/bin/ansible-playbook probe/e.yml
+Bash | /opt/x/.venv/bin/ansible-playbook -i hosts.ini site.yml
+Bash | ansible-playbook -i localhost, p.yml
+Bash | ansible-playbook -i 'localhost,' p.yml
+Bash | ansible-playbook -i 'host1,' -c community.docker.docker p.yml
+Bash | ansible-playbook -i h, -c docker p.yml
+# Neighbours of the wider start fragment: the same prefixes in front of a read, local runs, plain words.
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git push origin feature
+Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) rtk git status
