@@ -46,6 +46,7 @@ STD-001	.standardsignore	[doc] exemptions are rows in this file only
 STD-002	*	[gate] standards-audit.sh audit_exemptions(): stale .standardsignore rows, plus an inline `standards-allow-next-line` whose next line no longer offends, found via an unfiltered grep_tracked over every git-tracked file — no ratchet_scope_files pattern, so this is not restricted to .standardsignore itself
 STD-003	*	[none] a statement of scope, not tied to any file
 STD-004	*	[none] a rule about rules, not tied to any file
+STD-005	*	[gate] tools/ts/src/inlineExemptionGate.ts: reads only the lines a branch adds, from the merge base with origin/main
 
 ## TypeScript — tsconfig.md, tools/check-tsconfig.sh
 TS-1	tsconfig.json;*/tsconfig.json;tsconfig.*.json;*/tsconfig.*.json	[gate] check-tsconfig.sh: ratchet_scope_files '(^|/)tsconfig(\.[a-z]+)?\.json$'

@@ -5,6 +5,8 @@ export interface FakeGitClientState {
   files?: readonly string[] | undefined;
   mergeBases?: Readonly<Record<string, string>> | undefined;
   diffs?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** Patch text by base commit; a base with no entry is unreadable, as git failing would be. */
+  patches?: Readonly<Record<string, string>> | undefined;
   headShortSha?: string | undefined;
 }
 
@@ -34,6 +36,10 @@ export class FakeGitClient implements GitClient {
 
   diffNameOnly(_cwd: string, range: string): readonly string[] {
     return this.state.diffs?.[range] ?? [];
+  }
+
+  diffPatch(_cwd: string, base: string): string | undefined {
+    return this.state.patches?.[base];
   }
 
   headShortSha(): string {

@@ -22,9 +22,11 @@ import { DockerImageGate } from './dockerImageGate.ts';
 import { DownloadChecksumGate } from './downloadChecksumGate.ts';
 import { EslintGate } from './eslintGate.ts';
 import type { FileSystemPort } from './fileSystemPort.ts';
+import type { GitClient } from './gitClient.ts';
 import type { Gate } from './gate.ts';
 import { HardenedBaseGate } from './hardenedBaseGate.ts';
 import { HealthcheckGate } from './healthcheckGate.ts';
+import { InlineExemptionGate } from './inlineExemptionGate.ts';
 import { ImageScanExemptionGate } from './imageScanExemptionGate.ts';
 import { IssueTargetGate } from './issueTargetGate.ts';
 import { LintCoverageGate } from './lintCoverageGate.ts';
@@ -44,7 +46,8 @@ export function buildAdvisoryGates(
   ratchet: Ratchet,
   fs: FileSystemPort,
   processRunner: ProcessRunner,
-  toolsRoot: string
+  toolsRoot: string,
+  git: GitClient
 ): readonly Gate[] {
   return [
     new BashGate(
@@ -86,5 +89,6 @@ export function buildAdvisoryGates(
     new AnsibleToolchainGate(ratchet, fs, toolsRoot),
     new AnsibleLintGate(ratchet, fs, toolsRoot),
     new ShellPlaceholderGate(ratchet, fs),
+    new InlineExemptionGate(ratchet, git),
   ];
 }
