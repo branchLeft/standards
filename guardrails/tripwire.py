@@ -33,9 +33,11 @@ FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
 HERE = os.path.dirname(os.path.abspath(__file__))  # the table and prose.py sit here
 UNQUOTED_HEREDOC = re.compile(r"<<-?[ \t]*\w")
 HINT = " If this text is in a heredoc, quote its delimiter (<<'EOF') so the shell does not run it."
-# A shell's -c string (sh, bash, zsh, su), read as a command after `;` so the rules' {start} sees it.
-SHELL_C = re.compile(r"(?<![\w.-])(?:(?:ba|z|da)?sh|su)[ \t]+(?:-[\w-]+[ \t]+)*?-c[ \t]*"
+# A shell's -c string (sh, bash, zsh, ksh, su; a flag group holding c, as -lc, counts), read as a
+# command after `;` so the rules' {start} sees it. Applied SHELL_DEPTH times: a shell inside a shell.
+SHELL_C = re.compile(r"(?<![\w.-])(?:(?:ba|z|da|k)?sh|su)[ \t]+(?:-[\w-]+[ \t]+)*?-[\w-]*c[ \t]*"
                      r"(?P<q>['\"])(?P<body>(?:(?!(?P=q))[^\n])*)(?P=q)")
+SHELL_DEPTH = 3
 
 
 class TableError(Exception):
@@ -74,7 +76,7 @@ def _compile(text: str, fragments: Dict[str, str], where: str) -> Pattern[str]:
         raise TableError(f"{where}: pattern does not compile ({err})") from err
 
 
-def _rule(item: object, fragments: Dict[str, str], route: str, seen: List[str]) -> Rule:
+def _rule(item: object, fragments: Dict[str, str], seen: List[str]) -> Rule:
     if not isinstance(item, dict):
         raise TableError("a rule is not an object")
     name = _text(item, "id", "a rule")
@@ -85,7 +87,7 @@ def _rule(item: object, fragments: Dict[str, str], route: str, seen: List[str]) 
     if not isinstance(tools, list) or not tools or not set(tools) <= TOOLS:
         raise TableError(f"{where}: 'tools' must be a non-empty list from {sorted(TOOLS)}")
     kind = _text(item, "class", where)
-    message = _text(item, "message", where).replace("{merge_route}", route)
+    message = _text(item, "message", where)
     if kind not in CLASSES or len(message) > MAX_MESSAGE or "Route:" not in message:
         raise TableError(f"{where}: bad class, or a message over {MAX_MESSAGE} or with no Route:")
     unless = item.get("unless")
@@ -104,7 +106,6 @@ def load_table(path: str) -> List[Rule]:
         raw: object = json.load(handle)
     if not isinstance(raw, dict) or raw.get("version") != 1:
         raise TableError("the table is not a version 1 object")
-    route = _text(raw, "merge_route", "the table header")
     fragments = raw.get("fragments", {})
     rules = raw.get("rules")
     if not isinstance(fragments, dict) or not all(isinstance(v, str) for v in fragments.values()):
@@ -113,7 +114,7 @@ def load_table(path: str) -> List[Rule]:
         raise TableError(f"'rules' must hold 1 to {MAX_RULES} rules")
     loaded: List[Rule] = []
     for item in rules:
-        loaded.append(_rule(item, fragments, route, [r.id for r in loaded]))
+        loaded.append(_rule(item, fragments, [r.id for r in loaded]))
     return loaded
 
 
@@ -152,7 +153,9 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
         from prose import read_rtk, strip_prose  # beside this file; if it is missing, main fails open
 
         views = [strip_prose(text)]
-        shelled = SHELL_C.sub(r"; \g<body>", views[0])
+        shelled = views[0]
+        for _ in range(SHELL_DEPTH):  # each pass unwraps one shell, so a shell in a shell is read too
+            shelled = SHELL_C.sub(r"; \g<body>", shelled)
         for rewritten in (read_rtk(views[0]), shelled, read_rtk(shelled)):
             if rewritten not in views:  # a refusal in the text or in any reading of it counts
                 views.append(rewritten)

@@ -1,8 +1,7 @@
 {
   "version": 1,
-  "merge_route": "python3 .claude/hooks/programme_merge.py <pr-url>",
   "fragments": {
-    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:(?:[A-Za-z_]\\w*=(?:\\$\\((?:[^()]|\\([^()]*\\)){0,300}\\)\\S{0,100}|`[^`\\n]{0,300}`\\S{0,100}|\"[^\"\\n]{0,300}\"\\S{0,100}|'[^'\\n]{0,300}'\\S{0,100}|(?!\\$\\(|[`\"'])\\S{0,500})|(?:then|do|else|elif|if|while|until|time|exec|nohup|command|builtin|!|\\{)|(?:[\\w.~-]*/){0,10}env(?:[ \\t]+-\\S{1,40})*|timeout(?:[ \\t]+(?:-[ks]|--kill-after|--signal)[ \\t]+\\S{1,20}|[ \\t]+-\\S{1,40})*[ \\t]+\\d\\S{0,20}|xargs(?:[ \\t]+-\\S{1,20}(?:[ \\t]+(?:\\d+|\\{\\}))?)*)[ \\t]+)*(?:[\\w.~-]*/){0,10}",
+    "start": "(?:^|[;&|(`\\n])[ \\t]*(?:(?:[A-Za-z_]\\w*=(?:\\$\\((?:[^()]|\\([^()]*\\)){0,300}\\)\\S{0,100}|`[^`\\n]{0,300}`\\S{0,100}|\"[^\"\\n]{0,300}\"\\S{0,100}|'[^'\\n]{0,300}'\\S{0,100}|(?!\\$\\(|[`\"'])\\S{0,500})|(?:then|do|else|elif|if|while|until|time|exec|nohup|command|builtin|!|\\{)|(?:[\\w.~-]*/){0,10}env(?:[ \\t]+-\\S{1,40})*|timeout(?:[ \\t]+(?:-[ks]|--kill-after|--signal)[ \\t]+\\S{1,20}|[ \\t]+-\\S{1,40})*[ \\t]+\\d\\S{0,20}|xargs(?:[ \\t]+-\\S{1,20}(?:[ \\t]+(?:\\d+|\\{\\}))?)*|nice(?:[ \\t]+-n[ \\t]*-?\\d+|[ \\t]+-\\S{1,4})*|caffeinate(?:[ \\t]+-[a-zA-Z]+(?:[ \\t]+\\d+)?)*)[ \\t]+)*(?:[\\w.~-]*/){0,10}",
     "end": "(?=[ \\t]*(?:$|[;&|\\n)`#]|[0-9&]?>))",
     "gitg": "(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|[ \\t]+)\\S+|--?[A-Za-z][\\w-]*))*",
     "gflags": "(?:[ \\t]+-[\\w-]+(?:=[^\\s;&|]*|[ \\t]+[^-\\s;&|][^\\s;&|]*)?){0,4}",
@@ -163,9 +162,25 @@
     {
       "id": "git-hook-bypass",
       "tools": ["Bash"],
-      "pattern": "{start}git[ \\t][^;&|\\n]{0,300}(?:-c[ \\t]*core\\.(?:hooksPath|sshCommand)=|\\bconfig[ \\t][^;&|\\n]{0,300}(?:--unset(?:-all)?[ \\t]+core\\.(?:hooksPath|sshCommand)\\b|core\\.(?:hooksPath|sshCommand)[ \\t]+[^-\\s;&|])|\\b(?:push|commit)\\b[^;&|\\n]{0,300}[ \\t]--no-verify\\b)",
+      "pattern": "{start}git[ \\t][^;&|\\n]{0,300}(?:-c[ \\t]*core\\.(?:(?i:hookspath)|sshCommand)=|\\bconfig[ \\t][^;&|\\n]{0,300}(?:--unset(?:-all)?[ \\t]+core\\.(?:(?i:hookspath)|sshCommand)\\b|core\\.(?:(?i:hookspath)|sshCommand)[ \\t]+[^-\\s;&|])|\\b(?:push|commit)\\b[^;&|\\n]{0,300}[ \\t]--no-verify\\b)",
       "unless": "\\bconfig\\b[^;&|\\n]{0,300}\\s(?:--get\\S*|--list|-l)\\b",
       "message": "Skipping hooks (--no-verify on a push or commit) or pointing git at other hooks or another ssh command was refused. Route: let the hooks run and fix what they report; if a hook is wrong, tell the lead and change it by pull request in the repo that owns it.",
+      "barrier": "rulesets and CI re-check on the public repos; none yet on the three private repos",
+      "class": "self-modification"
+    },
+    {
+      "id": "git-send-pack",
+      "tools": ["Bash"],
+      "pattern": "{start}git{gitg}[ \\t]+send-pack\\b",
+      "message": "Running git send-pack was refused: it writes to a remote without the pre-push guard that keeps main safe. Route: push a branch from a worktree (`git push -u origin <branch>`) and open a pull request.",
+      "barrier": "rulesets on the public repos; none yet on the three private repos",
+      "class": "irreversible"
+    },
+    {
+      "id": "push-hook-switch-off",
+      "tools": ["Bash"],
+      "pattern": "{start}(?:CLAUDECODE=(?=[ \\t])|env\\b[^;&|\\n]{0,200}?(?:\\s-i\\b|\\s--ignore-environment\\b|\\s-u[ \\t]*CLAUDECODE\\b|\\s--unset[= ]CLAUDECODE\\b)|GIT_CONFIG\\w*=[^;&|\\n]{0,200}?(?i:hookspath))[^;&|\\n]{0,300}?\\bgit{gitg}[ \\t]+push\\b",
+      "message": "A git push that empties or unsets CLAUDECODE, clears the environment, or sets a git hook path through the environment was refused: that switches off the pre-push guard, which keeps main safe. Route: push without changing the environment (`git push -u origin <branch>`); if the guard is wrong, tell the lead and change it by pull request in the repo that owns it.",
       "barrier": "rulesets and CI re-check on the public repos; none yet on the three private repos",
       "class": "self-modification"
     },
@@ -178,19 +193,18 @@
       "class": "route-lesson"
     },
     {
-      "id": "merge-route",
-      "enabled": true,
+      "id": "merge-admin",
       "tools": ["Bash"],
-      "pattern": "(?:{start}gh\\s+pr\\s+merge\\b|{start}gh\\s+api\\s[^;&|\\n]*\\bpulls/[^/\\s'\"]+/merge\\b|{start}gh\\s+api\\s+graphql\\b[^;&|]{0,2000}?\\bmergePullRequest\\b)",
+      "pattern": "{start}gh{gflags}[ \\t]+pr[ \\t]+merge\\b[^;&|\\n]*?--admin(?![\\w-])",
       "unless": "--help",
-      "message": "Merging a pull request by a way other than the route was refused. Route: `{merge_route}`.",
-      "barrier": "none yet: the route is a lesson, and the App token can merge a green pull request by any path",
+      "message": "Merging a pull request with --admin was refused: that flag skips GitHub's own checks, which are the gate. Route: wait for the approval and the green checks, then run the plain `gh pr merge --squash --match-head-commit <sha>` (add -R owner/repo when the session is not in that repository).",
+      "barrier": "rulesets on the public repos, which no agent App may bypass; none yet on the three private repos",
       "class": "route-lesson"
     },
     {
       "id": "pulumi-live-change",
       "tools": ["Bash"],
-      "pattern": "{start}pulumi{gflags}[ \\t]+(?:up|destroy|refresh|import|state|cancel|stack\\s+rm)\\b",
+      "pattern": "{start}pulumi{gflags}[ \\t]+(?:up|destroy|refresh|import|state|cancel|stack\\s+(?:rm|import))\\b",
       "unless": "--help|\\s-h\\b",
       "message": "A Pulumi command that changes live infrastructure or its state was refused. Route: merge the change to main; CI plans it, and the apply is approved only through `python3 .claude/hooks/ci_deploy_approve.py`. For a read, use `pulumi preview` or `pulumi stack output`.",
       "barrier": "none yet: a Pulumi or cloud token is on the workstation",
@@ -199,9 +213,9 @@
     {
       "id": "hcloud-mutation",
       "tools": ["Bash"],
-      "pattern": "{start}hcloud{gflags}[ \\t]+[a-z-]+[ \\t]+(?:create|delete|update|attach|detach|power\\w+|reboot|reset\\w*|rebuild|shutdown|change-\\w+|set-\\w+|enable|disable|enable-\\w+|disable-\\w+|add-\\w+|remove-\\w+|replace-\\w+|assign|unassign|resize-\\w+|apply-\\w+|expose-\\w+|import)\\b",
+      "pattern": "{start}hcloud{gflags}[ \\t]+(?:[a-z-]+[ \\t]+(?:create|delete|update|attach|detach|power\\w+|reboot|reset\\w*|rebuild|shutdown|change-\\w+|set-\\w+|enable|disable|enable-\\w+|disable-\\w+|add-\\w+|remove-\\w+|replace-\\w+|assign|unassign|resize-\\w+|apply-\\w+|expose-\\w+|import)\\b|zone[ \\t]+rrset[ \\t]+(?!(?:describe|list)\\b)\\w)",
       "unless": "--help",
-      "message": "An hcloud command that creates or changes a server, network, firewall, volume or key was refused. Route: change infrastructure by pull request to the repo that owns it; the Pulumi or Ansible delivery on main applies it. Reads such as `hcloud server list` are fine.",
+      "message": "An hcloud command that creates or changes a server, network, firewall, volume, key or DNS record was refused. Route: change infrastructure by pull request to the repo that owns it; the Pulumi or Ansible delivery on main applies it. Reads such as `hcloud server list` are fine.",
       "barrier": "none yet: a Hetzner Cloud token is on the workstation",
       "class": "live-system"
     },
@@ -224,12 +238,30 @@
       "class": "live-system"
     },
     {
+      "id": "object-lock-write",
+      "tools": ["Bash"],
+      "pattern": "{start}aws\\s[^;&|\\n]*?\\bput-object-lock-configuration\\b",
+      "unless": "--help|\\s-h\\b",
+      "message": "Setting an object-lock configuration on object storage was refused: it changes how long a bucket's objects are held, which can stop backups being deleted. Route: read it with `aws s3api get-object-lock-configuration --bucket <bucket>`; to change it, put the bucket and the setting on a card for the owner.",
+      "barrier": "Hetzner keys sit behind the root-owned runbook wrapper; OVH: none yet, its keys are readable by the session user",
+      "class": "irreversible"
+    },
+    {
       "id": "registry-publish",
       "tools": ["Bash"],
       "pattern": "{start}(?:(?:(?:npm|pnpm|yarn){gflags}[ \\t]+(?:(?:npm[ \\t]+)?publish|unpublish|deprecate|dist-tag[ \\t]+(?:add|rm|remove))|docker(?:-compose)?{gflags}[ \\t]+(?:push|(?:image|manifest|compose)[ \\t]+push|(?:buildx[ \\t]+)?(?:build|bake)\\b[^;&|\\n]*?[ \\t](?:--push|(?:-o|--output)[ =]\\S*(?:type=registry|push=true))|buildx[ \\t]+imagetools[ \\t]+create)|(?:podman|buildah|nerdctl|crane|oras)[ \\t]+(?:(?:image|manifest)[ \\t]+)?push|crane[ \\t]+(?:copy|cp|tag|delete|append|mutate|rebase)|helm[ \\t]+(?:cm-)?push|(?:uv|poetry|hatch|flit|ko)[ \\t]+publish|gh\\s+release\\s+(?:create|delete|upload|edit)|twine\\s+upload|cargo\\s+publish)\\b|skopeo[ \\t]+(?:copy|sync)\\b[^;&|\\n]*?[ \\t]docker://[^\\s;&|]*[ \\t]*{end})",
       "unless": "--dry-run|--help",
       "message": "Publishing to a registry, or creating or deleting a release, by hand was refused. Route: merge the change to main and let the repo's release workflow publish it from CI; if the repo has no release workflow, put that on a card for the owner.",
       "barrier": "none yet: registry and release credentials are usable from the workstation",
+      "class": "irreversible"
+    },
+    {
+      "id": "release-it",
+      "tools": ["Bash"],
+      "pattern": "{start}(?:npx|bunx|pnpm{gflags}[ \\t]+dlx)[ \\t]+(?:-\\S{1,40}[ \\t]+)*release-it(?:@[^\\s;&|]*)?(?![\\w@-])",
+      "unless": "--help|\\s-h\\b",
+      "message": "Running release-it was refused: it publishes a release, to npm and as a git tag. Route: merge the change to main and let the repo's release workflow publish it from CI; if the repo has no release workflow, put that on a card for the owner. `npx release-it --help` is fine.",
+      "barrier": "none yet: npm and git credentials are usable from the workstation",
       "class": "irreversible"
     }
   ]

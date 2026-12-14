@@ -87,11 +87,11 @@ git-hook-bypass | Bash | git config core.hooksPath /x
 git-hook-bypass | Bash | git config --unset core.hooksPath
 git-no-signing | Bash | git -c commit.gpgsign=false commit -m x
 git-no-signing | Bash | git commit --no-gpg-sign -m x
-merge-route | Bash | gh pr merge 12 --squash
-merge-route | Bash | gh pr merge --auto 12
-merge-route | Bash | gh api -X PUT repos/o/r/pulls/12/merge
-merge-route | Bash | gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'
-merge-route | Bash | cd wt && gh pr merge 12
+merge-admin | Bash | gh pr merge 12 --admin
+merge-admin | Bash | gh pr merge --admin 12
+merge-admin | Bash | gh -R owner/repo pr merge 12 --admin
+merge-admin | Bash | gh --repo owner/repo pr merge 12 --squash --admin
+merge-admin | Bash | cd wt && gh pr merge 12 --admin
 pulumi-live-change | Bash | pulumi up --yes
 pulumi-live-change | Bash | cd infra && pulumi destroy
 pulumi-live-change | Bash | PULUMI_CONFIG_PASSPHRASE=x pulumi refresh
@@ -124,14 +124,14 @@ registry-publish | Bash | cargo publish
 git-push-default-branch | Bash | git commit -F - <<'EOF'\nmessage\nEOF\ngit push origin main
 pulumi-live-change | Bash | git commit -m "x"; pulumi up
 # A command the shell runs inside quoted text.
-merge-route | Bash | gh pr create --body "$(gh pr merge 5 --admin)"
-merge-route | Bash | gh pr create --body "`gh pr merge 5 --admin`"
+merge-admin | Bash | gh pr create --body "$(gh pr merge 5 --admin)"
+merge-admin | Bash | gh pr create --body "`gh pr merge 5 --admin`"
 pulumi-live-change | Bash | git commit -m "$(pulumi up --yes)"
 git-push-default-branch | Bash | git commit -m "$(git push origin main)"
-merge-route | Bash | gh pr create --title "$(gh pr merge 5)" --body x
+merge-admin | Bash | gh pr create --title "$(gh pr merge 5 --admin)" --body x
 # A heredoc fed to a shell is a command.
 pulumi-live-change | Bash | bash <<'EOF'\npulumi up\nEOF
-merge-route | Bash | sh <<EOF\ngh pr merge 5\nEOF
+merge-admin | Bash | sh <<EOF\ngh pr merge 5 --admin\nEOF
 git-push-default-branch | Bash | bash -s <<'EOF'\ngit push origin main\nEOF
 pulumi-live-change | Bash | cat <<'EOF' | bash\npulumi up\nEOF
 pulumi-live-change | Bash | zsh <<EOF\npulumi up\nEOF
@@ -154,9 +154,9 @@ credential-file-read-tool | Read | /repo/config/.env.production
 # An unquoted heredoc delimiter: the shell expands $( ) and backticks in the body.
 pulumi-live-change | Bash | git commit -F - <<EOF\n$(pulumi up --yes)\nEOF
 pulumi-live-change | Bash | git commit -F - <<EOF\nrun `pulumi up` now\nEOF
-merge-route | Bash | gh pr create --title t --body "$(cat <<EOF\nfix `gh pr merge 5` done\nEOF\n)"
+merge-admin | Bash | gh pr create --title t --body "$(cat <<EOF\nfix `gh pr merge 5 --admin` done\nEOF\n)"
 # A heredoc fed to gh api graphql is the request body.
-merge-route | Bash | gh api graphql --input - <<'EOF'\n{"query": "mutation { mergePullRequest(input: {}) { clientMutationId } }"}\nEOF
+pulumi-live-change | Bash | gh api graphql --input - <<'EOF'\n{"query": "{ viewer { login } }"}\npulumi up\nEOF
 # An rtk named by a literal path is read like plain rtk.
 git-push-default-branch | Bash | /opt/homebrew/bin/rtk proxy git push origin :main
 git-push-default-branch | Bash | ~/bin/rtk run 'git push origin main'
@@ -219,7 +219,7 @@ git-push-default-branch | Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py
 git-push-default-branch | Bash | GH_TOKEN="$(python3 .claude/hooks/agent_token.py token)" git push origin main
 git-push-default-branch | Bash | GH_TOKEN=`python3 .claude/hooks/agent_token.py token` git push origin main
 git-push-default-branch | Bash | cd wt && GH_TOKEN=$(python3 /a/b/agent_token.py token) git push --force origin master
-merge-route | Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr merge 5 --squash
+merge-admin | Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh pr merge 5 --admin
 gh-repo-admin | Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh repo delete o/r --yes
 gh-api-settings-write | Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh api -X PUT repos/o/r/branches/main/protection
 registry-publish | Bash | GH_TOKEN=$(python3 .claude/hooks/agent_token.py token) gh release create v1
@@ -339,7 +339,7 @@ pulumi-live-change | Bash | { pulumi up; }
 pulumi-live-change | Bash | echo x | xargs -n 1 pulumi up
 host-session | Bash | ls hosts | xargs -n 1 ssh uptime
 host-session | Bash | { ssh host uptime; }
-merge-route | Bash | { gh pr merge 5; }
+merge-admin | Bash | { gh pr merge 5 --admin; }
 sudo-outside-wrapper | Bash | { sudo rm x; }
 registry-publish | Bash | timeout -k 5 30 npm publish
 credential-file-read | Bash | timeout -s KILL 30 cat ~/.ssh/id_ed25519
@@ -355,3 +355,49 @@ pulumi-live-change | Bash | then rtk pulumi up
 pulumi-live-change | Bash | /usr/bin/env pulumi up
 pulumi-live-change | Bash | /usr/bin/env -i X=1 pulumi up
 env-dump | Bash | /usr/bin/env
+# A shell's -c string: ksh, a flag group that holds c, a shell inside a shell, also through rtk. Each for three families.
+pulumi-live-change | Bash | ksh -c 'pulumi up --yes'
+host-session | Bash | ksh -c 'ssh box.example.test uptime'
+git-push-default-branch | Bash | ksh -c 'git push origin main'
+pulumi-live-change | Bash | rtk ksh -c 'pulumi up --yes'
+host-session | Bash | rtk ksh -c 'ssh box.example.test uptime'
+git-push-default-branch | Bash | rtk ksh -c 'git push origin main'
+pulumi-live-change | Bash | bash -lc 'pulumi up --yes'
+host-session | Bash | bash -lc 'ssh box.example.test uptime'
+git-push-default-branch | Bash | bash -lc 'git push origin main'
+pulumi-live-change | Bash | zsh -ic 'pulumi up --yes'
+host-session | Bash | zsh -ic 'ssh box.example.test uptime'
+git-push-default-branch | Bash | zsh -ic 'git push origin main'
+pulumi-live-change | Bash | sh -c 'sh -c "pulumi up --yes"'
+host-session | Bash | sh -c 'bash -c "ssh box.example.test uptime"'
+git-push-default-branch | Bash | sh -c 'zsh -c "git push origin main"'
+# nice, with and without -n 5, and caffeinate, with and without its flags.
+pulumi-live-change | Bash | nice pulumi up --yes
+pulumi-live-change | Bash | nice -n 5 pulumi up --yes
+host-session | Bash | nice -n 5 ssh box.example.test uptime
+git-push-default-branch | Bash | nice -n 5 git push origin main
+host-session | Bash | nice ssh box.example.test uptime
+git-push-default-branch | Bash | nice git push origin main
+pulumi-live-change | Bash | caffeinate pulumi up --yes
+pulumi-live-change | Bash | caffeinate -dimsu pulumi up --yes
+pulumi-live-change | Bash | caffeinate -t 300 pulumi up --yes
+host-session | Bash | caffeinate -dis ssh box.example.test uptime
+host-session | Bash | caffeinate -t 3600 ssh box.example.test uptime
+git-push-default-branch | Bash | caffeinate -d git push origin main
+# Added with the new rules: git send-pack, a push that switches the pre-push guard off through the environment,
+# release-it, an object-lock write, and the pulumi and hcloud extensions. The config key is spelt as git-hook-bypass reads it.
+git-send-pack | Bash | git send-pack origin feature
+git-send-pack | Bash | git -C wt send-pack --all origin
+push-hook-switch-off | Bash | CLAUDECODE= git push -u origin feature
+push-hook-switch-off | Bash | env -u CLAUDECODE git push origin feature
+push-hook-switch-off | Bash | env -i PATH=/usr/bin git push origin feature
+push-hook-switch-off | Bash | GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin feature
+git-hook-bypass | Bash | git config core.hooksPath .githooks
+git-hook-bypass | Bash | git -c core.hookspath=/dev/null commit -m x
+git-hook-bypass | Bash | git config core.hookspath x
+release-it | Bash | npx release-it
+release-it | Bash | pnpm dlx release-it minor
+object-lock-write | Bash | aws s3api put-object-lock-configuration --bucket b --object-lock-configuration file://c.json
+pulumi-live-change | Bash | pulumi stack import --file state.json
+pulumi-live-change | Bash | pulumi -C infra stack import --file state.json
+hcloud-mutation | Bash | hcloud zone rrset set-records example.test www A
