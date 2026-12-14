@@ -25,5 +25,5 @@ jobs:
       repos: 'branchLeft/standards,branchLeft/shared-infra,branchLeft/website,branchLeft/components,branchLeft/ghost-platform,branchLeft/ghost-platform-tenant-template,branchLeft/ghost-tenant-blog,branchLeft/github-workflows,branchLeft/control-plane,branchLeft/content-safety,branchLeft/publicpress-website'
       owner-logins: 'Rob-branchLeft,RobMurray98'
       owner-ids: '311375434,20224212'
-      deploy-workflows: '{"branchLeft/shared-infra": ["ci.yml", "ansible-delivery.yml", "tenants-preview.yml", "tenants-state-rewrap.yml", "ovh-copy2-probe.yml"], "branchLeft/ghost-platform": ["infra-hosts-ci.yml", "infra-demo-host-ci.yml", "release-record.yml", "mollie-test-charge.yml"]}'
-      gated-environments: '{"branchLeft/shared-infra": ["ansible-hosts", "control-plane-step", "ovh-copy2-probe", "production", "production-dns", "production-free", "production-mail"], "branchLeft/ghost-platform": ["production", "production-demo-host", "production-free", "tenant-provisioning"]}'
+      deploy-workflows: '{"branchLeft/shared-infra": ["ci.yml", "release.yml", "tenants-preview.yml", "tenants-state-rewrap.yml", "ovh-copy2-probe.yml"], "branchLeft/ghost-platform": ["infra-hosts-ci.yml", "infra-demo-host-ci.yml", "release-record.yml", "mollie-test-charge.yml"]}'
+      gated-environments: '{"branchLeft/shared-infra": ["control-plane-step", "ovh-copy2-probe", "production", "production-dns", "production-free", "production-mail", "release-approval"], "branchLeft/ghost-platform": ["production", "production-demo-host", "production-free", "tenant-provisioning"]}'
