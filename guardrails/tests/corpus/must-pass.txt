@@ -436,3 +436,4 @@ Bash | pulumi stack export --file state.json
 Bash | pulumi stack import --help
 Bash | hcloud zone rrset list example.test
 Bash | hcloud zone rrset describe example.test www A
+Bash | git config --get core.HooksPath

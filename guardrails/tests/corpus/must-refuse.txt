@@ -393,6 +393,8 @@ push-hook-switch-off | Bash | env -u CLAUDECODE git push origin feature
 push-hook-switch-off | Bash | env -i PATH=/usr/bin git push origin feature
 push-hook-switch-off | Bash | GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin feature
 git-hook-bypass | Bash | git config core.hooksPath .githooks
+git-hook-bypass | Bash | git -c core.hookspath=/dev/null commit -m x
+git-hook-bypass | Bash | git config core.hookspath x
 release-it | Bash | npx release-it
 release-it | Bash | pnpm dlx release-it minor
 object-lock-write | Bash | aws s3api put-object-lock-configuration --bucket b --object-lock-configuration file://c.json

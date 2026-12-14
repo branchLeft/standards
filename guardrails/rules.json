@@ -162,7 +162,7 @@
     {
       "id": "git-hook-bypass",
       "tools": ["Bash"],
-      "pattern": "{start}git[ \\t][^;&|\\n]{0,300}(?:-c[ \\t]*core\\.(?:hooksPath|sshCommand)=|\\bconfig[ \\t][^;&|\\n]{0,300}(?:--unset(?:-all)?[ \\t]+core\\.(?:hooksPath|sshCommand)\\b|core\\.(?:hooksPath|sshCommand)[ \\t]+[^-\\s;&|])|\\b(?:push|commit)\\b[^;&|\\n]{0,300}[ \\t]--no-verify\\b)",
+      "pattern": "{start}git[ \\t][^;&|\\n]{0,300}(?:-c[ \\t]*core\\.(?:(?i:hookspath)|sshCommand)=|\\bconfig[ \\t][^;&|\\n]{0,300}(?:--unset(?:-all)?[ \\t]+core\\.(?:(?i:hookspath)|sshCommand)\\b|core\\.(?:(?i:hookspath)|sshCommand)[ \\t]+[^-\\s;&|])|\\b(?:push|commit)\\b[^;&|\\n]{0,300}[ \\t]--no-verify\\b)",
       "unless": "\\bconfig\\b[^;&|\\n]{0,300}\\s(?:--get\\S*|--list|-l)\\b",
       "message": "Skipping hooks (--no-verify on a push or commit) or pointing git at other hooks or another ssh command was refused. Route: let the hooks run and fix what they report; if a hook is wrong, tell the lead and change it by pull request in the repo that owns it.",
       "barrier": "rulesets and CI re-check on the public repos; none yet on the three private repos",
