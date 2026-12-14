@@ -42,7 +42,7 @@ A rule is one object in `rules.json`:
 | `message`     | What was refused in one sentence, then `Route:` and the concrete command or step. Under 400 characters.                                                     |
 | `barrier`     | The real barrier behind the rule, or `none yet: <what makes it possible>`.                                                                                  |
 | `class`       | One of `route-lesson`, `irreversible`, `live-system`, `secret`, `self-modification`.                                                                        |
-| `enabled`     | Optional, default true. Set false to switch a rule off without deleting it.                               |
+| `enabled`     | Optional, default true. Set false to switch a rule off without deleting it.                                                                                 |
 | `worktree_ok` | Optional, file tools only. A path inside a linked worktree is not refused.                                                                                  |
 
 Anchor a command rule with `{start}`. Then add to `tests/test_tripwire.py` a refused example and an allowed near-miss, add the command to `tests/corpus/must-refuse.txt`, and run the tests. The table is validated on load, and the tests fail on a rule with no example.
