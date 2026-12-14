@@ -155,6 +155,7 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("packages/tsconfig/CHANGELOG.md", True, "7 release pull request"),
     Sample("packages/eslint-config/CHANGELOG.md", True, "7 release pull request"),
     Sample(".github/workflows/release.yml", True, "1 opens the release pull request"),
+    Sample("tools/release_commit.py", True, "1 writes the release branch with the App token"),
     # kept: trust roots
     Sample("LICENSE", True, "3 licence file"),
     Sample("LICENSE-DOCS", True, "3 licence file"),

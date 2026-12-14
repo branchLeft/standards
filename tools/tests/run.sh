@@ -250,10 +250,13 @@ run "check_publish_attests.py self-test (sabotage red, real green)" python3 -I "
 
 # The release workflow opens its pull request with the release App token and
 # nothing else holds it. The self-test is the sabotage: it must see the real
-# workflow green and each of its broken copies red, and each of fifteen rules held by one.
+# workflow green and each of its broken copies red, and each of sixteen rules held by one.
 echo "release wiring:"
 run "release.yml holds the release App token to its wiring" python3 -I "$TOOLS/tests/check_release_wiring.py"
 run "check_release_wiring.py self-test (sabotage red, real green)" python3 -I "$TOOLS/tests/check_release_wiring.py" --self-test
+# The release commit is made through the API, so GitHub signs it. These tests
+# hold that an unverified commit leaves the release branch as it was.
+run "release_commit.py unit tests" python3 -m unittest discover -s "$TOOLS/tests" -p "test_release_commit.py"
 
 echo "docs:"
 run "clause index agrees"  bash "$TOOLS/check-clause-index.sh"
