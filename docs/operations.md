@@ -28,7 +28,7 @@ Deploys run the new version beside the old and then switch traffic (blue/green) 
 
 ## OPS-4 — backups are proven by restoring them
 
-Every stateful service has automated backups and an automated restore, and a CI drill restores a backup onto a throwaway host weekly and whenever backup or restore logic changes, checking the data itself and not just that the service started.
+Every stateful service has automated backups and an automated restore, and a CI drill restores a backup onto a throwaway host weekly and whenever backup or restore logic changes, the throwaway host receiving the backup key only as ciphertext encrypted to its own age public key (`CRED-2`), checking the data itself and not just that the service started.
 
 **Why:** an untested backup is a hope, and a service can start happily on an empty database.
 

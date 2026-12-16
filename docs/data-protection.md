@@ -4,7 +4,7 @@ Personal data is any data about an identifiable living person, and it sits in ac
 
 ## DP-1 — a key scoped to one entity is what makes erasure reach backups
 
-Every durable store of personal data is encrypted with a key scoped to the narrowest entity that store can carry, so destroying that key erases the entity's data in every copy (live, backups, off-site) without touching backup media, with exactly one key opening the data: a second recipient, a dual-encrypted copy or a plaintext export is a second decryption path and defeats it.
+Every durable store of personal data is encrypted with a key scoped to the narrowest entity that store can carry, so destroying that key erases the entity's data in every copy (live, backups, off-site) without touching backup media, with exactly one key opening the data: a second recipient, a dual-encrypted copy or a plaintext export is a second decryption path and defeats it, except an escrow copy that `DP-3` enumerates and destroys with the key; a key encrypted to its one host's age public key is one recipient.
 
 **Why:** without it the only honest erasure answer is "when the oldest backup holding it expires", and shortening that trades recoverability for compliance when key-scoping gives both.
 
@@ -20,7 +20,7 @@ Where a store cannot be keyed (upstream software not forked, an interleaved log 
 
 ## DP-3 — a key's escrow copies are enumerated, and destruction is logged
 
-Every entity key has a recorded origin (a cryptographically secure random source at provisioning, never derived from anything guessable), an enumeration of every copy that exists (escrow entry, offline backup, migration copy) and a destruction procedure that destroys all of them, with the destruction logged in a register before the key is destroyed.
+Every entity key has a recorded origin (a cryptographically secure random source at provisioning, never derived from anything guessable), an enumeration of every copy that exists (escrow entry, offline backup, migration copy, ciphertext held as a GitHub environment secret, and the manual password-manager export) and a destruction procedure that destroys all of them, with the destruction logged in a register before the key is destroyed.
 
 **Why:** a destruction that misses one copy looks like success until someone recovers data that was supposed to be gone, and logging first makes the record a precondition of the act.
 
