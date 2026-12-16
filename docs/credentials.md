@@ -12,19 +12,19 @@ The platform owner always has a break-glass path (a by-hand route for emergencie
 
 ## CRED-2 — generated secrets are never seen
 
-A secret that can be generated is generated on the host that uses it when nothing else needs it, or otherwise by CI through the infrastructure code and delivered to its host only as ciphertext encrypted to that host's own age public key and held as a GitHub environment secret, which only the host decrypts; a person never sees its value.
+A secret that can be generated is generated on the host that uses it, and a secret no host can generate is supplied by the owner as ciphertext encrypted to that host's own age public key and held as a GitHub environment secret, which only the host decrypts; a person never sees its value.
 
 **Why:** copy and paste is where secrets leak and where the owner's time goes.
 
 **Check:** review of each new secret in the diff and where its value comes from.
 
-## CRED-3 — only data-protecting secrets are escrowed, by CI or the host
+## CRED-3 — only data-protecting secrets are escrowed, by the host
 
-Only secrets whose loss would destroy data (infrastructure state passphrases, backup encryption keys) are escrowed, by CI or by the host holding the secret when it creates or rotates them, encrypted to the owner's escrow keys (a hardware-backed daily key and an offline paper key) and stored as ciphertext in a private off-site bucket; a copy a host escrows itself is encrypted on that host to the owner's offline age key. The owner also exports that ciphertext into the password manager by hand after each batch of values is written, as an IAC-1 step, and no plaintext copy leaves its host.
+Only secrets whose loss would destroy data (infrastructure state passphrases, backup encryption keys) are escrowed, by the host holding the secret when it creates or rotates them, encrypted to the owner's escrow keys (a hardware-backed daily key and an offline paper key) and stored as ciphertext in a private off-site bucket; a copy a host escrows itself is encrypted on that host to the owner's offline age key. The owner also exports that ciphertext into the password manager by hand after each batch of values is written, as an IAC-1 step, and no plaintext copy leaves its host.
 
 **Why:** anything else is recovered faster and more safely by rotating it.
 
-**Check:** pending; every job or host step creating or rotating a data-protecting secret runs the escrow step.
+**Check:** pending; every host step creating or rotating a data-protecting secret runs the escrow step.
 
 ## CRED-4 — every generated secret rotates
 
@@ -44,7 +44,7 @@ A supplier token that no API can create is split per supplier project, narrowed 
 
 ## CRED-6 — the escrow is drilled
 
-CI files a recurring drill issue to decrypt a test secret with each escrow key, monthly if inexpensive and at least twice a year. CI does not hold the offline age key, so its drill is a manual step the owner runs from the Desk, listed under `IAC-1`.
+CI files a recurring drill issue for each escrow copy, monthly if inexpensive and at least twice a year, and CI never decrypts with an escrow key.
 
 **Why:** an escrow nobody has opened has not been proven to work.
 
