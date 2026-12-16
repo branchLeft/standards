@@ -72,7 +72,7 @@
       "tools": ["Bash"],
       "pattern": "(?:{start}(?:cat|less|more|head|tail|open|cp|base64|xxd|jq|bat|strings|od|hexdump|awk|sed|cut|source)[ \\t][^;&|\\n]*?|{start}python3?[ \\t]+-c[ \\t][^\\n]*?\\bopen\\([^\\n]*?|{start}curl[ \\t][^;&|\\n]*@[^\\s;&|'\"]*|{start}gh[ \\t]+gist[ \\t]+create[ \\t][^;&|\\n]*?){cred}",
       "unless": "\\bcp[ \\t]+\\S*\\.env\\.(?:example|sample|template|test)\\b",
-      "message": "Reading a credential file (private key, token, cloud or registry credential, .env) was refused. Route: you do not need its value; the owner or the runbook wrapper uses it. To learn which keys a .env defines, ask the owner on a card. `python3 .claude/hooks/env_redact.py --self` lists process variable names only. If a secret reached this session, say so the same turn.\nInstead: none — the owner or the runbook wrapper uses the credential; to list a .env's variable names run python3 .claude/hooks/env_redact.py --self",
+      "message": "Reading a credential file (private key, token, cloud or registry credential, .env) was refused. Route: you do not need its value; the owner or the runbook wrapper uses it. To learn which keys a .env defines, ask the owner on a card. `python3 .claude/hooks/env_redact.py --self` lists process variable names only. If a secret reached this session, say so the same turn.\nInstead: none — the owner or the runbook wrapper uses the credential; put the question on a card for the owner",
       "barrier": "none yet: files the session user owns are readable by the session user",
       "class": "secret"
     },
@@ -147,7 +147,7 @@
       "id": "gh-api-default-branch-write",
       "tools": ["Bash"],
       "pattern": "{start}gh\\s+api\\s(?:(?=[^;&|\\n]*(?:-X|--method)[ =]*(?i:PATCH|DELETE))[^;&|\\n]*git/refs/heads/(?:main|master)\\b|(?=[^;&|\\n]*(?:-X|--method)[ =]*(?i:PUT|DELETE))[^;&|\\n]*/contents/[^;&|\\n]*\\sbranch=(?:main|master)\\b)",
-      "message": "Writing the default branch through gh api (moving or deleting its ref, or putting file contents on it) was refused. Route: push a branch from a worktree and open a pull request; the merge route puts it on main.\nInstead: git push -u origin <feature-branch>, then gh pr create",
+      "message": "Writing the default branch through gh api (moving or deleting its ref, or putting file contents on it) was refused. Route: push a branch from a worktree with `python3 .claude/hooks/push_verified.py --sync` and open a pull request; the merge route puts it on main.\nInstead: python3 .claude/hooks/push_verified.py --sync",
       "barrier": "rulesets on the public repos; none yet on the three private repos",
       "class": "irreversible"
     },
@@ -155,7 +155,7 @@
       "id": "git-push-default-branch",
       "tools": ["Bash"],
       "pattern": "{start}git{gitg}[ \\t]+push\\b[^;&|\\n]{0,300}(?:\\s--mirror\\b|[ \\t]['\"]?\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=[\\s;&|)`'\"]|$))",
-      "message": "A push to main or master, or a force, delete or mirror push, was refused. Route: push a branch from a worktree (`git push -u origin <branch>`) and open a pull request; merging goes by the merge route, never by pushing to the default branch.\nInstead: git push -u origin <feature-branch>",
+      "message": "A push to main or master, or a force, delete or mirror push, was refused. Route: push a branch from a worktree with `python3 .claude/hooks/push_verified.py --sync` (signed commits) and open a pull request; merging goes by the merge route, never by pushing to the default branch.\nInstead: python3 .claude/hooks/push_verified.py --sync",
       "barrier": "rulesets on the public repos; none yet on the three private repos",
       "class": "irreversible"
     },
@@ -172,7 +172,7 @@
       "id": "git-send-pack",
       "tools": ["Bash"],
       "pattern": "{start}git{gitg}[ \\t]+send-pack\\b",
-      "message": "Running git send-pack was refused: it writes to a remote without the pre-push guard that keeps main safe. Route: push a branch from a worktree (`git push -u origin <branch>`) and open a pull request.\nInstead: git push -u origin <feature-branch>",
+      "message": "Running git send-pack was refused: it writes to a remote without the pre-push guard that keeps main safe. Route: push a branch from a worktree with `python3 .claude/hooks/push_verified.py --sync` (signed commits) and open a pull request.\nInstead: python3 .claude/hooks/push_verified.py --sync",
       "barrier": "rulesets on the public repos; none yet on the three private repos",
       "class": "irreversible"
     },
@@ -180,7 +180,7 @@
       "id": "push-hook-switch-off",
       "tools": ["Bash"],
       "pattern": "{start}(?:CLAUDECODE=(?=[ \\t])|env\\b[^;&|\\n]{0,200}?(?:\\s-i\\b|\\s--ignore-environment\\b|\\s-u[ \\t]*CLAUDECODE\\b|\\s--unset[= ]CLAUDECODE\\b)|GIT_CONFIG\\w*=[^;&|\\n]{0,200}?(?i:hookspath))[^;&|\\n]{0,300}?\\bgit{gitg}[ \\t]+push\\b",
-      "message": "A git push that empties or unsets CLAUDECODE, clears the environment, or sets a git hook path through the environment was refused: that switches off the pre-push guard, which keeps main safe. Route: push without changing the environment (`git push -u origin <branch>`); if the guard is wrong, tell the lead and change it by pull request in the repo that owns it.\nInstead: git push -u origin <branch>",
+      "message": "A git push that empties or unsets CLAUDECODE, clears the environment, or sets a git hook path through the environment was refused: that switches off the pre-push guard, which keeps main safe. Route: push with `python3 .claude/hooks/push_verified.py --sync`, without changing the environment; if the guard is wrong, tell the lead and change it by pull request in the repo that owns it.\nInstead: python3 .claude/hooks/push_verified.py --sync",
       "barrier": "rulesets and CI re-check on the public repos; none yet on the three private repos",
       "class": "self-modification"
     },
@@ -197,7 +197,7 @@
       "tools": ["Bash"],
       "pattern": "{start}gh{gflags}[ \\t]+pr[ \\t]+merge\\b[^;&|\\n]*?--admin(?![\\w-])",
       "unless": "--help",
-      "message": "Merging a pull request with --admin was refused: that flag skips GitHub's own checks, which are the gate. Route: wait for the approval and the green checks, then run the plain `gh pr merge --squash --match-head-commit <sha>` (add -R owner/repo when the session is not in that repository).\nInstead: gh pr merge <number> --squash --match-head-commit <sha>",
+      "message": "Merging a pull request with --admin was refused: that flag skips GitHub's own checks, which are the gate. Route: wait for the approval and the green checks, then run `python3 .claude/hooks/may.py merge <pr-url>` and run the command it prints.\nInstead: python3 .claude/hooks/may.py merge <pr-url>",
       "barrier": "rulesets on the public repos, which no agent App may bypass; none yet on the three private repos",
       "class": "route-lesson"
     },

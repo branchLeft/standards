@@ -601,7 +601,7 @@ class RuleTable(unittest.TestCase):
     def test_the_refusals_agents_hit_name_the_way_on(self) -> None:
         message = {r.id: r.message for r in self.rules}
         self.assertIn("wait for the approval and the green checks", message["merge-admin"])
-        self.assertIn("gh pr merge --squash --match-head-commit", message["merge-admin"])
+        self.assertIn("may.py merge <pr-url>", message["merge-admin"])
         self.assertNotIn("merge_route", json.loads(TABLE.read_text(encoding="utf-8")))
         self.assertIn("agent_token.py token", message["env-dump"])
         self.assertIn("read -rs", message["env-dump"])
