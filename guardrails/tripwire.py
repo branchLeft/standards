@@ -27,7 +27,7 @@ CLASSES = frozenset({"route-lesson", "irreversible", "live-system", "secret", "s
 FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "Read"})
 TOOLS = FILE_TOOLS | {"Bash"}
 MAX_RULES = 30
-MAX_MESSAGE = 400
+MAX_MESSAGE = 520  # the Route sentence, then the Instead line
 RULE_KEYS = frozenset("id enabled tools pattern unless message barrier class worktree_ok".split())
 FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
 HERE = os.path.dirname(os.path.abspath(__file__))  # the table and prose.py sit here
@@ -172,10 +172,13 @@ def first_match(rules: List[Rule], tool: str, text: str) -> Optional[Rule]:
 
 def deny_output(rule: Rule, text: str) -> str:
     hint = HINT if UNQUOTED_HEREDOC.search(text) else ""
+    body, sep, instead = rule.message.partition("\nInstead: ")  # the Instead line stays last
+    line = f"\nInstead: {instead}" if sep else ""
+    reason = f"{body} (tripwire rule {rule.id}){hint}{line}"
     return json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": f"{rule.message} (tripwire rule {rule.id}){hint}",
+        "permissionDecisionReason": reason,
     }})
 
 

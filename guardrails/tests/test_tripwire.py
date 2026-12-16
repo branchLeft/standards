@@ -584,7 +584,9 @@ class RuleTable(unittest.TestCase):
             with self.subTest(rule=rule.id):
                 self.assertRegex(rule.id, r"^[a-z][a-z0-9-]+$")
                 self.assertIn("Route:", rule.message)
-                self.assertLessEqual(len(rule.message), 400)
+                self.assertLessEqual(len(rule.message), tripwire.MAX_MESSAGE)
+                self.assertTrue(rule.message.split("\n")[-1].startswith("Instead: "),
+                                "the last line must be the Instead line")
                 self.assertTrue(rule.barrier.strip())
                 self.assertIn(rule.kind, tripwire.CLASSES)
 
@@ -671,6 +673,15 @@ class Runner(unittest.TestCase):
         self.assertIn("Route:", hso["permissionDecisionReason"])
         self.assertIn("git-push-default-branch", hso["permissionDecisionReason"])
 
+    def test_every_refusal_ends_with_an_instead_line(self) -> None:
+        # Every rule, refused through the hook: the reason's last line is `Instead: `.
+        for rule in tripwire.load_table(str(TABLE)):
+            with self.subTest(rule=rule.id):
+                reason = json.loads(tripwire.deny_output(rule, ""))["hookSpecificOutput"]["permissionDecisionReason"]
+                self.assertTrue(reason.split("\n")[-1].startswith("Instead: "), rule.id)
+                self.assertEqual(reason.count("Instead: "), 1, rule.id)
+                self.assertIn(f"(tripwire rule {rule.id})", reason)
+
     def test_an_allow_is_empty_stdout_and_exit_zero(self) -> None:
         for payload in (bash("git push origin feature"),
                         json.dumps({"tool_name": "Read", "tool_input": {"file_path": "x"}})):
@@ -737,7 +748,7 @@ class Runner(unittest.TestCase):
         rule = good["rules"][0]
         cases = {
             "no route": dict(rule, message="Refused."),
-            "long message": dict(rule, message="Route: " + "x" * 400),
+            "long message": dict(rule, message="Route: " + "x" * tripwire.MAX_MESSAGE),
             "bad class": dict(rule, **{"class": "other"}),
             "bad tool": dict(rule, tools=["Glob"]),
             "bad regex": dict(rule, pattern="("),

@@ -39,7 +39,7 @@ A rule is one object in `rules.json`:
 | `tools`       | `Bash` (matched against the command), or `Write`, `Edit`, `MultiEdit`, `Read` (matched against the file path).                                              |
 | `pattern`     | One regular expression, searched in the raw text. Fragments named in the table header (`{start}`, `{cred}`) are expanded. Bound open-ended runs, `{0,300}`. |
 | `unless`      | Optional. One expression that clears the match, such as `--help` or `--dry-run`.                                                                            |
-| `message`     | What was refused in one sentence, then `Route:` and the concrete command or step. Under 400 characters.                                                     |
+| `message`     | What was refused in one sentence, then `Route:` and the concrete command or step, then a last line `Instead: <exact command>` (or `Instead: none — <who opens this gate>`). Under 520 characters.                                                     |
 | `barrier`     | The real barrier behind the rule, or `none yet: <what makes it possible>`.                                                                                  |
 | `class`       | One of `route-lesson`, `irreversible`, `live-system`, `secret`, `self-modification`.                                                                        |
 | `enabled`     | Optional, default true. Set false to switch a rule off without deleting it.                                                                                 |
