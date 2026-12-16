@@ -20,7 +20,7 @@ A secret that can be generated is generated on the host that uses it when nothin
 
 ## CRED-3 — only data-protecting secrets are escrowed, by CI or the host
 
-Only secrets whose loss would destroy data (infrastructure state passphrases, backup encryption keys) are escrowed, by CI or by the host holding the secret when it creates or rotates them, encrypted to the owner's offline age key and stored as ciphertext in a private off-site bucket. The owner also exports that ciphertext into the password manager by hand after each batch of values is written, as an IAC-1 step, and no plaintext copy leaves its host.
+Only secrets whose loss would destroy data (infrastructure state passphrases, backup encryption keys) are escrowed, by CI or by the host holding the secret when it creates or rotates them, encrypted to the owner's escrow keys (a hardware-backed daily key and an offline paper key) and stored as ciphertext in a private off-site bucket; a copy a host escrows itself is encrypted on that host to the owner's offline age key. The owner also exports that ciphertext into the password manager by hand after each batch of values is written, as an IAC-1 step, and no plaintext copy leaves its host.
 
 **Why:** anything else is recovered faster and more safely by rotating it.
 
