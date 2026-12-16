@@ -17,7 +17,7 @@ agent App, never the owner's account) and answers from the copy as it is; the
 next watch refresh sees the new read. It takes no input and writes nothing but
 the copy, which is a cache of GitHub.
 
-Rob's Desk calls it (as the host server `host:desk-bell`) after each answer or
+The owner's Desk calls it (as the host server `host:desk-bell`) after each answer or
 pasted output it saves. The database write on the Desk is the record; the ring
 is only the wake-up. `ring` appends ONE JSON line to a fixed file,
 
@@ -25,7 +25,7 @@ is only the wake-up. `ring` appends ONE JSON line to a fixed file,
 
 and the orchestrator's Monitor tails that file, so a click wakes it with no
 model call. The call carries a card id and the kind of write, and may carry two
-booleans the page worked out (`note`: Rob wrote more than a bare click;
+booleans the page worked out (`note`: the owner wrote more than a bare click;
 `match`: a pasted output held the step's expected lines), which
 `desk_bell_triage.py` reads to decide whether the ring needs a decision.
 `card_id` must look like a Desk document id, `kind` is one of a closed list and
@@ -76,7 +76,7 @@ LEGACY_BELL_FILE = os.path.join("~", ".claude", "desk-bell.jsonl")
 # The writes the Desk rings for: those a session has to read and act on.
 KINDS = ("answer", "output", "stuck", "merged", "handback", "queued", "returned")
 
-# The optional flags a ring may carry. Booleans only: nothing of Rob's can ride in one.
+# The optional flags a ring may carry. Booleans only: nothing of the owner's can ride in one.
 FLAGS = ("note", "match")
 
 # An argument this server does not know is ignored, never written, only when it is a boolean under a flag-shaped
@@ -88,10 +88,10 @@ CARD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 
 TOOL = {
     "name": "ring",
-    "description": "Ring the desk bell: record that Rob saved an answer or "
+    "description": "Ring the desk bell: record that the owner saved an answer or "
                    "output on the Desk. Appends one line {card_id, kind, at} "
                    "and, when given, the booleans note and match, to a local "
-                   "file a session is watching. Carries no text of Rob's.",
+                   "file a session is watching. Carries no text of the owner's.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -102,7 +102,7 @@ TOOL = {
             "kind": {"type": "string", "enum": list(KINDS),
                      "description": "What was saved."},
             "note": {"type": "boolean",
-                     "description": "True when Rob wrote more than a bare "
+                     "description": "True when the owner wrote more than a bare "
                                     "click (a note, a pasted output)."},
             "match": {"type": "boolean",
                       "description": "For an output: true when it held every "
