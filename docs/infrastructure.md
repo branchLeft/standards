@@ -4,7 +4,7 @@ Every stack applies through CI under a deploy identity scoped to what its progra
 
 ## IAC-1 — CI applies; a human applies only what CI's identity cannot
 
-A hand-run `pulumi up` is legitimate only for what a stack's deploy identity is deliberately unable to apply (bootstrap, a new project-level IAM binding, a new Secret Manager secret where the deployer holds no such role, the stack's own federation), signalled by a CI 403 and not by preference or hurry, after which the next CI run must report `unchanged`; the only other human steps are minting a supplier token in a console that offers no API for it and first creating a project or account with a supplier, each with its own runbook, and this is the exception list `CI-13` refers to.
+A hand-run `pulumi up` is legitimate only for what a stack's deploy identity is deliberately unable to apply (bootstrap, a new project-level IAM binding, a new Secret Manager secret where the deployer holds no such role, the stack's own federation), signalled by a CI 403 and not by preference or hurry, after which the next CI run must report `unchanged`; the only other human steps are minting a supplier token in a console that offers no API for it, first creating a project or account with a supplier, the owner's manual export of `CRED-3` escrow into the password manager after each batch of values is written (no API exists for an offline-held key, and plaintext in a third-party machine is not acceptable), each with its own runbook, and this is the exception list `CI-13` refers to.
 
 **Why:** the narrow scope makes the 403 the design working, so a compromised workflow in a public repo reaches only what the identity holds, and a step earns a place on the list only because no API exists, never because automating it was inconvenient.
 
@@ -28,7 +28,7 @@ All infrastructure and deployments are declared in code as pinned versions plus 
 
 ## IAC-4 — CI delivers everything
 
-Every host is provisioned and every deploy delivered by CI, deploy credentials are held only by CI, and no path is delivered by hand.
+Every host is provisioned and every deploy delivered by CI, deploy credentials are held only by CI, a host's own private age key is generated on that host and never leaves it (`CRED-2`), and no path is delivered by hand.
 
 **Why:** a path delivered by hand depends on a person's time and a laptop's credentials.
 
