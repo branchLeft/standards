@@ -17,7 +17,7 @@ agent App, never the owner's account) and answers from the copy as it is; the
 next watch refresh sees the new read. It takes no input and writes nothing but
 the copy, which is a cache of GitHub.
 
-The owner's Desk calls it (as the host server `host:desk-bell`) after each answer or
+Rob's Desk calls it (as the host server `host:desk-bell`) after each answer or
 pasted output it saves. The database write on the Desk is the record; the ring
 is only the wake-up. `ring` appends ONE JSON line to a fixed file,
 
@@ -25,7 +25,7 @@ is only the wake-up. `ring` appends ONE JSON line to a fixed file,
 
 and the orchestrator's Monitor tails that file, so a click wakes it with no
 model call. The call carries a card id and the kind of write, and may carry two
-booleans the page worked out (`note`: the owner wrote more than a bare click;
+booleans the page worked out (`note`: Rob wrote more than a bare click;
 `match`: a pasted output held the step's expected lines), which
 `desk_bell_triage.py` reads to decide whether the ring needs a decision.
 `card_id` must look like a Desk document id, `kind` is one of a closed list and
@@ -76,7 +76,7 @@ LEGACY_BELL_FILE = os.path.join("~", ".claude", "desk-bell.jsonl")
 # The writes the Desk rings for: those a session has to read and act on.
 KINDS = ("answer", "output", "stuck", "merged", "handback", "queued", "returned")
 
-# The optional flags a ring may carry. Booleans only: nothing of the owner's can ride in one.
+# The optional flags a ring may carry. Booleans only: nothing of Rob's can ride in one.
 FLAGS = ("note", "match")
 
 # An argument this server does not know is ignored, never written, only when it is a boolean under a flag-shaped
@@ -88,10 +88,10 @@ CARD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 
 TOOL = {
     "name": "ring",
-    "description": "Ring the desk bell: record that the owner saved an answer or "
+    "description": "Ring the desk bell: record that Rob saved an answer or "
                    "output on the Desk. Appends one line {card_id, kind, at} "
                    "and, when given, the booleans note and match, to a local "
-                   "file a session is watching. Carries no text of the owner's.",
+                   "file a session is watching. Carries no text of Rob's.",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -102,7 +102,7 @@ TOOL = {
             "kind": {"type": "string", "enum": list(KINDS),
                      "description": "What was saved."},
             "note": {"type": "boolean",
-                     "description": "True when the owner wrote more than a bare "
+                     "description": "True when Rob wrote more than a bare "
                                     "click (a note, a pasted output)."},
             "match": {"type": "boolean",
                       "description": "For an output: true when it held every "
@@ -386,7 +386,7 @@ def check_arguments(args):
 
 class BellRefused(OSError):
     """The bell path is not what the writer expects; nothing was written. Raised as an OSError so the caller's
-    tool-error path handles it like any failed write."""
+    tool-error path handles it like any failed write; `strerror` carries the reason the reply names."""
 
 
 def _refuse(reason):
@@ -423,20 +423,47 @@ def ring(card_id, kind, path=None, at=None, flags=None):
             os.makedirs(parent, mode=0o700, exist_ok=True)
     if shared:
         _check_shared_directory(parent)
+    fd = _open_bell_file(target, SHARED_BELL_FILE_MODE if shared else 0o600)
     try:
-        fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW,
-                     SHARED_BELL_FILE_MODE if shared else 0o600)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            _refuse("the bell file is a symbolic link")
-        raise
-    try:
-        if shared:
-            _best_effort(os.fchmod, fd, SHARED_BELL_FILE_MODE)  # a file the other account made keeps its mode
         os.write(fd, line)
     finally:
         os.close(fd)
     return record
+
+
+def _open_bell_file(target, mode):
+    """A descriptor to append to the bell file, checked before any write. The file is opened with O_CREAT|O_EXCL
+    first, so this call knows whether it made the file; an existing file is opened without O_CREAT. O_NOFOLLOW refuses
+    a symbolic link, and O_NONBLOCK stops a FIFO from holding the call (a FIFO with no reader fails to open, and one
+    with a reader is refused by the type check). A file this call did not make is never changed: its mode and owner
+    stay as they are. Refused unless the descriptor is a regular file with exactly one name, since a second name is
+    another account's file reached through a hard link."""
+    base = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(target, base | os.O_CREAT | os.O_EXCL, mode)
+        created = True
+    except FileExistsError:
+        created = False
+        try:
+            fd = os.open(target, base)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                _refuse("the bell file is a symbolic link")
+            if exc.errno == errno.ENXIO:
+                _refuse("the bell file is a pipe with no reader")
+            raise
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            _refuse("the bell file is not a regular file")
+        if st.st_nlink != 1:
+            _refuse("the bell file has more than one name")
+        if created:
+            os.fchmod(fd, mode)  # umask may have stripped the other-write bit; only a file this call made
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _best_effort(func, *args):
@@ -454,6 +481,9 @@ def call_tool(args, path=None, at=None):
                 "isError": True}
     try:
         ring(args["card_id"], args["kind"], path, at, args)
+    except BellRefused as exc:
+        return {"content": [{"type": "text", "text": "ring not written: %s" % exc.strerror}],
+                "isError": True}
     except OSError as exc:
         return {"content": [{"type": "text",
                              "text": "could not write the bell file: %s"

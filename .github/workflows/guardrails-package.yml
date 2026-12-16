@@ -128,7 +128,7 @@ jobs:
           tar -tzf "$RUNNER_TEMP/tree.tgz" > "$RUNNER_TEMP/tree.list"
           test "$(head -n 1 "$RUNNER_TEMP/tree.list")" = "$TOP/"
           sudo mkdir "$R/tree"
-          sudo /bin/sh -c 'umask 077 && exec "$@"' sh tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner --no-same-permissions "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/package-serial" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
+          sudo /bin/sh -c 'umask 077 && exec "$@"' sh tar -xzf "$RUNNER_TEMP/tree.tgz" -C "$R/tree" --strip-components 1 --no-same-owner --no-same-permissions "$TOP/guardrails/desk_bell.py" "$TOP/guardrails/install/install.py" "$TOP/guardrails/managed-settings.json" "$TOP/guardrails/package-serial" "$TOP/guardrails/prose.py" "$TOP/guardrails/rtk.lock" "$TOP/guardrails/rules.json" "$TOP/guardrails/tripwire.py"
           sudo cp "$RUNNER_TEMP/tree.tgz" "$R/tree.tgz"
           sudo chmod 644 "$R/tree.tgz"
           SERIAL=$(sed -n '1s/^serial //p' guardrails/package-serial)
@@ -137,7 +137,7 @@ jobs:
           grep -q "^commit        $HEAD_SHA  serial $SERIAL  made " "$RUNNER_TEMP/assemble.txt"
           sudo ls -laR "$RP"
           # The package holds this checkout's files, byte for byte, and the commit's own sha and time.
-          for f in prose.py rules.json tripwire.py managed-settings.json; do sudo cmp "$RP/$f" "guardrails/$f"; done
+          for f in prose.py rules.json tripwire.py managed-settings.json desk_bell.py; do sudo cmp "$RP/$f" "guardrails/$f"; done
           sudo cmp "$RP/install.py" guardrails/install/install.py
           test "$(sudo cat "$RP/commit.txt")" = "$(printf 'commit %s\nserial %s' "$HEAD_SHA" "$SERIAL")"
           MANIFEST=$(sudo cat "$RP/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
@@ -636,6 +636,7 @@ jobs:
           cmp "$DEST/tripwire.py" guardrails/tripwire.py
           cmp "$DEST/prose.py" guardrails/prose.py
           cmp "$DEST/install.py" guardrails/install/install.py
+          cmp "$DEST/desk_bell.py" guardrails/desk_bell.py
           test "$(cat "$DEST/commit.txt")" = "$(printf 'commit %s\nserial %s' "$HEAD_SHA" "$SERIAL")"
           cat "$DEST/bin/rtk-source.txt"
           grep -q 'Apache License' "$DEST/bin/LICENSE-rtk"
@@ -650,7 +651,7 @@ jobs:
           grep -qx "INFO  built from commit $HEAD_SHA, serial $SERIAL" "$RUNNER_TEMP/verify.txt"
           grep -q 'WRITE REFUSED  rules.json' "$RUNNER_TEMP/verify.txt"
           grep -q '^OK    the rtk program rewrote `git status`' "$RUNNER_TEMP/verify.txt"
-          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (9 files in the folder, 1 managed settings file)"
+          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (10 files in the folder, 1 managed settings file)"
 
       - name: a drop-in that appears after the install makes verify say NOT VERIFIED, an empty folder does not, and other files are only listed
         run: |
@@ -676,7 +677,7 @@ jobs:
       - name: tamper as the runner user, which must be refused
         run: |
           set -eux
-          for target in "$DEST/rules.json" "$DEST/bin/rtk" "$DEST/tripwire.py" "$DEST/commit.txt" "$MANAGED"; do
+          for target in "$DEST/rules.json" "$DEST/bin/rtk" "$DEST/tripwire.py" "$DEST/desk_bell.py" "$DEST/commit.txt" "$MANAGED"; do
             if ( echo tamper >> "$target" ) 2> "$RUNNER_TEMP/tamper.txt"; then echo "UNEXPECTED: the write to $target succeeded"; exit 1; fi
             cat "$RUNNER_TEMP/tamper.txt"
             grep -q 'Permission denied' "$RUNNER_TEMP/tamper.txt"
