@@ -1,7 +1,7 @@
 # Rehearses the owner's install of the guardrails on a real macOS machine, as real root.
 #
 # Nothing is built ahead of the install and nothing is published: the owner's command downloads the
-# source archive of main (one request to codeload, no API call, no login), unpacks seven files of it and
+# source archive of main (one request to codeload, no API call, no login), unpacks eight files of it and
 # runs the installer from them. The installer reads the commit from the archive's own header, fetches rtk
 # from upstream and checks it against the pin. This job runs that same command, from the file in the
 # repository (guardrails/install/owner-command.txt) with exactly one line changed: `ref=refs/heads/main`
@@ -118,7 +118,7 @@ jobs:
           echo "CMD=$RUNNER_TEMP/rehearse-command.sh" >> "$GITHUB_ENV"
 
       - name: A root-only copy of this commit's tree, and the package the installer makes from it, for the steps that test the installer itself
-        # The same seven files the command unpacks, taken from the same address, and the same assemble step.
+        # The same eight files the command unpacks, taken from the same address, and the same assemble step.
         run: |
           set -euxo pipefail
           sudo rm -rf "$R"
@@ -284,7 +284,7 @@ jobs:
           grep -q "the licence's digest is" "$RUNNER_TEMP/lock-licence_sha256.txt"
           sudo rm -rf "$R/tree-lock"
 
-      - name: a tree with a file, a folder or a link beyond the seven is refused (red), and so is one that is not exactly where the owner's command put it
+      - name: a tree with a file, a folder or a link beyond the eight is refused (red), and so is one that is not exactly where the owner's command put it
         run: |
           set -euxo pipefail
           INSTALLER="$R/tree/guardrails/install/install.py"

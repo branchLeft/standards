@@ -293,7 +293,7 @@ class Assemble(unittest.TestCase):
         with Assembly() as box:
             code, out, err = box.assemble()
             self.assertEqual((code, err), (0, ""), out)
-            self.assertEqual(sorted(os.listdir(box.out)), sorted(["bin", install.MANIFEST_NAME, "commit.txt", "install.py",
+            self.assertEqual(sorted(os.listdir(box.out)), sorted(["bin", install.MANIFEST_NAME, "commit.txt", "desk_bell.py", "install.py",
                                                                   "managed-settings.json", "prose.py", "rules.json", "tripwire.py"]))
             self.assertEqual(sorted(os.listdir(box.out / "bin")), ["LICENSE-rtk", "rtk", "rtk-source.txt"])
             for item in install.PAYLOAD:

@@ -61,6 +61,7 @@ PAYLOAD: Tuple[Item, ...] = (
     Item("bin/rtk", 0o755, "folder"),
     Item("bin/rtk-source.txt", 0o644, "folder"),
     Item("commit.txt", 0o644, "folder"),
+    Item("desk_bell.py", 0o644, "folder"),
     Item("install.py", 0o644, "folder"),
     Item("managed-settings.json", 0o644, "managed"),
     Item("prose.py", 0o644, "folder"),
@@ -388,9 +389,10 @@ LOCK_KEYS = ("asset", "licence", "licence_sha256", "repository", "sha256", "url"
 LICENCE_NAME, RTK_NOTE_NAME, COMMIT_NAME = "bin/LICENSE-rtk", "bin/rtk-source.txt", "commit.txt"
 LOCK_PATH = "guardrails/rtk.lock"
 SERIAL_PATH = "guardrails/package-serial"
-# Where each file of the package sits in the repository's tree. These seven paths, and no others, are
-# read from the tree the owner command unpacks; the owner command names the same seven when it unpacks.
+# Where each file of the package sits in the repository's tree. These eight paths, and no others, are
+# read from the tree the owner command unpacks; the owner command names the same eight when it unpacks.
 TREE_PATHS: Dict[str, str] = {
+    "desk_bell.py": "guardrails/desk_bell.py",
     "install.py": "guardrails/install/install.py",
     "managed-settings.json": "guardrails/managed-settings.json",
     "prose.py": "guardrails/prose.py",
@@ -674,7 +676,7 @@ def archive_commit(archive: Path) -> str:
 
 def assemble(tree: Path, archive: Path, out: Path, python: str, host: Host, fetch: Fetcher = curl_fetch,
              tree_check: bool = True, installer: str = INSTALLER) -> int:
-    """Turn the unpacked tree of one commit into the package `plan` and `apply` read: the five files of
+    """Turn the unpacked tree of one commit into the package `plan` and `apply` read: the six files of
     the tree, rtk and its licence fetched from upstream and checked against the lock, and the commit,
     which is the id the archive itself carries."""
     if not host.is_root():
@@ -1569,7 +1571,7 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
     parser.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     sub = parser.add_subparsers(dest="command")
     built = sub.add_parser("assemble", help="lay the package out from an unpacked tree of one commit")
-    built.add_argument("--tree", required=True, help="the root-only folder the seven files were unpacked into")
+    built.add_argument("--tree", required=True, help="the root-only folder the eight files were unpacked into")
     built.add_argument("--archive", required=True, help="the downloaded archive; its own commit id is the commit")
     built.add_argument("--out", required=True, help="a new folder, in a root-only place, for the package")
     built.add_argument("--python", default=CLT_PYTHON)
