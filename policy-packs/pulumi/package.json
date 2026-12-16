@@ -21,13 +21,13 @@
     "README.md"
   ],
   "dependencies": {
-    "@pulumi/policy": "^1.21.0"
+    "@pulumi/policy": "^1.22.0"
   },
   "peerDependencies": {
-    "@pulumi/pulumi": "^3.0.0"
+    "@pulumi/pulumi": "^3.280.0"
   },
   "devDependencies": {
     "@branchleft/tsconfig": "workspace:*",
-    "@pulumi/pulumi": "^3.0.0"
+    "@pulumi/pulumi": "^3.280.0"
   }
 }
