@@ -18,13 +18,13 @@ A secret that can be generated is generated on the host that uses it, and a secr
 
 **Check:** review of each new secret in the diff and where its value comes from.
 
-## CRED-3 — only data-protecting secrets are escrowed, by the host
+## CRED-3 — every host secret is escrowed, by the host
 
-Only secrets whose loss would destroy data (infrastructure state passphrases, backup encryption keys) are escrowed, by the host holding the secret when it creates or rotates them, encrypted to the owner's escrow keys (a hardware-backed daily key and an offline paper key) and stored as ciphertext in a private off-site bucket; a copy a host escrows itself is encrypted on that host to the owner's offline age key. The owner also exports that ciphertext into the password manager by hand after each batch of values is written, as an IAC-1 step, and no plaintext copy leaves its host.
+Every host secret is escrowed, by the host holding the secret when it creates or rotates it, encrypted to the owner's escrow keys (a hardware-backed daily key and an offline paper key) and stored as ciphertext in a private off-site bucket; a copy a host escrows itself is encrypted on that host to the owner's offline age key. The owner also exports that ciphertext into the password manager by hand after each batch of values is written, as an IAC-1 step, and no plaintext copy leaves its host.
 
-**Why:** anything else is recovered faster and more safely by rotating it.
+**Why:** the owner chose every host secret over data-protecting secrets only, because the owner cannot reliably trace which secrets risk data loss. Source: owner decision of 18 Dec 2026, recorded in the private operations docs. Rotation stays the first recovery route for each secret; the escrow is the copy kept outside its host for when rotation is not enough.
 
-**Check:** pending; every host step creating or rotating a data-protecting secret runs the escrow step.
+**Check:** pending; every host step creating or rotating a host secret runs the escrow step.
 
 ## CRED-4 — every generated secret rotates
 
