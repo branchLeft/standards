@@ -1,5 +1,11 @@
 # @branchleft/eslint-config
 
+## 0.10.1
+
+### Patch Changes
+
+- 37a00db: Bump the lint dependencies: eslint-plugin-jsdoc 65.8.0, eslint-plugin-unicorn 81.0.1, globals 17.15.0, typescript-eslint 8.75.0 and eslint-config-prettier 10.2.0. TypeScript stays at 5.9.3, since typescript-eslint does not yet support TypeScript 7.
+
 ## 0.10.0
 
 ### Minor Changes
