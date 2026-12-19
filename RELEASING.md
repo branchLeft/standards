@@ -24,8 +24,19 @@ Versions are bumped by [Changesets](https://github.com/changesets/changesets), w
    web-flow key signed satisfies the rule without anyone having signed a tag.
 
    `publish.yml` therefore checks the tag object's own type and verification
-   before it builds anything. A lightweight or unverified tag fails the release
-   rather than publishing under it.
+   before it builds anything, through `tools/check_release_tag.py`. A lightweight
+   or unverified tag fails the release rather than publishing under it.
+
+   **The one exception (owner ruling, 19 Dec, branchLeft/workspace#4521).** The
+   GitHub API cannot sign a tag, so a release tag cut by CI cannot be signed.
+   The `branchleft-release` App may therefore create the tag through a CI
+   workflow. The check accepts an annotated tag only when all four hold: the
+   tag's tagger is the App's noreply identity; the push was sent by the App
+   (the workflow event's `sender.login`, passed to the tool, never read from the
+   tag); the commit it points at is verified by GitHub; and that commit is
+   reachable from main. A tag author can write the tagger field, so the sender
+   is the check that binds the tag to the App. A lightweight tag is always
+   refused. Agents never cut a release tag by hand.
 
 5. `publish.yml` fires on `v*.*.*` and publishes all four to GitHub Packages.
    Never `npm publish` locally.

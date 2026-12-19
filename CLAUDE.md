@@ -69,4 +69,9 @@ TS-6 names `test:unit`.
 
 Signed annotated tags only (`git tag -s`) — the tag ruleset requires signatures,
 and unsigned tags in a sibling repo are already the precedent for how easily this
-gets forgotten. See [`RELEASING.md`](RELEASING.md).
+gets forgotten. The one exception, by the owner's ruling of 19 Dec
+(branchLeft/workspace#4521): a CI workflow may cut the release tag through the
+`branchleft-release` App, which cannot sign, and `tools/check_release_tag.py`
+accepts that annotated tag only when the App pushed it, its commit is verified and
+it is on main. Agents never cut a
+tag by hand. See [`RELEASING.md`](RELEASING.md).
