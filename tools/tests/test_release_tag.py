@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
@@ -133,6 +134,39 @@ class AppTaggerTest(unittest.TestCase):
 
     def test_missing_tagger_is_refused(self) -> None:
         self.assertFalse(rt.app_tagger(None))
+
+
+class CutTaggerTest(unittest.TestCase):
+    """cut creates the ref only when the tag object's tagger is the release App; the calls are faked."""
+
+    def run_cut(self, tagger: dict[str, str]) -> tuple[list[tuple[str, str]], object]:
+        calls: list[tuple[str, str]] = []
+
+        def fake_api(method: str, endpoint: str, fields: dict[str, str]) -> object:
+            calls.append((method, endpoint))
+            if method == "POST" and endpoint.endswith("/git/tags"):
+                return {"sha": "t" * 40}
+            if method == "GET" and "/git/tags/" in endpoint:
+                return {"sha": "t" * 40, "tagger": tagger}
+            return {}
+
+        decision = rt.Decision(cut=True, tag="v1.2.3")
+        with mock.patch.object(rt, "checkout_head", return_value=SHA), mock.patch.object(rt, "plan", return_value=decision), mock.patch.object(rt, "gh_api", side_effect=fake_api):
+            try:
+                result: object = rt.cut(REPO, SHA, Path("."))
+            except rt.ReleaseError as error:
+                result = error
+        return calls, result
+
+    def test_wrong_tagger_refuses_and_creates_no_ref(self) -> None:
+        calls, result = self.run_cut({"name": "branchleft-agent[bot]", "email": "2+branchleft-agent[bot]@users.noreply.github.com"})
+        self.assertIsInstance(result, rt.ReleaseError)
+        self.assertFalse(any(endpoint.endswith("/git/refs") for _, endpoint in calls), "a ref was created with the wrong tagger")
+
+    def test_app_tagger_creates_the_ref(self) -> None:
+        calls, result = self.run_cut({"name": "branchleft-release[bot]", "email": "1+branchleft-release[bot]@users.noreply.github.com"})
+        self.assertEqual(result, rt.Decision(cut=True, tag="v1.2.3"))
+        self.assertTrue(any(endpoint.endswith("/git/refs") for _, endpoint in calls))
 
 
 class CandidateTagTest(unittest.TestCase):
