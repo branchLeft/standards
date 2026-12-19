@@ -70,6 +70,7 @@ run "token-holding scripts ignore shadow stdlib modules" bash "$TOOLS/tests/chec
 # and package manifest. Its mypy test runs where mypy is installed and says so
 # where it is not.
 run "guardrails tripwire tests" python3 -I -m unittest discover -s "$TOOLS/../guardrails/tests"
+run "release_tag.py tests" python3 -I -m unittest discover -s "$TOOLS/tests" -p "test_release_tag.py"
 # Release-tags payloads (ghost-platform signing tags, shared-infra host tags):
 # red when a pattern or REPO-3 rule is removed or a bypass is added or unreadable.
 run "release_tag_patterns.py" python3 "$TOOLS/tests/release_tag_patterns.py" --self-test
