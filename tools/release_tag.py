@@ -1,28 +1,13 @@
 #!/usr/bin/env python3
-"""Cut the release tag on the commit that a release pull request merged to.
+"""Detect or cut the release tag for a merged release pull request.
 
-Two subcommands, stdlib only, both through `gh api`:
+  detect --repo ORG/REPO --sha SHA   prints cut=true and tag=vX.Y.Z, or cut=false.
+  cut --repo ORG/REPO --sha SHA      creates the annotated tag on SHA with the App token.
 
-  detect --repo ORG/REPO --sha SHA
-      Prints `cut=true` and `tag=vX.Y.Z` when SHA is the merge commit of the
-      release pull request, else `cut=false`. Reads no release credential; the
-      workflow writes its output with `>> "$GITHUB_OUTPUT"`.
-
-  cut --repo ORG/REPO --sha SHA
-      Creates the annotated tag vX.Y.Z on SHA and points refs/tags/vX.Y.Z at it.
-      Runs with the release App token: a tag pushed with GITHUB_TOKEN starts no
-      workflow, and an App-token tag starts publish.yml.
-
-The version is the one shared version in every packages/*/package.json, and
-nothing else. A merge whose manifests disagree, a version that is not plain
-semver (publish.yml matches only vX.Y.Z), and a tag that already exists all
-stop the run before anything is written.
-
-The tag object is not signed: the API cannot sign one. publish.yml refuses an
-unverified tag object, so a tag cut here stops that release before it
-publishes until the owner's signature decision is made (see RELEASING.md).
-
-Tests: tools/tests/test_release_tag.py.
+The version is the one shared version of packages/*/package.json. Stops on
+disagreeing manifests, a non-semver version, or an existing tag. The tag
+object is unsigned (the API cannot sign); see RELEASING.md. Tests:
+tools/tests/test_release_tag.py.
 """
 
 from __future__ import annotations
