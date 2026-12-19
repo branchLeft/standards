@@ -38,11 +38,19 @@ ahead of this server is not silenced; any other unknown argument is refused.
     python3 desk_bell.py                  # speaks MCP on stdin/stdout
     python3 desk_bell.py --print-config   # prints the MCP config entry for this server
 
-The file is `/Users/Shared/branchleft/desk-bell.jsonl`, the same for every account on the Mac (the
-owner's helper and the lead's `agent` account). It is not configurable by a caller: no argument, environment
-variable or tool input names a path. (`handle` and `ring` take a `path` only so the tests can use a scratch
-file; a scratch file is made private to the user, the shared one group- and other-writable as above.)
-The old `~/.claude/desk-bell.jsonl` is read as a fallback only, by the watch and the catch-up.
+The file is `/Users/Shared/branchleft-bell/desk-bell.jsonl`, the same for every account on the Mac. It is
+written at mode 0640, so the lead's `agent` account reads it through the folder's group. Its directory is owned
+by the owner's admin account, mode 2750, group readable by `agent` and writable by no one else, so no agent uid
+can create an entry in it (a planted hard link or symlink is refused by the kernel). The guardrails install makes
+the directory; `ring` refuses, and never makes it, when it is missing, a symbolic link, or writable by another
+account. It is not configurable by a caller: no argument, environment variable or tool input names a path.
+(`handle` and `ring` take a `path` only so the tests can use a scratch file; a scratch file is made private to
+the user.)
+When the protected directory belongs to another account, `ring` writes to the writer's own
+`~/.claude/desk-bell.jsonl` instead, and the watch follows that file too. The old world-writable
+`/Users/Shared/branchleft/desk-bell.jsonl` is never written again. It is read as a fallback only, until 2027-01-31
+(`PREVIOUS_SHARED_READ_UNTIL` in `desk_bell.py`), and the `~/.claude/desk-bell.jsonl` file is read as a fallback
+by the watch and the catch-up.
 
 The transport is newline-delimited JSON-RPC 2.0, the MCP stdio transport.
 Standard library only, and Python 3.9 compatible (no `X | Y`

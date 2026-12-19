@@ -250,10 +250,10 @@ class RingFileSafety(unittest.TestCase):
         with open(self.victim, encoding="utf-8") as handle:
             self.assertEqual("owned\n", handle.read())
 
-    def assert_a_fresh_file_is_created_with_mode_0666(self) -> None:
+    def assert_a_fresh_file_is_created_with_mode_0640(self) -> None:
         reply = self.ring()
         self.assertFalse(reply["result"]["isError"], reply)
-        self.assertEqual(0o666, stat.S_IMODE(os.stat(self.shared).st_mode))
+        self.assertEqual(0o640, stat.S_IMODE(os.stat(self.shared).st_mode))
         self.assertEqual(1, len(lines_of(self.shared)))
 
     def assert_an_existing_good_file_is_appended_and_its_mode_is_kept(self) -> None:
@@ -282,8 +282,8 @@ class RingFileSafety(unittest.TestCase):
     def test_a_symlink_is_refused_and_its_target_is_untouched(self) -> None:
         self.assert_a_symlink_is_refused_and_its_target_is_untouched()
 
-    def test_a_fresh_file_is_created_with_mode_0666(self) -> None:
-        self.assert_a_fresh_file_is_created_with_mode_0666()
+    def test_a_fresh_file_is_created_with_mode_0640(self) -> None:
+        self.assert_a_fresh_file_is_created_with_mode_0640()
 
     def test_an_existing_good_file_is_appended_and_its_mode_is_kept(self) -> None:
         self.assert_an_existing_good_file_is_appended_and_its_mode_is_kept()
@@ -324,6 +324,73 @@ class RingFileSafetySabotage(unittest.TestCase):
 
     def test_green_with_the_one_name_check_restored(self) -> None:
         RingFileSafety.assert_a_hard_link_is_refused_and_nothing_is_appended(self)
+
+
+class BellConstants(unittest.TestCase):
+    """The shared bell file is the protected folder's file at mode 0640, never the old world-writable path.
+    Sabotage: point SHARED_BELL_FILE back at /Users/Shared/branchleft/desk-bell.jsonl and this test goes red."""
+
+    def test_the_shared_bell_file_is_in_the_protected_folder_and_not_the_old_path(self) -> None:
+        self.assertEqual("/Users/Shared/branchleft-bell/desk-bell.jsonl", desk_bell.SHARED_BELL_FILE)
+        self.assertEqual(0o640, desk_bell.SHARED_BELL_FILE_MODE)
+        self.assertNotEqual(desk_bell.PREVIOUS_SHARED_BELL_FILE, desk_bell.SHARED_BELL_FILE)
+
+
+class ProtectedFolder(unittest.TestCase):
+    """The ring writes only into the protected bell folder, and refuses a missing, symlinked or other-writable folder
+    with nothing written. Everything lives under a temp root; the real /Users/Shared is never touched."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = os.path.join(self.tmp.name, "branchleft-bell")
+        self.shared = os.path.join(self.folder, "desk-bell.jsonl")
+        self.old = os.path.join(self.tmp.name, "branchleft", "desk-bell.jsonl")
+        os.makedirs(self.folder)
+        os.chmod(self.folder, 0o750)
+        for patcher in (mock.patch.object(desk_bell, "SHARED_BELL_DIR", self.folder),
+                        mock.patch.object(desk_bell, "SHARED_BELL_FILE", self.shared),
+                        mock.patch.object(desk_bell, "PREVIOUS_SHARED_BELL_FILE", self.old)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def ring_to(self, path: str) -> dict:
+        with mock.patch.object(desk_bell, "SHARED_BELL_FILE", path), mock.patch("sys.stderr", io.StringIO()):
+            return desk_bell.handle(call({"card_id": "m5", "kind": "merged"}), at=AT)
+
+    def test_a_ring_with_the_folder_present_lands_in_the_new_file_with_mode_0640(self) -> None:
+        reply = self.ring_to(self.shared)
+        self.assertFalse(reply["result"]["isError"], reply)
+        self.assertEqual(0o640, stat.S_IMODE(os.stat(self.shared).st_mode))
+        self.assertEqual(1, len(lines_of(self.shared)))
+        self.assertFalse(os.path.exists(self.old), "nothing is written to the old path")
+
+    def test_a_missing_folder_is_refused_and_nothing_is_written(self) -> None:
+        absent = os.path.join(self.tmp.name, "absent")
+        reply = self.ring_to(os.path.join(absent, "desk-bell.jsonl"))
+        self.assertTrue(reply["result"]["isError"], reply)
+        self.assertIn("missing", reply["result"]["content"][0]["text"])
+        self.assertFalse(os.path.exists(absent))
+        self.assertFalse(os.path.exists(self.old))
+
+    def test_a_symlinked_folder_is_refused_and_nothing_is_written_under_its_target(self) -> None:
+        elsewhere = os.path.join(self.tmp.name, "elsewhere")
+        os.makedirs(elsewhere)
+        linked = os.path.join(self.tmp.name, "linked")
+        os.symlink(elsewhere, linked)
+        reply = self.ring_to(os.path.join(linked, "desk-bell.jsonl"))
+        self.assertTrue(reply["result"]["isError"], reply)
+        self.assertEqual([], os.listdir(elsewhere))
+        self.assertFalse(os.path.exists(self.old))
+
+    def test_a_folder_writable_by_others_is_refused_and_nothing_is_written(self) -> None:
+        self.addCleanup(os.chmod, self.folder, 0o750)
+        os.chmod(self.folder, 0o777)
+        reply = self.ring_to(self.shared)
+        self.assertTrue(reply["result"]["isError"], reply)
+        self.assertIn("another account", reply["result"]["content"][0]["text"])
+        self.assertFalse(os.path.exists(self.shared))
+        self.assertFalse(os.path.exists(self.old))
 
 
 if __name__ == "__main__":
