@@ -83,6 +83,7 @@ BELL_DIR = "/Users/Shared/branchleft-bell"
 BELL_DIR_MODE = 0o2750
 BELL_READER = "agent"
 BELL_FILE = "desk-bell.jsonl"  # the one entry the directory may hold (the workspace's ring file)
+BELL_FILE_MAX_MODE = 0o640  # the ring file is never wider: no account but the owner or root may write it
 CLT_PYTHON = ("/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework"
               "/Versions/3.9/bin/python3.9")
 PREVIOUS, DISCARD, STAGING = ".previous", ".discard", ".branchleft-guardrails-staging-"
@@ -1275,6 +1276,18 @@ def _open_bell_directory(path: str) -> Tuple[int, bool]:
         raise OSError(err.errno, f"{path} is a symbolic link or not a directory, so it is refused") from err
 
 
+def bell_file_refusal(st: os.stat_result, dir_owner: Optional[int]) -> Optional[str]:
+    """Why an existing bell file is refused, or None: one regular file with one name, owned by root or by the directory's
+    owner, and no wider than BELL_FILE_MAX_MODE."""
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return "is not one regular file"
+    if st.st_uid != 0 and st.st_uid != dir_owner:
+        return f"is owned by uid {st.st_uid}, not by the owner or root"
+    if stat.S_IMODE(st.st_mode) & ~BELL_FILE_MAX_MODE:
+        return f"has mode {stat.S_IMODE(st.st_mode):o}, wider than {BELL_FILE_MAX_MODE:o}"
+    return None
+
+
 def ensure_bell_directory(host: Host) -> str:
     """Make, or put right, the Desk bell directory: owner the owner's account, group the reader's, mode 2750, and
     holding only the bell file. An existing directory is taken only when root owns it, or the owner owns it already at
@@ -1298,38 +1311,53 @@ def ensure_bell_directory(host: Host) -> str:
                           "move it aside and run apply again")
         if BELL_FILE in names:
             entry = os.stat(BELL_FILE, dir_fd=fd, follow_symlinks=False)
-            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
-                raise OSError(errno.EEXIST, f"{host.bell_dir}/{BELL_FILE} is not one regular file")
+            refusal = bell_file_refusal(entry, owner)
+            if refusal:
+                raise OSError(errno.EEXIST, f"{host.bell_dir}/{BELL_FILE} {refusal}; move it aside and run apply again")
     finally:
         os.close(fd)
     return f"bell directory {host.bell_dir}: owner uid {owner}, group {BELL_READER}, mode {BELL_DIR_MODE:o}"
 
 
-def bell_directory_problems(host: Host) -> List[str]:
-    """What is wrong with the bell directory now, for verify: plain, not writable by group or other, not the reader's,
-    and holding only the bell file as one regular file. Read-only."""
+def _who() -> str:
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return str(os.getuid())
+
+
+def bell_directory_problems(host: Host) -> Tuple[List[str], List[str]]:
+    """(problems, notes) for the bell directory. The type, mode and owner of the directory are read by every account,
+    since they need only search on the shared folder. The listing and the bell file are read only when this account can
+    search and read the directory; otherwise they are NOTED as not checked, never reported as failed. Read-only."""
     path = host.bell_dir
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return [f"{path} is missing; the guardrails install makes it"]
+        return [f"{path} is missing; the guardrails install makes it"], []
     if not stat.S_ISDIR(st.st_mode):
-        return [f"{path} is not a plain directory"]
+        return [f"{path} is not a plain directory"], []
     problems: List[str] = []
     if st.st_mode & 0o022:
         problems.append(f"{path} is writable by its group or others (mode {stat.S_IMODE(st.st_mode):o})")
     reader = host.bell_reader_uid()
     if reader is not None and st.st_uid == reader:
         problems.append(f"{path} is owned by the reader account")
-    names = sorted(os.listdir(path))
-    extra = [name for name in names if name != BELL_FILE]
-    if extra:
-        problems.append(f"{path} holds {', '.join(extra)}, which is not the bell file")
-    if BELL_FILE in names:
-        entry = os.lstat(os.path.join(path, BELL_FILE))
-        if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
-            problems.append(f"{path}/{BELL_FILE} is not one regular file")
-    return problems
+    skipped = [f"not checked as {_who()}: {path} cannot be listed by this account; the owner's verify lists it"]
+    if not os.access(path, os.R_OK | os.X_OK):
+        return problems, skipped
+    try:
+        names = sorted(os.listdir(path))
+        extra = [name for name in names if name != BELL_FILE]
+        if extra:
+            problems.append(f"{path} holds {', '.join(extra)}, which is not the bell file")
+        if BELL_FILE in names:
+            refusal = bell_file_refusal(os.lstat(os.path.join(path, BELL_FILE)), st.st_uid)
+            if refusal:
+                problems.append(f"{path}/{BELL_FILE} {refusal}")
+    except PermissionError:
+        return problems, skipped
+    return problems, []
 
 
 def probe(python: str, dest: str, command: str, env: Dict[str, str]) -> Tuple[int, str, str]:
@@ -1481,10 +1509,11 @@ def verify(dest: str, python: str, host: Host, tree: bool = True, managed: str =
     say(f"{'STOP' if mine else 'OK  '}  {managed}  "
         + ("; ".join(mine) if mine else f"root:wheel {FILE_MODE:04o}, readable by an ordinary user, "
            f"sha256 {manifest.get(MANAGED_NAME, '')[:16]}"))
-    bell = bell_directory_problems(host)
+    bell, bell_notes = bell_directory_problems(host)
     problems += bell
-    say(f"{'STOP' if bell else 'OK  '}  {host.bell_dir}  "
-        + ("; ".join(bell) if bell else "owner's directory, not writable by group or others, holding only the bell file"))
+    say(f"{'STOP' if bell else ('NOTE' if bell_notes else 'OK  ')}  {host.bell_dir}  "
+        + ("; ".join(bell) if bell else ("; ".join(bell_notes) if bell_notes else
+           "owner's directory, not writable by group or others, holding only the bell file")))
     also = other_entries(managed)
     if also:
         say(f"NOTE  also in {os.path.dirname(managed)}, which this does not judge: {', '.join(also)}")
