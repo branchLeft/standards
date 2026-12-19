@@ -1644,6 +1644,34 @@ class BellDirectory(unittest.TestCase):
             box.host, bell_owner=lambda: owner, bell_reader=lambda: reader,
             fchown=lambda fd, uid, gid: record.append((fd, uid, gid)))
 
+    def test_the_bell_reader_defaults_to_agent_and_a_named_reader_stands_in_for_it(self) -> None:
+        """The rehearsal names its runner account as the reader, so the account check passes there and the foreign
+        managed-file check is reached. Without the name the check still stops on `agent`. Sabotage: make
+        with_bell_reader ignore its name and the named-reader assertions go red."""
+        import pwd
+        self.assertEqual("agent", install.BELL_READER)
+        me = pwd.getpwuid(os.getuid())
+        with Box() as box:
+            host = self.host_for(box, owner=501, reader=None)
+            self.assertEqual(["the account agent does not exist on this Mac, so the Desk bell directory cannot be made"],
+                             install.bell_problems(host))
+            named = install.with_bell_reader(host, me.pw_name)
+            self.assertEqual([], install.bell_problems(named))
+            self.assertEqual(me.pw_gid, named.bell_reader())
+            self.assertEqual(me.pw_uid, named.bell_reader_uid())
+            missing = install.with_bell_reader(host, "no-such-account-for-the-test")
+            self.assertEqual(["the account no-such-account-for-the-test does not exist on this Mac, so the Desk bell "
+                              "directory cannot be made"], install.bell_problems(missing))
+
+    def test_the_bell_reader_flag_refuses_root(self) -> None:
+        """Only the rehearsal passes the flag; naming root as the reader is refused before anything is read."""
+        argv = ["apply", "--source", "/nonexistent", "--expect-manifest-sha256", "0" * 64, "--bell-reader", "root"]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as caught:
+                install.main(argv)
+        self.assertEqual(2, caught.exception.code)
+        self.assertIn("must not be root", err.getvalue())
+
     def test_apply_makes_the_bell_directory_owned_by_the_owner_and_closed_to_everyone_else(self) -> None:
         calls: List[Tuple[int, int, int]] = []
         with Box() as box:

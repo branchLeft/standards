@@ -41,7 +41,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -125,18 +125,18 @@ def bell_owner_uid() -> Optional[int]:
         return None
 
 
-def bell_reader_gid() -> Optional[int]:
-    """The primary group of the reader account (BELL_READER), or None when it is not on this Mac."""
+def bell_reader_gid(name: str = BELL_READER) -> Optional[int]:
+    """The primary group of the reader account (BELL_READER unless named), or None when it is not on this Mac."""
     try:
-        return pwd.getpwnam(BELL_READER).pw_gid
+        return pwd.getpwnam(name).pw_gid
     except KeyError:
         return None
 
 
-def bell_reader_uid() -> Optional[int]:
-    """The uid of the reader account (BELL_READER), or None when it is not on this Mac."""
+def bell_reader_uid(name: str = BELL_READER) -> Optional[int]:
+    """The uid of the reader account (BELL_READER unless named), or None when it is not on this Mac."""
     try:
-        return pwd.getpwnam(BELL_READER).pw_uid
+        return pwd.getpwnam(name).pw_uid
     except KeyError:
         return None
 
@@ -213,6 +213,7 @@ class Host:
     bell_owner: Callable[[], Optional[int]] = bell_owner_uid  # the owner's uid, None if unknown
     bell_reader: Callable[[], Optional[int]] = bell_reader_gid  # the reader's group, None if absent
     bell_reader_uid: Callable[[], Optional[int]] = bell_reader_uid  # the reader's uid, None if absent
+    bell_reader_name: str = BELL_READER  # the reader's account name, as the messages name it
     fchown: Callable[[int, int, int], None] = os.fchown  # by descriptor: the bell directory is never named again
 
 
@@ -1251,12 +1252,19 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     return code
 
 
+def with_bell_reader(host: Host, name: str) -> Host:
+    """The same host with the bell reader account named `name` instead of BELL_READER."""
+    return replace(host, bell_reader_name=name, bell_reader=lambda: bell_reader_gid(name),
+                   bell_reader_uid=lambda: bell_reader_uid(name))
+
+
 def bell_problems(host: Host) -> List[str]:
     """What stops the Desk bell directory being made, checked before anything is changed."""
     if host.bell_owner() in (None, 0):
         return ["the owner account is not known: run apply through sudo from the owner's own account (SUDO_USER)"]
     if host.bell_reader() is None:
-        return [f"the account {BELL_READER} does not exist on this Mac, so the Desk bell directory cannot be made"]
+        return [f"the account {host.bell_reader_name} does not exist on this Mac, "
+                "so the Desk bell directory cannot be made"]
     if os.path.islink(host.bell_dir) or (os.path.lexists(host.bell_dir) and not os.path.isdir(host.bell_dir)):
         return [f"{host.bell_dir} is not a plain directory the install may use"]
     return []
@@ -1316,7 +1324,7 @@ def ensure_bell_directory(host: Host) -> str:
                 raise OSError(errno.EEXIST, f"{host.bell_dir}/{BELL_FILE} {refusal}; move it aside and run apply again")
     finally:
         os.close(fd)
-    return f"bell directory {host.bell_dir}: owner uid {owner}, group {BELL_READER}, mode {BELL_DIR_MODE:o}"
+    return f"bell directory {host.bell_dir}: owner uid {owner}, group {host.bell_reader_name}, mode {BELL_DIR_MODE:o}"
 
 
 def _who() -> str:
@@ -1750,6 +1758,8 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
             one.add_argument("--expect-manifest-sha256", type=hex64, required=True, dest="expect")
             one.add_argument("--adopt", action="store_true",
                              help="replace a managed settings file this installer did not put there, after a diff and a typed word")
+            # Used by the rehearsal only: it runs on a CI Mac with no `agent` account, and its runner user stands in.
+            one.add_argument("--bell-reader", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -1762,6 +1772,11 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
         return serial_in_step(Path(args.repo), args.write)
     dest: str = args.dest
     managed: str = args.managed
+    bell_reader: Optional[str] = getattr(args, "bell_reader", None)
+    if bell_reader is not None:
+        if bell_reader == "root":
+            parser.error("--bell-reader must not be root: the Desk bell is readable through its group")
+        host = with_bell_reader(host, bell_reader)
     if args.command == "rollback":
         return rollback(dest, host, installer, managed)
     if args.command == "verify":
