@@ -244,7 +244,7 @@ class Workflow(unittest.TestCase):
         goes red."""
         rehearse = self.jobs()["rehearse"]
         self.assertIn('-e "s|^ref=refs/heads/main\\$|ref=$HEAD_SHA|"', rehearse)
-        self.assertIn('--bell-reader $RUNNER_USER --source ', rehearse)
+        self.assertIn('--bell-reader $READER --source ', rehearse)
         self.assertIn("grep -c '^<')\" = 2", rehearse)
         self.assertIn("grep -c '^>')\" = 2", rehearse)
         self.assertIn("github.event.pull_request.head.sha || github.sha", self.text())

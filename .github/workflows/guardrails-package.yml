@@ -105,14 +105,14 @@ jobs:
           ORIG=guardrails/install/owner-command.txt
           grep -c '^ref=refs/heads/main$' "$ORIG" | grep -qx 1
           grep -c 'install.py" apply --source ' "$ORIG" | grep -qx 1
-          # The rehearsal's runner account stands in for the `agent` reader (the CI Mac has no such account); the owner's
-          # command as written keeps the default. Two lines change: the ref, and the reader on the apply line.
-          RUNNER_USER=$(id -un)
-          sed -e "s|^ref=refs/heads/main\$|ref=$HEAD_SHA|" -e "s|install.py\" apply --source |install.py\" apply --bell-reader $RUNNER_USER --source |" "$ORIG" > "$RUNNER_TEMP/rehearse-command.sh"
+          # The rehearsal's `nobody` account stands in for the `agent` reader (the CI Mac has no agent account, and the owner
+          # is the runner, so the reader must differ from it); the owner's command as written keeps the default. Two lines change: the ref, and the reader on the apply line.
+          READER=nobody
+          sed -e "s|^ref=refs/heads/main\$|ref=$HEAD_SHA|" -e "s|install.py\" apply --source |install.py\" apply --bell-reader $READER --source |" "$ORIG" > "$RUNNER_TEMP/rehearse-command.sh"
           test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^<')" = 2
           test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^>')" = 2
           grep -qx "ref=$HEAD_SHA" "$RUNNER_TEMP/rehearse-command.sh"
-          grep -qF "install.py\" apply --bell-reader $RUNNER_USER --source " "$RUNNER_TEMP/rehearse-command.sh"
+          grep -qF "install.py\" apply --bell-reader $READER --source " "$RUNNER_TEMP/rehearse-command.sh"
           cat > "$RUNNER_TEMP/owner.sh" <<'EOF'
           #!/bin/sh
           # usage: owner.sh [--adopt]   (HOSTILE_PATH, when set, is the invoking user's PATH)
@@ -153,8 +153,8 @@ jobs:
           shift
           if [ "$cmd" = apply ]; then
             sum=$(sudo cat "$RP/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
-            # The rehearsal's runner account stands in for the `agent` reader, as in the owner's command rehearsal.
-            reader=$(id -un)
+            # The rehearsal's reader is `nobody`, which stands in for `agent` (the owner runs as the runner on the CI Mac).
+            reader=nobody
             exec sudo "$PY" -I -B "$RP/install.py" apply --bell-reader "$reader" --source "$RP" --expect-manifest-sha256 "$sum" "$@"
           fi
           exec sudo "$PY" -I -B "$RP/install.py" "$cmd" --source "$RP" "$@"
