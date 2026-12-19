@@ -238,11 +238,15 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("contents: write", self.text())
         self.assertNotRegex(self.text(), r"(?m)^\s*(?:permissions:\n\s+)?\w+: write$")
 
-    def test_the_rehearsal_changes_exactly_one_line_of_the_owners_command_and_it_is_the_ref(self) -> None:
+    def test_the_rehearsal_changes_only_the_ref_and_the_runner_reader_of_the_owners_command(self) -> None:
+        """The rehearsal's copy differs from the owner's command in two lines: the ref, and the reader account on the
+        apply line (the runner stands in for `agent`, which the CI Mac lacks). Sabotage: drop the reader sed and this
+        goes red."""
         rehearse = self.jobs()["rehearse"]
-        self.assertIn('sed "s|^ref=refs/heads/main\\$|ref=$HEAD_SHA|" "$ORIG"', rehearse)
-        self.assertIn("grep -c '^<')\" = 1", rehearse)
-        self.assertIn("grep -c '^>')\" = 1", rehearse)
+        self.assertIn('-e "s|^ref=refs/heads/main\\$|ref=$HEAD_SHA|"', rehearse)
+        self.assertIn('--bell-reader $READER --source ', rehearse)
+        self.assertIn("grep -c '^<')\" = 2", rehearse)
+        self.assertIn("grep -c '^>')\" = 2", rehearse)
         self.assertIn("github.event.pull_request.head.sha || github.sha", self.text())
         self.assertIn("guardrails/install/owner-command.txt", rehearse)
 
