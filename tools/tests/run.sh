@@ -171,8 +171,10 @@ apply_findings_reach_stderr() {
 # REPO-2: no ruleset payload carries a bypass actor. The two recorded exceptions
 # are one App each on one payload: the image-digest App on ghost-platform's
 # default branch, held to digest lines by a second ruleset that has no bypass at
-# all, and the host-tagger App on shared-infra's host release tags. Each is
-# allowed only in its own file, with its own id and mode, and nothing else.
+# all, the host-tagger App on shared-infra's host release tags, and the release
+# App on the two tag-signature rulesets (standards, github-workflows), where it
+# may skip only required_signatures. Each is allowed only in its own file, with
+# its own id and mode, and nothing else.
 no_bypass_actor_in_templates() {
   local root="${1:-$TOOLS/..}" f actors rc=0 allowed
   while IFS= read -r f; do
@@ -184,6 +186,8 @@ no_bypass_actor_in_templates() {
         allowed='[{"actor_id":5705579,"actor_type":"Integration","bypass_mode":"pull_request"}]' ;;
       */templates/rulesets/shared-infra/release-tags.json)
         allowed='[{"actor_id":6125341,"actor_type":"Integration","bypass_mode":"always"}]' ;;
+      */templates/rulesets/standards/release-tag-signatures.json | */templates/rulesets/github-workflows/release-tag-signatures.json)
+        allowed='[{"actor_id":6071518,"actor_type":"Integration","bypass_mode":"always"}]' ;;
     esac
     [ -n "$allowed" ] && [ "$actors" = "$allowed" ] && continue
     echo "bypass actor in $f: $actors"; rc=1
@@ -197,10 +201,12 @@ run "no bypass actor in any template" no_bypass_actor_in_templates
 bypass_exceptions_are_narrow() {
   local d rc=0 name edit target
   d="$(mktemp -d)" || return 1
-  for name in second_actor other_id branch_use new_actor; do
+  for name in second_actor other_id branch_use new_actor release_app_on_branch; do
     mkdir -p "$d/$name"
     cp -R "$TOOLS/../templates" "$d/$name/templates"
     case "$name" in
+      release_app_on_branch) target=standards/main.json
+        edit='.bypass_actors = [{"actor_id":6071518,"actor_type":"Integration","bypass_mode":"always"}]' ;;
       second_actor) target=shared-infra/release-tags.json
         edit='.bypass_actors += [{"actor_id":1,"actor_type":"OrganizationAdmin","bypass_mode":"always"}]' ;;
       other_id) target=shared-infra/release-tags.json

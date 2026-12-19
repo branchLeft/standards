@@ -1,5 +1,13 @@
 {
   "shared-infra": {
     "host release tags": ["bypass_actors: payload adds Integration (always)"]
+  },
+  "standards": {
+    "release tags": ["rules: payload drops the whole `required_signatures` rule"],
+    "release tag signatures": ["bypass_actors: payload adds Integration (always)"]
+  },
+  "github-workflows": {
+    "versions": ["rules: payload drops the whole `required_signatures` rule"],
+    "release tag signatures": ["bypass_actors: payload adds Integration (always)"]
   }
 }

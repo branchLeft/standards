@@ -4,8 +4,10 @@
   "enforcement": "active",
   "conditions": {
     "ref_name": {
-      "exclude": [],
-      "include": ["refs/tags/v*"]
+      "include": [
+        "refs/tags/v*"
+      ],
+      "exclude": []
     }
   },
   "rules": [
@@ -17,9 +19,6 @@
     },
     {
       "type": "update"
-    },
-    {
-      "type": "required_signatures"
     }
   ],
   "bypass_actors": []
