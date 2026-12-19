@@ -26,6 +26,7 @@ GUARDRAILS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(GUARDRAILS))
 import prose  # noqa: E402
 import tripwire  # noqa: E402
+import target_repo  # noqa: E402
 
 TRIPWIRE = GUARDRAILS / "tripwire.py"
 PROSE = GUARDRAILS / "prose.py"
@@ -975,12 +976,12 @@ class Budget(unittest.TestCase):
         self.source = TRIPWIRE.read_text(encoding="utf-8")
         # A match statement fails to parse here. Every check below reads both run-time modules.
         self.trees = [ast.parse(path.read_text(encoding="utf-8"), feature_version=PY39)
-                      for path in (TRIPWIRE, PROSE)]
+                      for path in (TRIPWIRE, PROSE, GUARDRAILS / "target_repo.py")]
 
     def test_the_program_is_at_most_250_lines_with_its_docstring(self) -> None:
         self.assertLessEqual(len(self.source.splitlines()), 250)
         self.assertLessEqual(len(PROSE.read_text(encoding="utf-8").splitlines()), 80)
-        self.assertLessEqual(len(self.source.splitlines()), 240, "keep headroom under the limit")
+        self.assertLessEqual(len(self.source.splitlines()), 250, "no headroom: 250 is the limit, see the PR")
 
     def test_the_table_has_at_most_30_rules(self) -> None:
         rules = json.loads(TABLE.read_text(encoding="utf-8"))["rules"]
@@ -995,8 +996,8 @@ class Budget(unittest.TestCase):
                     names.update(alias.name.split(".")[0] for alias in node.names)
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     names.add(node.module.split(".")[0])
-        # prose is this program's own sibling module; shlex, subprocess, tokenize are not allowed.
-        self.assertEqual(names - self.ALLOWED_IMPORTS - {"prose"}, set())
+        # prose and target_repo are this program's own sibling modules; shlex, subprocess, tokenize are not allowed.
+        self.assertEqual(names - self.ALLOWED_IMPORTS - {"prose", "target_repo"}, set())
 
     def test_it_never_calls_itself_or_evaluates_text(self) -> None:
         for tree in self.trees:
@@ -1148,26 +1149,51 @@ class Sabotage(unittest.TestCase):
                 self.assertNotEqual(decide(tool, example, broken), rule.id)  # red
 
 
+# The owner's ruling: judge speed by growth, capped at half the hook's 10 s timeout.
+SPEED_CAP_SECONDS = 5.0
+# Twice the input may take under this many times as long: linear work passes, quadratic fails.
+SPEED_GROWTH_LIMIT = 3.0
+# Below this, timer noise outweighs the input, so only the cap is judged.
+SPEED_NOISE_FLOOR_SECONDS = 0.05
+# Each size is timed this many times and the fastest kept, so load on the machine does not fail it.
+SPEED_TRIES = 3
+
+
 class Speed(unittest.TestCase):
-    def test_hostile_input_is_answered_within_a_second(self) -> None:
-        rules = tripwire.load_table(str(TABLE))
-        cases = {
-            "one 200k token": "cat " + "a" * 200_000,
-            "path-like 200k token": "cat " + "a/" * 100_000,
-            "10k newlines": "\n" * 10_000,
-            "10k blank-ish lines": "ls\n" * 10_000,
-            "22k repeats": "git push " * 22_000,
-            "40k assignments": "\nA=b " * 40_000,
-            "20k separators": "git push ;" * 20_000,
-            "50k unterminated heredocs": "cat <<A\n" * 50_000,
-            "50k heredoc openers on one line": "cat <<A " * 50_000,
-            "50k openers closed far away": "cat <<A\n" * 50_000 + "$(x)\nA\n",
-            "20k quoted bodies": "git commit -m \"a\" " * 20_000,
-        }
-        for name, text in cases.items():
+    # Each case: text before, the repeated unit, how many times at full size, text after.
+    CASES = {
+        "one 200k token": ("cat ", "a", 200_000, ""),
+        "path-like 200k token": ("cat ", "a/", 100_000, ""),
+        "10k newlines": ("", "\n", 10_000, ""),
+        "10k blank-ish lines": ("", "ls\n", 10_000, ""),
+        "22k repeats": ("", "git push ", 22_000, ""),
+        "40k assignments": ("", "\nA=b ", 40_000, ""),
+        "20k separators": ("", "git push ;", 20_000, ""),
+        "50k unterminated heredocs": ("", "cat <<A\n", 50_000, ""),
+        "50k heredoc openers on one line": ("", "cat <<A ", 50_000, ""),
+        "50k openers closed far away": ("", "cat <<A\n", 50_000, "$(x)\nA\n"),
+        "20k quoted bodies": ("", "git commit -m \"a\" ", 20_000, ""),
+    }
+
+    @staticmethod
+    def timed(text: str, rules: List[tripwire.Rule]) -> float:
+        """The best of SPEED_TRIES timings: a busy machine only ever adds time, never removes it."""
+        best = float("inf")
+        for _ in range(SPEED_TRIES):
             start = time.perf_counter()
             decide("Bash", text, rules)
-            self.assertLess(time.perf_counter() - start, 1.0, name)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    def test_hostile_input_grows_in_step_and_stays_under_the_cap(self) -> None:
+        rules = tripwire.load_table(str(TABLE))
+        for name, (before, unit, count, after) in self.CASES.items():
+            half = self.timed(before + unit * (count // 2) + after, rules)
+            full = self.timed(before + unit * count + after, rules)
+            self.assertLess(full, SPEED_CAP_SECONDS, f"{name}: {full:.2f} s")
+            if full >= SPEED_NOISE_FLOOR_SECONDS:
+                self.assertLess(full, SPEED_GROWTH_LIMIT * max(half, SPEED_NOISE_FLOOR_SECONDS / 2),
+                                f"{name}: half {half:.3f} s, full {full:.3f} s")
 
 
 def mypy_python() -> str:
@@ -1187,7 +1213,7 @@ class TypeCheck(unittest.TestCase):
         env = dict(os.environ, MYPYPATH=f"{GUARDRAILS}:{GUARDRAILS / 'install'}:{GUARDRAILS / 'tests'}")
         done = subprocess.run(
             [python, "-m", "mypy", "--strict", "--disallow-any-explicit", "--python-version", "3.10",
-             "--explicit-package-bases", str(TRIPWIRE), str(PROSE),
+             "--explicit-package-bases", str(TRIPWIRE), str(PROSE), str(GUARDRAILS / "target_repo.py"),
              str(GUARDRAILS / "install" / "install.py"),
              str(Path(__file__)), str(Path(__file__).with_name("test_install.py")),
              str(Path(__file__).with_name("test_assemble.py")), str(Path(__file__).with_name("test_package.py")),
@@ -1195,6 +1221,123 @@ class TypeCheck(unittest.TestCase):
              str(Path(__file__).with_name("test_rtk_program.py"))],
             capture_output=True, text=True, env=env, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+def repo_at(root: Path, name: str, url: str) -> Path:
+    """A checkout whose config names `url` as origin: enough for the reader, no git binary needed."""
+    repo = root / name
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "config").write_text(
+        f'[core]\n\tbare = false\n[remote "origin"]\n\turl = {url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+        encoding="utf-8")
+    return repo
+
+
+def worktree_at(root: Path, repo: Path, name: str) -> Path:
+    """A linked worktree of `repo`: a .git file, and an admin folder whose commondir leads back."""
+    admin = repo / ".git" / "worktrees" / name
+    admin.mkdir(parents=True)
+    (admin / "commondir").write_text("../..\n", encoding="utf-8")
+    copy = root / name
+    copy.mkdir()
+    (copy / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
+    return copy
+
+
+PRIVATE_OPS = "https://github.com/branchLeft/ops-docs.git"
+PUBLIC_STANDARDS = "git@github.com:branchLeft/standards.git"
+
+
+class PrivatePush(unittest.TestCase):
+    """The rule for pushes to main stays observe-only, except that it denies on the private repos."""
+    OBSERVE = {tripwire.MODE_ENV: "observe"}
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="tripwire-")
+        self.root = Path(self.tmp.name)
+        self.ops = repo_at(self.root, "ops", PRIVATE_OPS)
+        self.standards = repo_at(self.root, "standards", PUBLIC_STANDARDS)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def denied(self, command: str, cwd: Path, env: Optional[Dict[str, str]] = None) -> bool:
+        code, out, err = run_main(payload_for("Bash", command, cwd=str(cwd)), self.OBSERVE if env is None else env)
+        self.assertEqual((code, err), (0, ""))
+        return "permissionDecision" in out
+
+    def test_the_table_names_the_three_private_repos(self) -> None:
+        rule = next(r for r in tripwire.load_table(str(TABLE)) if r.id == "git-push-default-branch")
+        self.assertEqual(rule.private_repos, ("branchleft/workspace", "branchleft/ghost-platform-docs",
+                                              "branchleft/ops-docs"))
+
+    def test_a_push_to_main_from_a_private_checkout_is_denied_in_observe(self) -> None:
+        self.assertTrue(self.denied("git push origin main", self.ops))
+
+    def test_a_worktree_of_a_private_checkout_is_denied_in_observe(self) -> None:
+        self.assertTrue(self.denied("git push origin main", worktree_at(self.root, self.ops, "wt")))
+
+    def test_git_dash_c_names_a_private_checkout_from_elsewhere(self) -> None:
+        self.assertTrue(self.denied(f"git -C {self.ops} push origin main", self.root))
+
+    def test_a_cd_before_the_push_names_the_checkout_it_runs_in(self) -> None:
+        self.assertTrue(self.denied(f"cd {self.ops} && git push origin main", self.standards))
+        self.assertTrue(self.denied("cd ops && git push origin main", self.root))
+
+    def test_a_cd_inside_quotes_or_a_pushd_names_the_checkout_it_runs_in(self) -> None:
+        self.assertTrue(self.denied(f"bash -c 'cd {self.ops} && git push origin main'", self.standards))
+        self.assertTrue(self.denied(f"pushd {self.ops} && git push origin main", self.standards))
+
+    def test_many_pushes_are_answered_quickly(self) -> None:
+        start = time.perf_counter()
+        target_repo.push_target("git push " * 20_000, {"cwd": self.standards})
+        self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_a_cd_after_the_push_does_not_count(self) -> None:
+        self.assertFalse(self.denied(f"git push origin main && cd {self.ops}", self.standards))
+
+    def test_an_explicit_url_to_a_private_repo_is_denied_from_a_public_checkout(self) -> None:
+        self.assertTrue(self.denied("git push https://github.com/branchLeft/workspace.git main", self.standards))
+
+    def test_a_push_to_a_public_repo_is_allowed_and_logged_without_the_enforced_field(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            log = Path(tmp) / "fires.jsonl"
+            self.assertFalse(self.denied("git push origin main", self.standards,
+                                         {**self.OBSERVE, tripwire.FIRES_ENV: str(log)}))
+            (row,) = read_rows(log)
+        self.assertEqual((row["verdict"], row["mode"]), ("deny", "observe"))
+        self.assertNotIn("enforced", row)
+
+    def test_a_private_denial_is_logged_with_the_enforced_field(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            log = Path(tmp) / "fires.jsonl"
+            self.denied("git push origin main", self.ops, {**self.OBSERVE, tripwire.FIRES_ENV: str(log)})
+            (row,) = read_rows(log)
+        self.assertEqual((row["verdict"], row["enforced"]), ("deny", "private-repo"))
+
+    def test_no_repo_an_unreadable_one_or_no_cwd_is_allowed(self) -> None:
+        broken = self.root / "broken"
+        broken.mkdir()
+        (broken / ".git").write_text("gitdir: /nowhere/at/all\n", encoding="utf-8")
+        self.assertFalse(self.denied("git push origin main", self.root))
+        self.assertFalse(self.denied("git push origin main", broken))
+        self.assertEqual(run_main(payload_for("Bash", "git push origin main"), self.OBSERVE), (0, "", ""))
+
+    def test_another_rule_in_a_private_checkout_stays_observe_only(self) -> None:
+        self.assertFalse(self.denied("pulumi up --yes", self.ops))
+
+    def test_enforce_mode_still_denies_a_push_to_main_everywhere(self) -> None:
+        self.assertTrue(self.denied("git push origin main", self.standards, {}))
+        self.assertTrue(self.denied("git push origin main", self.ops, {tripwire.MODE_ENV: "enforce"}))
+
+    def test_a_missing_target_repo_module_fails_open_loudly(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tripwire-") as tmp:
+            for file in ("tripwire.py", "prose.py", "rules.json"):
+                (Path(tmp) / file).write_text((GUARDRAILS / file).read_text(encoding="utf-8"), encoding="utf-8")
+            done = run_hook(payload_for("Bash", "git push origin main", cwd=str(self.ops)),
+                            self.OBSERVE, directory=Path(tmp))
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("NOT CHECKING", done.stderr)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "Read"})
 TOOLS = FILE_TOOLS | {"Bash"}
 MAX_RULES = 30
 MAX_MESSAGE = 520  # the Route sentence, then the Instead line
-RULE_KEYS = frozenset("id enabled tools pattern unless message barrier class worktree_ok".split())
+RULE_KEYS = frozenset("id enabled tools pattern unless message barrier class worktree_ok enforce_for_repos".split())
 FRAGMENT_REF = re.compile(r"\{[a-z_]+\}")
 HERE = os.path.dirname(os.path.abspath(__file__))  # the table and prose.py sit here
 UNQUOTED_HEREDOC = re.compile(r"<<-?[ \t]*\w")
@@ -55,6 +55,7 @@ class Rule:
     barrier: str
     enabled: bool
     worktree_ok: bool = False
+    private_repos: Optional[Tuple[str, ...]] = None  # observe mode still denies pushes to these
 
 
 def _text(item: Dict[str, object], key: str, where: str) -> str:
@@ -91,12 +92,14 @@ def _rule(item: object, fragments: Dict[str, str], seen: List[str]) -> Rule:
     if kind not in CLASSES or len(message) > MAX_MESSAGE or "Route:" not in message:
         raise TableError(f"{where}: bad class, or a message over {MAX_MESSAGE} or with no Route:")
     unless = item.get("unless")
+    repos = item.get("enforce_for_repos")
     return Rule(
         name, kind, tuple(str(tool) for tool in tools),
         _compile(_text(item, "pattern", where), fragments, where),
         _compile(unless, fragments, where) if isinstance(unless, str) else None,
         message, _text(item, "barrier", where), item.get("enabled", True) is True,
         item.get("worktree_ok", False) is True,
+        private_repos=tuple(r.lower() for r in repos) if isinstance(repos, list) and repos and all(isinstance(r, str) for r in repos) else None,
     )
 
 
@@ -221,16 +224,21 @@ def main() -> int:
         payload: object = json.loads(sys.stdin.read())
         tool, text = subject_of(payload)
         rule = first_match(rules, tool, text) if text else None
+        private = False
+        if rule is not None and mode == "observe" and rule.private_repos is not None:
+            from target_repo import push_target  # beside this file, as prose is; a missing one fails open
+            private = push_target(text, payload) in rule.private_repos
     except Exception as err:  # noqa: BLE001 - every failure here is the fail-open path
         note = f"{type(err).__name__}: {err}".replace("\n", " ")
         sys.stderr.write(f"tripwire: NOT CHECKING this call, it is allowed ({note})\n")
         return 1
     seen: Dict[str, object] = {"mode": "observe"} if mode == "observe" else {}
     if rule is not None:
-        if mode == "enforce":  # observe logs the match and prints no denial
+        if mode == "enforce" or private:  # observe logs a match; it denies only on the private repos
             sys.stdout.write(deny_output(rule, text))
             sys.stdout.flush()
-        log_row(tool, text, payload, dict(seen, verdict="deny", rule=rule.id, **{"class": rule.kind}))
+        log_row(tool, text, payload, dict(seen, verdict="deny", rule=rule.id, **{"class": rule.kind},
+                                          **({"enforced": "private-repo"} if private else {})))
     elif text and os.environ.get(ALLOWS_ENV) == "1":
         log_row(tool, text, payload, dict(seen, allowed=True))
     return 0
