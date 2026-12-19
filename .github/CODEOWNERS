@@ -31,6 +31,8 @@
 # release_commit.py writes the release branch with the release App token, so it
 # is owned with the workflow that runs it.
 /tools/release_commit.py             @branchLeft/branchleft-admin
+# release_tag.py cuts the release tag with the same App token, so it is owned too.
+/tools/release_tag.py                @branchLeft/branchleft-admin
 # These two hold the App that can change every repository's ruleset.
 /.github/workflows/ruleset-apply.yml  @branchLeft/branchleft-admin
 /.github/workflows/ruleset-watch.yml  @branchLeft/branchleft-admin

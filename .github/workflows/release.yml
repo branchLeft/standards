@@ -2,27 +2,22 @@ name: Release
 
 # Keeps one "Version Packages" pull request open and up to date from the
 # pending changesets on main. Merging that pull request consumes the
-# changesets and bumps the one shared version of the lockstep packages. It
-# does not tag or publish: the signed tag that publish.yml needs is still cut
-# by hand (RELEASING.md).
+# changesets and bumps the one shared version of the lockstep packages.
 #
-# THE RELEASE PULL REQUEST IS AN OWNER MERGE until AUTHORISATIONS says
-# otherwise: no agent holds a release tag, and the release is cut from the
-# commit this pull request lands. .github/CODEOWNERS owns
-# packages/*/CHANGELOG.md, which every release pull request writes and an
-# ordinary one never does, so the code-owner review requirement (REPO-1)
-# holds the merge for the owner.
+# After that pull request merges, the same workflow cuts vX.Y.Z on its merge
+# commit (tools/release_tag.py) with the App token; an App-token tag starts
+# publish.yml, a GITHUB_TOKEN one would not. No person cuts a tag by hand.
+#
+# THE RELEASE PULL REQUEST IS AN OWNER MERGE: .github/CODEOWNERS owns
+# packages/*/CHANGELOG.md, so the code-owner review (REPO-1) holds it.
 #
 # The pull request is opened with a GitHub App installation token, not
 # GITHUB_TOKEN, because a pull request opened with GITHUB_TOKEN triggers no
-# pull_request run and so could never go green. The App is branchleft-release,
-# a dedicated App; the author login the changeset gate exempts is
+# pull_request run. The App is branchleft-release; its author login is
 # `branchleft-release[bot]` (scripts/changeset_gate.py RELEASE_AUTHOR). The
-# token comes from the `release-pr` environment's variable RELEASE_APP_ID and
-# secret RELEASE_APP_PRIVATE_KEY. The environment is limited to `main` and has
-# no reviewer, so a pull request's code never holds the key and the run needs
-# no approval. The owner creates the App and the environment and places the
-# values; see RELEASING.md.
+# token comes from the `release-pr` environment (variable RELEASE_APP_ID,
+# secret RELEASE_APP_PRIVATE_KEY), limited to `main` with no reviewer. The
+# owner creates the App and environment; see RELEASING.md.
 
 on:
   push:
@@ -40,8 +35,11 @@ jobs:
     name: Open or update the release pull request
     runs-on: ubuntu-latest
     # Nothing here writes with GITHUB_TOKEN; every write uses the App token.
+    # pull-requests: read lets the detect step ask which pull request merged to
+    # this commit; it never writes.
     permissions:
       contents: read
+      pull-requests: read
     timeout-minutes: 10
     environment: release-pr
 
@@ -72,6 +70,16 @@ jobs:
           count=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
+      # Reads no release credential. cut=true only when this commit is the merge
+      # of the release pull request; the tag it names is the one shared version.
+      - name: Detect a merged release pull request
+        id: released
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 tools/release_tag.py detect --repo "$REPOSITORY" --sha "$SHA" >> "$GITHUB_OUTPUT"
+
       - name: Fail visibly when the App is not set up
         if: steps.pending.outputs.count != '0'
         env:
@@ -88,7 +96,7 @@ jobs:
         run: pnpm version-packages
 
       - name: Mint the release token
-        if: steps.pending.outputs.count != '0'
+        if: steps.pending.outputs.count != '0' || steps.released.outputs.cut == 'true'
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -132,3 +140,15 @@ jobs:
           else
             gh pr create --base main --head changeset-release/main --title 'chore: version packages' --body "$body"
           fi
+
+      # Cuts vX.Y.Z on this merge commit, annotated, through the App token. The
+      # tag starts publish.yml. The tag object is not signed (the API cannot
+      # sign), so publish.yml refuses it until the owner's signature decision
+      # is made; see RELEASING.md. Refuses to run on any other commit.
+      - name: Cut the release tag
+        if: steps.released.outputs.cut == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 tools/release_tag.py cut --repo "$REPOSITORY" --sha "$SHA"
