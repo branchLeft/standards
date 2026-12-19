@@ -92,7 +92,10 @@ def order_problems(text: str) -> list[str]:
         problems.append("the cut-tag job runs pnpm or version-packages, so it could tag a rewritten manifest")
     if "group: release-tag-${{ github.sha }}" not in cut:
         problems.append("the cut-tag job is not in a per-commit concurrency group")
-    if "group: release-pr" not in before:
+    head = text.split("\njobs:\n", 1)[0]
+    if "group: release-pr" in head:
+        problems.append("the release-pr group is at workflow level, so a cut-tag run can be cancelled by a later push")
+    if "    concurrency:\n      group: release-pr\n" not in before:
         problems.append("the release-pr job lost its release-pr concurrency group")
     if cut.find("Detect a merged release pull request") > cut.find("- name: Cut the release tag"):
         problems.append("the cut runs before the detect step")
@@ -112,6 +115,24 @@ class WorkflowOrderTest(unittest.TestCase):
     def test_sabotage_shared_group_is_red(self) -> None:
         text = CUT_ORDER.read_text().replace("group: release-tag-${{ github.sha }}", "group: release-tag", 1)
         self.assertTrue(any("per-commit" in p for p in order_problems(text)))
+
+    def test_sabotage_workflow_level_group_is_red(self) -> None:
+        # The dropped-run race: the release-pr group back at workflow level covers cut-tag too.
+        text = CUT_ORDER.read_text().replace(
+            "    concurrency:\n      group: release-pr\n      cancel-in-progress: false\n", "", 1
+        ).replace("\njobs:\n", "\nconcurrency:\n  group: release-pr\n  cancel-in-progress: false\n\njobs:\n", 1)
+        self.assertTrue(any("workflow level" in p for p in order_problems(text)))
+
+
+class AppTaggerTest(unittest.TestCase):
+    def test_app_identity_is_accepted(self) -> None:
+        self.assertTrue(rt.app_tagger({"name": "branchleft-release[bot]", "email": "1+branchleft-release[bot]@users.noreply.github.com"}))
+
+    def test_other_identity_is_refused(self) -> None:
+        self.assertFalse(rt.app_tagger({"name": "branchleft-agent[bot]", "email": "2+branchleft-agent[bot]@users.noreply.github.com"}))
+
+    def test_missing_tagger_is_refused(self) -> None:
+        self.assertFalse(rt.app_tagger(None))
 
 
 class CandidateTagTest(unittest.TestCase):

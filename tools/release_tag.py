@@ -22,6 +22,9 @@ from pathlib import Path
 
 RELEASE_HEAD = "changeset-release/main"
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
+# The tagger check_release_tag.py demands (its APP_TAGGER_NAME and APP_TAGGER_EMAIL_SUFFIX).
+APP_TAGGER_NAME = "branchleft-release[bot]"
+APP_TAGGER_EMAIL_SUFFIX = "+branchleft-release[bot]@users.noreply.github.com"
 
 
 class ReleaseError(Exception):
@@ -101,6 +104,13 @@ def decide(pulls: list[dict[str, object]], sha: str, versions: set[str], tag_exi
     return Decision(cut=True, tag=tag)
 
 
+def app_tagger(tagger: object) -> bool:
+    """Whether a tag object's tagger is the release App's identity, as check_release_tag.py judges it."""
+    if not isinstance(tagger, dict):
+        return False
+    return tagger.get("name") == APP_TAGGER_NAME and str(tagger.get("email", "")).endswith(APP_TAGGER_EMAIL_SUFFIX)
+
+
 def gh_api(method: str, endpoint: str, fields: dict[str, str]) -> object:
     """Call the REST API through gh with string fields. Returns the parsed JSON body."""
     command = ["gh", "api", "--method", method, endpoint]
@@ -155,6 +165,12 @@ def cut(repo: str, sha: str, root: Path) -> Decision:
     tag_object = gh_api("POST", f"repos/{repo}/git/tags", {"tag": decision.tag, "message": f"standards {decision.tag}", "object": sha, "type": "commit"})
     if not isinstance(tag_object, dict) or not isinstance(tag_object.get("sha"), str):
         raise ReleaseError("the tag object came back without a sha")
+    # Read back what GitHub stamped, and stop before the ref exists: an unreferenced
+    # tag object is harmless, but a ref with the wrong tagger burns the version,
+    # because check_release_tag.py refuses it and the ruleset forbids moving it.
+    stamped = gh_api("GET", f"repos/{repo}/git/tags/{tag_object['sha']}", {})
+    if not isinstance(stamped, dict) or not app_tagger(stamped.get("tagger")):
+        raise ReleaseError(f"the tag object's tagger is not {APP_TAGGER_NAME}; no ref was created, so {decision.tag} is still free")
     gh_api("POST", f"repos/{repo}/git/refs", {"ref": f"refs/tags/{decision.tag}", "sha": str(tag_object["sha"])})
     return decision
 

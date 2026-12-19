@@ -385,7 +385,7 @@ def sabotages() -> list[Sabotage]:
         return lambda t: t.replace("      RELEASE_BRANCH: changeset-release/main\n", "      RELEASE_BRANCH: changeset-release/main\n      T: " + value + "\n", 1)
 
     def top_env(value: str) -> Callable[[str], str]:
-        return lambda t: t.replace("concurrency:\n", "env:\n  T: " + value + "\n\nconcurrency:\n", 1)
+        return lambda t: t.replace("\njobs:\n", "\nenv:\n  T: " + value + "\n\njobs:\n", 1)
 
     return [
         Sabotage("no environment", lambda t: t.replace("    environment: release-pr\n", "", 1), "does not run in the release-pr environment"),

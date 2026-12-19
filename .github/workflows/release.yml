@@ -26,10 +26,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-pr
-  cancel-in-progress: false
-
 jobs:
   release-pr:
     name: Open or update the release pull request
@@ -39,6 +35,11 @@ jobs:
       contents: read
     timeout-minutes: 10
     environment: release-pr
+    # On the job, not the workflow: a workflow-level group would also hold the
+    # cut-tag job, and a pending run in a group is cancelled by a later one.
+    concurrency:
+      group: release-pr
+      cancel-in-progress: false
 
     env:
       RELEASE_BRANCH: changeset-release/main
