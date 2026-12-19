@@ -53,6 +53,8 @@ run "check-shield-licence.py" python3 "$TOOLS/check-shield-licence.py" --self-te
 run "key_inventory.py" python3 "$TOOLS/key_inventory.py" --self-test
 # key_inventory: the fixtures cover every key type and refuse a private key.
 run "key_inventory tests" python3 -m unittest discover -s "$TOOLS/tests" -p "test_key_inventory.py"
+# check_release_tag.py (branchLeft/workspace#4521): the publish gate accepts a signed tag or an App-created one on main, and refuses the rest.
+run "check_release_tag tests" python3 -m unittest discover -s "$TOOLS/tests" -p "test_check_release_tag.py"
 run "check-docs-site.sh"   bash "$TOOLS/check-docs-site.sh" --self-test
 # check-coverage.sh: self-tested like every other gate, but deliberately
 # absent from GATES in standards-audit.sh and from
