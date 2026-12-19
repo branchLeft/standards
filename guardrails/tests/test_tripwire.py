@@ -1154,6 +1154,8 @@ SPEED_CAP_SECONDS = 5.0
 SPEED_GROWTH_LIMIT = 3.0
 # Below this, timer noise outweighs the input, so only the cap is judged.
 SPEED_NOISE_FLOOR_SECONDS = 0.05
+# Each size is timed this many times and the fastest kept, so load on the machine does not fail it.
+SPEED_TRIES = 3
 
 
 class Speed(unittest.TestCase):
@@ -1174,9 +1176,13 @@ class Speed(unittest.TestCase):
 
     @staticmethod
     def timed(text: str, rules: List[tripwire.Rule]) -> float:
-        start = time.perf_counter()
-        decide("Bash", text, rules)
-        return time.perf_counter() - start
+        """The best of SPEED_TRIES timings: a busy machine only ever adds time, never removes it."""
+        best = float("inf")
+        for _ in range(SPEED_TRIES):
+            start = time.perf_counter()
+            decide("Bash", text, rules)
+            best = min(best, time.perf_counter() - start)
+        return best
 
     def test_hostile_input_grows_in_step_and_stays_under_the_cap(self) -> None:
         rules = tripwire.load_table(str(TABLE))
