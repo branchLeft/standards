@@ -10,35 +10,12 @@ Versions are bumped by [Changesets](https://github.com/changesets/changesets), w
 
 1. In the change PR, run `pnpm changeset` and pick the bump, or `pnpm changeset --empty` if nothing is released. Commit the `.changeset/*.md` file. The CI changeset gate fails a PR that changes a package without one.
 2. PR, review, merge.
-3. `pnpm version-packages` consumes the pending changesets and bumps all four `package.json` files to one version. This runs in the release pull request that the release workflow opens and keeps up to date on `main`. Merging that pull request does not tag or publish. The release workflow opens it as the `branchleft-release` GitHub App (a dedicated App, not the agents' `branchleft-agent`), so CI runs on it, and it is an **owner merge** until `AUTHORISATIONS.md` grants agents a release tag: `.github/CODEOWNERS` owns `packages/*/CHANGELOG.md`, which only a release pull request writes. The App's id and key come from the `release-pr` environment (limited to `main`, no reviewer) as the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`; the owner places them.
-4. Tag the merge commit of the release pull request, **annotated and signed**:
+3. `pnpm version-packages` consumes the pending changesets and bumps all four `package.json` files to one version. This runs in the release pull request that the release workflow opens and keeps up to date on `main`. The release workflow opens it as the `branchleft-release` GitHub App (a dedicated App, not the agents' `branchleft-agent`), so CI runs on it. Merging it is an **owner merge**: `.github/CODEOWNERS` owns `packages/*/CHANGELOG.md`, which only a release pull request writes. The App's id and key come from the `release-pr` environment (limited to `main`, no reviewer) as the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`; the owner places them.
+4. **The tag is cut by the workflow, never by hand.** When the release pull request has merged, the `cut-tag` job of `release.yml` runs on that merge commit, in its own per-commit concurrency group and never running `version-packages`. It checks that the commit is that pull request and that no changeset is pending (`tools/release_tag.py detect`). If it is, it cuts `vX.Y.Z` on that commit (`tools/release_tag.py cut`) with the `branchleft-release` App token. A tag pushed with `GITHUB_TOKEN` starts no workflow; an App-token tag starts `publish.yml`. The tag is refused unless every `packages/*/package.json` carries that one version, the version is plain `X.Y.Z`, and the tag does not already exist. Tags are never moved or cut twice. Do not run `git tag` or `git push` for a release.
 
-   ```bash
-   git tag -s v0.4.0 -m "standards v0.4.0"
-   git push origin v0.4.0
-   ```
+   The tag ruleset must let the release App create tags. Check it with `gh api repos/branchLeft/standards/rulesets` and read each tag ruleset's `required_signatures` rule and `bypass_actors`.
 
-   The tag ruleset requires signatures, but it cannot enforce this on its own:
-   GitHub validates the signature of the **commit a tag points at**, not the tag
-   object, so a lightweight tag placed on a merge commit that GitHub's own
-   web-flow key signed satisfies the rule without anyone having signed a tag.
-
-   `publish.yml` therefore checks the tag object's own type and verification
-   before it builds anything, through `tools/check_release_tag.py`. A lightweight
-   or unverified tag fails the release rather than publishing under it.
-
-   **The one exception (owner ruling, 19 Dec, branchLeft/workspace#4521).** The
-   GitHub API cannot sign a tag, so a release tag cut by CI cannot be signed.
-   The `branchleft-release` App may therefore create the tag through a CI
-   workflow. The check accepts an annotated tag only when all four hold: the
-   tag's tagger is the App's noreply identity; the push was sent by the App
-   (the workflow event's `sender.login`, passed to the tool, never read from the
-   tag); the commit it points at is verified by GitHub; and that commit is
-   reachable from main. A tag author can write the tagger field, so the sender
-   is the check that binds the tag to the App. A lightweight tag is always
-   refused. Agents never cut a release tag by hand.
-
-5. `publish.yml` fires on `v*.*.*` and publishes all four to GitHub Packages.
+5. `publish.yml` fires on `v*.*.*` (a tag pushed by the App token) and publishes all four to GitHub Packages.
    Never `npm publish` locally.
 
    The workflow packs each package once, signs that tarball with a GitHub
