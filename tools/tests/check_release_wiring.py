@@ -37,6 +37,9 @@ PERSIST_FALSE = re.compile(r"\s+persist-credentials:\s*false\s*$")
 # the Git Data API, so GitHub signs it; a local commit or push is unsigned and
 # the ruleset refuses it. Its name is the whole allowance: no argument is read.
 RELEASE_COMMIT = ("python3", "tools/release_commit.py")
+# The one program that cuts the release tag on the merge commit, through the API
+# with the same token. Its arguments are read by the program, not here.
+RELEASE_TAG = ("python3", "tools/release_tag.py")
 
 
 @dataclass(frozen=True)
@@ -226,8 +229,8 @@ def _shell_line(line: str, seen: list[tuple[str, str]], refused: list[str]) -> N
             seen.append(("gh", sub))
             if sub != "pr":
                 refused.append(f"gh {sub}".strip())
-        elif (token, tokens[index] if index < len(tokens) else "") == RELEASE_COMMIT:
-            seen.append(RELEASE_COMMIT)
+        elif (token, tokens[index] if index < len(tokens) else "") in (RELEASE_COMMIT, RELEASE_TAG):
+            seen.append((token, tokens[index]))
             index += 1
         else:
             refused.append(token)
@@ -270,6 +273,7 @@ RULES = (
     "signed-commit",
     "uses-push",
     "uses-pr",
+    "uses-tag",
 )
 
 
@@ -306,7 +310,7 @@ def check_text(text: str, off: frozenset[str] = frozenset()) -> list[str]:
         if any(reads_key(line) for line in job.head):
             flag("key-job", f"{where}: the App private key is read outside the token step, at the job level")
 
-        pushes = pulls = 0
+        pushes = pulls = tags = 0
         for i, step in enumerate(job.steps):
             label = f"{where} step {step.name!r}"
             if any(CHECKOUT.search(line) for line in step.lines) and not any(PERSIST_FALSE.fullmatch(line) for line in step.lines):
@@ -326,22 +330,32 @@ def check_text(text: str, off: frozenset[str] = frozenset()) -> list[str]:
                     flag("pin-version", f"{label}: create-github-app-token pin carries no vX.Y.Z comment")
             if i not in minting and any(reads_key(line) for line in step.lines):
                 flag("key-step", f"{label}: the App private key is read outside the token step")
+            if not minting and any(reads_token(line, ids) for line in step.lines):
+                flag("before-minted", f"{label}: the release token is read in a job that mints none")
             if i in minting or not any(reads_token(line, ids) for line in step.lines):
                 continue
             commands, refused = shell_commands(step.run_body)
             is_push, is_pull = RELEASE_COMMIT in commands, ("gh", "pr") in commands
+            is_tag = RELEASE_TAG in commands
             if minting and i < minting[0]:
                 flag("before-minted", f"{label}: the release token is read before it is minted")
-            if not (is_push or is_pull):
-                flag("push-or-pr", f"{label}: the release token reaches a step that is neither a release commit nor a gh pr step")
+            if not (is_push or is_pull or is_tag):
+                flag("push-or-pr", f"{label}: the release token reaches a step that is neither a release commit, a release tag nor a gh pr step")
             elif refused:
                 flag("allow-list", f"{label}: the release token reaches a step that runs {refused[0]}, which is not on the git and gh allow-list")
             pushes += is_push
             pulls += is_pull
-        if minting and pushes == 0:
+            tags += is_tag
+        # release-pr opens the release pull request; cut-tag cuts the tag. Each
+        # must use the token in its own way, and no other minting job may exist.
+        if minting and job.name not in ("release-pr", "cut-tag"):
+            flag("uses-push", f"{where}: a job other than release-pr or cut-tag mints the release token")
+        if minting and job.name == "release-pr" and pushes == 0:
             flag("uses-push", f"{where}: no release commit step uses the release token")
-        if minting and pulls == 0:
+        if minting and job.name == "release-pr" and pulls == 0:
             flag("uses-pr", f"{where}: no gh pr step uses the release token")
+        if minting and job.name == "cut-tag" and tags == 0:
+            flag("uses-tag", f"{where}: no release tag step uses the release token")
     return problems
 
 
@@ -371,7 +385,7 @@ def sabotages() -> list[Sabotage]:
         return lambda t: t.replace("      RELEASE_BRANCH: changeset-release/main\n", "      RELEASE_BRANCH: changeset-release/main\n      T: " + value + "\n", 1)
 
     def top_env(value: str) -> Callable[[str], str]:
-        return lambda t: t.replace("concurrency:\n", "env:\n  T: " + value + "\n\nconcurrency:\n", 1)
+        return lambda t: t.replace("\njobs:\n", "\nenv:\n  T: " + value + "\n\njobs:\n", 1)
 
     return [
         Sabotage("no environment", lambda t: t.replace("    environment: release-pr\n", "", 1), "does not run in the release-pr environment"),
@@ -395,17 +409,17 @@ def sabotages() -> list[Sabotage]:
             lambda t: t.replace("        with:\n          persist-credentials: false", "        with:\n          token: " + token + "\n          persist-credentials: false", 1),
             "read before it is minted",
         ),
-        Sabotage("token in a later step that is neither push nor pr", later_step(token), "neither a release commit nor a gh pr step"),
-        Sabotage("token read by a later step as steps['token']", later_step("${{ steps['token'].outputs.token }}"), "neither a release commit nor a gh pr step"),
-        Sabotage("token read by a later step as steps.token.outputs['token']", later_step("${{ steps.token.outputs['token'] }}"), "neither a release commit nor a gh pr step"),
-        Sabotage("token read by a later step as Steps.Token", later_step("${{ Steps.Token.Outputs.Token }}"), "neither a release commit nor a gh pr step"),
-        Sabotage("token read by a later step through toJSON(steps)", later_step("${{ toJSON(steps) }}"), "neither a release commit nor a gh pr step"),
-        Sabotage("token read by a later step through a computed index", later_step("${{ steps[format('{0}', 'token')].outputs.token }}"), "neither a release commit nor a gh pr step"),
-        Sabotage("token read by a later step through needs", later_step("${{ needs.mint.outputs.token }}"), "neither a release commit nor a gh pr step"),
+        Sabotage("token in a later step that is neither push nor pr", later_step(token), "neither a release commit, a release tag nor a gh pr step"),
+        Sabotage("token read by a later step as steps['token']", later_step("${{ steps['token'].outputs.token }}"), "neither a release commit, a release tag nor a gh pr step"),
+        Sabotage("token read by a later step as steps.token.outputs['token']", later_step("${{ steps.token.outputs['token'] }}"), "neither a release commit, a release tag nor a gh pr step"),
+        Sabotage("token read by a later step as Steps.Token", later_step("${{ Steps.Token.Outputs.Token }}"), "neither a release commit, a release tag nor a gh pr step"),
+        Sabotage("token read by a later step through toJSON(steps)", later_step("${{ toJSON(steps) }}"), "neither a release commit, a release tag nor a gh pr step"),
+        Sabotage("token read by a later step through a computed index", later_step("${{ steps[format('{0}', 'token')].outputs.token }}"), "neither a release commit, a release tag nor a gh pr step"),
+        Sabotage("token read by a later step through needs", later_step("${{ needs.mint.outputs.token }}"), "neither a release commit, a release tag nor a gh pr step"),
         Sabotage(
             "token in a later third-party action",
             lambda t: t.replace(rebuild, "      - uses: example/some-action@v1\n        with:\n          token: " + token + "\n\n" + rebuild, 1),
-            "neither a release commit nor a gh pr step",
+            "neither a release commit, a release tag nor a gh pr step",
         ),
         Sabotage("token at job level", job_env(token), later),
         Sabotage("token at job level as steps['token']", job_env("${{ steps['token'].outputs.token }}"), later),
@@ -461,7 +475,23 @@ def sabotages() -> list[Sabotage]:
         Sabotage("token action pinned to a branch", lambda t: t.replace(mint_line, "actions/create-github-app-token@main", 1), "not a 40-character commit SHA"),
         Sabotage("token action pinned to a short SHA", lambda t: t.replace(mint_line, "actions/create-github-app-token@f418cff # v3.4.0", 1), "not a 40-character commit SHA"),
         Sabotage("token action pin without a version comment", lambda t: t.replace(mint_line, mint_line.split(" #")[0], 1), "carries no vX.Y.Z comment"),
-        Sabotage("token step removed", lambda t: re.sub(r"      - name: Mint the release token\n.*?\n\n", "", t, count=1, flags=re.S), "minted nowhere"),
+        Sabotage(
+            "tag step runs pnpm before the cut",
+            lambda t: t.replace("        run: python3 tools/release_tag.py cut", "        run: pnpm run x; python3 tools/release_tag.py cut", 1),
+            "which is not on the git and gh allow-list",
+        ),
+        Sabotage(
+            "detect step reads the release token before it is minted",
+            lambda t: t.replace("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          REPOSITORY: ${{ github.repository }}\n          SHA:", "          GH_TOKEN: ${{ steps.token.outputs.token }}\n          REPOSITORY: ${{ github.repository }}\n          SHA:", 1),
+            "read before it is minted",
+        ),
+        Sabotage("token step removed", lambda t: re.sub(r"      - name: Mint the release token\n.*?\n\n", "", t, count=1, flags=re.S), "mints none"),
+        Sabotage("every token step removed", lambda t: re.sub(r"      - name: Mint the release token\n.*?\n\n", "", t, flags=re.S), "minted nowhere"),
+        Sabotage(
+            "tag step no longer uses the token",
+            lambda t: t.replace("          GH_TOKEN: " + token + "\n          REPOSITORY: ${{ github.repository }}\n          SHA: ${{ github.sha }}\n        run: python3 tools/release_tag.py cut", "          GH_TOKEN: ${{ github.token }}\n          REPOSITORY: ${{ github.repository }}\n          SHA: ${{ github.sha }}\n        run: python3 tools/release_tag.py cut", 1),
+            "no release tag step uses the release token",
+        ),
     ]
 
 
