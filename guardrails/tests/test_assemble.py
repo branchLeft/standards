@@ -246,7 +246,7 @@ class Assembly:
 
     def unpack(self, name: str, when: int, lock: Optional[Dict[str, str]] = None, serial: int = SERIAL,
                in_step: bool = True) -> Path:
-        """The seven files of this checkout, laid out as the owner command unpacks them, all dated `when`,
+        """The nine files of this checkout, laid out as the owner command unpacks them, all dated `when`,
         with a serial file that says `serial` and the digest of the inputs as they are here."""
         tree = Path(self.top, name)
         for member in install.TREE_MEMBERS:
@@ -294,7 +294,7 @@ class Assemble(unittest.TestCase):
             code, out, err = box.assemble()
             self.assertEqual((code, err), (0, ""), out)
             self.assertEqual(sorted(os.listdir(box.out)), sorted(["bin", install.MANIFEST_NAME, "commit.txt", "desk_bell.py", "install.py",
-                                                                  "managed-settings.json", "prose.py", "rules.json", "tripwire.py"]))
+                                                                  "managed-settings.json", "prose.py", "rules.json", "target_repo.py", "tripwire.py"]))
             self.assertEqual(sorted(os.listdir(box.out / "bin")), ["LICENSE-rtk", "rtk", "rtk-source.txt"])
             for item in install.PAYLOAD:
                 self.assertEqual(stat.S_IMODE(os.lstat(box.out / item.name).st_mode), item.mode, item.name)

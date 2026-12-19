@@ -156,7 +156,12 @@
       "tools": ["Bash"],
       "pattern": "{start}git{gitg}[ \\t]+push\\b[^;&|\\n]{0,300}(?:\\s--mirror\\b|[ \\t]['\"]?\\+?(?:[\\w./-]*:)?(?:refs/heads/)?(?:main|master)(?=[\\s;&|)`'\"]|$))",
       "message": "A push to main or master, or a force, delete or mirror push, was refused. Route: push a branch from a worktree with `python3 .claude/hooks/push_verified.py --sync` (signed commits) and open a pull request; merging goes by the merge route, never by pushing to the default branch.\nInstead: python3 .claude/hooks/push_verified.py --sync",
-      "barrier": "rulesets on the public repos; none yet on the three private repos",
+      "barrier": "rulesets on the public repos reject direct pushes to main; on the three private repos (enforce_for_repos) this rule denies even in observe mode, so it blocks there",
+      "enforce_for_repos": [
+        "branchLeft/workspace",
+        "branchLeft/ghost-platform-docs",
+        "branchLeft/ops-docs"
+      ],
       "class": "irreversible"
     },
     {
