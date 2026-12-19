@@ -26,6 +26,7 @@ GUARDRAILS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(GUARDRAILS))
 import prose  # noqa: E402
 import tripwire  # noqa: E402
+import target_repo  # noqa: E402
 
 TRIPWIRE = GUARDRAILS / "tripwire.py"
 PROSE = GUARDRAILS / "prose.py"
@@ -1282,6 +1283,15 @@ class PrivatePush(unittest.TestCase):
     def test_a_cd_before_the_push_names_the_checkout_it_runs_in(self) -> None:
         self.assertTrue(self.denied(f"cd {self.ops} && git push origin main", self.standards))
         self.assertTrue(self.denied("cd ops && git push origin main", self.root))
+
+    def test_a_cd_inside_quotes_or_a_pushd_names_the_checkout_it_runs_in(self) -> None:
+        self.assertTrue(self.denied(f"bash -c 'cd {self.ops} && git push origin main'", self.standards))
+        self.assertTrue(self.denied(f"pushd {self.ops} && git push origin main", self.standards))
+
+    def test_many_pushes_are_answered_quickly(self) -> None:
+        start = time.perf_counter()
+        target_repo.push_target("git push " * 20_000, {"cwd": self.standards})
+        self.assertLess(time.perf_counter() - start, 1.0)
 
     def test_a_cd_after_the_push_does_not_count(self) -> None:
         self.assertFalse(self.denied(f"git push origin main && cd {self.ops}", self.standards))

@@ -12,9 +12,9 @@ import re
 
 URL = r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?(?![\w.-])"
 REMOTE = re.compile(URL)
-PUSH_URL = re.compile(r"\bpush\b[^;&|\n]*?" + URL)  # a URL the push itself names wins
+SEGMENT = re.compile(r"[^;&|\n]+")  # one command between separators
 PUSH = re.compile(r"\bpush\b")
-CD = re.compile(r"(?:^|[;&|(\s])cd[ \t]+(['\"]?)([^\s'\";&|]+)\1")
+CD = re.compile(r"(?:^|[;&|(\s'\"])(?:cd|pushd)[ \t]+(['\"]?)([^\s'\";&|]+)\1")
 GIT_C = re.compile(r"\bgit[ \t]+-C[ \t]+(['\"]?)([^\s'\";&|]+)\1")
 ORIGIN = re.compile(r'\[remote "origin"\][^\[]*?^[ \t]*url[ \t]*=[ \t]*(\S+)', re.M)
 
@@ -60,6 +60,16 @@ def origin_repo(start: str) -> str:
 
 def push_target(text: str, payload: object) -> str:
     """ORG/NAME a Bash command pushes to: the URL it names, else the origin of its directory; '' when unknown."""
-    named = PUSH_URL.search(text)
     raw = payload.get("cwd") if isinstance(payload, dict) else None
-    return named.group(1).lower() if named else origin_repo(_run_dir(text, raw if isinstance(raw, str) else ""))
+    named = _named_url(text)
+    return named or origin_repo(_run_dir(text, raw if isinstance(raw, str) else ""))
+
+
+def _named_url(text: str) -> str:
+    """ORG/NAME of the first URL a push names in its own command, ''; one pass over the text."""
+    for segment in SEGMENT.finditer(text):
+        pushed = PUSH.search(segment.group())
+        found = REMOTE.search(segment.group(), pushed.end()) if pushed else None
+        if found:
+            return found.group(1).lower()
+    return ""

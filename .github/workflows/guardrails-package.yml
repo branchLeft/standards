@@ -652,7 +652,7 @@ jobs:
           grep -qx "INFO  built from commit $HEAD_SHA, serial $SERIAL" "$RUNNER_TEMP/verify.txt"
           grep -q 'WRITE REFUSED  rules.json' "$RUNNER_TEMP/verify.txt"
           grep -q '^OK    the rtk program rewrote `git status`' "$RUNNER_TEMP/verify.txt"
-          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (10 files in the folder, 1 managed settings file)"
+          test "$(tail -n 1 "$RUNNER_TEMP/verify.txt")" = "VERIFIED $DEST manifest sha256 $MANIFEST (11 files in the folder, 1 managed settings file)"
 
       - name: a drop-in that appears after the install makes verify say NOT VERIFIED, an empty folder does not, and other files are only listed
         run: |
