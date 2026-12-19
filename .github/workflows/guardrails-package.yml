@@ -153,7 +153,9 @@ jobs:
           shift
           if [ "$cmd" = apply ]; then
             sum=$(sudo cat "$RP/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
-            exec sudo "$PY" -I -B "$RP/install.py" apply --source "$RP" --expect-manifest-sha256 "$sum" "$@"
+            # The rehearsal's runner account stands in for the `agent` reader, as in the owner's command rehearsal.
+            reader=$(id -un)
+            exec sudo "$PY" -I -B "$RP/install.py" apply --bell-reader "$reader" --source "$RP" --expect-manifest-sha256 "$sum" "$@"
           fi
           exec sudo "$PY" -I -B "$RP/install.py" "$cmd" --source "$RP" "$@"
           EOF
