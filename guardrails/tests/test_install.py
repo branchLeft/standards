@@ -1627,8 +1627,205 @@ class Housekeeping(unittest.TestCase):
 
     def test_no_mode_or_log_text_in_the_install_leaks_a_home_path_or_work_item(self) -> None:
         text = Path(install.__file__).read_text(encoding="utf-8")
-        self.assertNotIn("/Users/", text)
+        # The one allowed /Users/ is the shared folder of the Desk bell (not anyone's home), named once in BELL_DIR.
+        self.assertNotIn("/Users/", text.replace("/Users/Shared/branchleft-bell", ""))
         self.assertNotIn("/home/", text)
+
+
+class BellDirectory(unittest.TestCase):
+    """The Desk bell directory the install makes: owned by the owner's account, mode 2750, holding only the bell file.
+    Run against a temp folder with a recording fchown; nothing under /Users/Shared is touched. Sabotage: set
+    BELL_DIR_MODE to 0o1777 and the mode tests go red."""
+
+    def host_for(self, box: "Box", owner: Optional[int] = 501, reader: Optional[int] = 4321,
+                 calls: Optional[List[Tuple[int, int, int]]] = None) -> install.Host:
+        record = calls if calls is not None else []
+        return dataclasses.replace(
+            box.host, bell_owner=lambda: owner, bell_reader=lambda: reader,
+            fchown=lambda fd, uid, gid: record.append((fd, uid, gid)))
+
+    def test_apply_makes_the_bell_directory_owned_by_the_owner_and_closed_to_everyone_else(self) -> None:
+        calls: List[Tuple[int, int, int]] = []
+        with Box() as box:
+            host = self.host_for(box, calls=calls)
+            code, out, err = box.run("apply", host=host)
+            self.assertEqual((code, err), (0, ""))
+            bell = host.bell_dir
+            self.assertEqual(stat.S_IMODE(os.lstat(bell).st_mode), 0o2750)
+            self.assertEqual(os.lstat(bell).st_mode & 0o022, 0, "no account but the owner may write")
+            self.assertTrue(any(uid == 501 and gid == 4321 for _, uid, gid in calls))
+            self.assertIn("mode 2750", out)
+
+    def test_an_existing_directory_at_2750_owned_by_the_owner_is_taken(self) -> None:
+        with Box() as box:
+            host = self.host_for(box, owner=os.getuid())
+            os.makedirs(host.bell_dir)
+            os.chmod(host.bell_dir, 0o2750)
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual((code, err), (0, ""))
+
+    def test_an_existing_directory_the_owner_left_open_is_refused_not_adopted(self) -> None:
+        with Box() as box:
+            host = self.host_for(box, owner=os.getuid())
+            os.makedirs(host.bell_dir)
+            os.chmod(host.bell_dir, 0o1777)
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual(code, 1)
+            self.assertIn("not root's or the owner's", err)
+            self.assertEqual(stat.S_IMODE(os.lstat(host.bell_dir).st_mode), 0o1777)
+
+    def test_an_existing_directory_of_another_account_is_refused(self) -> None:
+        with Box() as box:
+            host = self.host_for(box, owner=os.getuid() + 1)
+            os.makedirs(host.bell_dir)
+            os.chmod(host.bell_dir, 0o750)
+            with self.assertRaises(OSError) as caught:
+                install.ensure_bell_directory(host)
+            self.assertIn("not root's or the owner's", str(caught.exception))
+
+    def test_an_existing_directory_holding_another_entry_is_refused(self) -> None:
+        with Box() as box:
+            host = self.host_for(box, owner=os.getuid())
+            os.makedirs(host.bell_dir)
+            os.chmod(host.bell_dir, 0o2750)
+            with open(os.path.join(host.bell_dir, "planted.txt"), "w", encoding="utf-8") as handle:
+                handle.write("x")
+            with self.assertRaises(OSError) as caught:
+                install.ensure_bell_directory(host)
+            self.assertIn("planted.txt", str(caught.exception))
+
+    def test_it_refuses_before_changing_anything_when_the_owner_is_unknown(self) -> None:
+        with Box() as box:
+            code, _, err = box.run("apply", host=self.host_for(box, owner=None))
+            self.assertEqual(code, 1)
+            self.assertIn("owner account is not known", err)
+            self.assertTrue(box.nothing_was_written())
+            self.assertFalse(os.path.lexists(os.path.join(box.top, "Users")))
+
+    def test_it_refuses_when_the_reader_account_is_absent(self) -> None:
+        with Box() as box:
+            code, _, err = box.run("apply", host=self.host_for(box, reader=None))
+            self.assertEqual(code, 1)
+            self.assertIn("does not exist", err)
+            self.assertTrue(box.nothing_was_written())
+
+    def test_a_symbolic_link_where_the_directory_goes_is_refused(self) -> None:
+        with Box() as box:
+            host = self.host_for(box)
+            elsewhere = os.path.join(box.top, "elsewhere")
+            os.makedirs(elsewhere)
+            os.makedirs(os.path.dirname(host.bell_dir))
+            os.symlink(elsewhere, host.bell_dir)
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual(code, 1)
+            self.assertIn("not a plain directory", err)
+            self.assertEqual([], os.listdir(elsewhere))
+
+    def test_a_directory_swapped_for_a_symlink_after_the_check_is_refused_and_its_target_untouched(self) -> None:
+        """The check (bell_problems) passes; then the path is replaced by a link to a private file. The descriptor is
+        opened without following links, so the swap is refused and the target keeps its mode and owner."""
+        calls: List[Tuple[int, int, int]] = []
+        with Box() as box:
+            host = self.host_for(box, calls=calls)
+            os.makedirs(os.path.dirname(host.bell_dir))
+            os.makedirs(host.bell_dir)
+            os.chmod(host.bell_dir, 0o2750)
+            self.assertEqual([], install.bell_problems(host))
+            victim = os.path.join(box.top, "private")  # a directory an agent would like root to re-own
+            os.mkdir(victim)
+            os.chmod(victim, 0o755)
+            os.rmdir(host.bell_dir)
+            os.symlink(victim, host.bell_dir)
+            with self.assertRaises(OSError) as caught:
+                install.ensure_bell_directory(host)
+            self.assertIn("symbolic link", str(caught.exception))
+            self.assertEqual(stat.S_IMODE(os.stat(victim).st_mode), 0o755)
+            self.assertEqual([], calls, "no owner or mode was set on anything")
+
+    def test_a_planted_link_cannot_be_created_in_a_directory_with_no_write_bit_for_the_creator(self) -> None:
+        """Simulated without a second account: with the write bit removed, the kernel refuses a link or a symlink
+        into the directory, as it would for an agent uid that has only group read and enter."""
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses directory modes")
+        with Box() as box:
+            host = self.host_for(box)
+            os.makedirs(host.bell_dir)  # makes the parent folder too
+            os.chmod(host.bell_dir, 0o2550)
+            try:
+                with self.assertRaises(PermissionError):
+                    os.symlink(box.package, os.path.join(host.bell_dir, "desk-bell.jsonl"))
+                with self.assertRaises(PermissionError):
+                    os.link(os.path.join(box.package, install.MANIFEST_NAME), os.path.join(host.bell_dir, "x"))
+            finally:
+                os.chmod(host.bell_dir, 0o2750)  # the temp folder must be removable when the box closes
+
+    def test_an_unreadable_directory_is_noted_as_not_checked_and_verify_does_not_fail_for_it(self) -> None:
+        """apply's last check runs verify as `nobody`, which cannot list a 2750 directory. Simulated here as the owner
+        with mode 0 on the directory: the listing is refused, so it is NOTED, never reported as a failure."""
+        if os.geteuid() == 0:
+            self.skipTest("root can read any directory")
+        with Box() as box:
+            host = self.host_for(box, owner=os.getuid())
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual(code, 0, err)
+            os.chmod(host.bell_dir, 0o0)
+            try:
+                problems, notes = install.bell_directory_problems(host)
+                self.assertEqual([], problems)
+                self.assertTrue(any("not checked as" in note for note in notes), notes)
+                code, out, err = box.run("verify", host=host)
+                self.assertNotIn("bell_directory", err)
+                self.assertIn("NOTE", out)
+                self.assertNotIn("STOP  " + host.bell_dir, out)
+                self.assertEqual(code, 0, err)
+            finally:
+                os.chmod(host.bell_dir, 0o2750)
+
+    def test_an_existing_bell_file_wider_than_0640_or_owned_by_someone_else_is_refused(self) -> None:
+        uid = os.getuid()
+        def stat_of(mode: int, owner: int) -> os.stat_result:
+            return os.stat_result((stat.S_IFREG | mode, 1, 1, 1, owner, 1, 0, 0, 0, 0))
+        self.assertIsNone(install.bell_file_refusal(stat_of(0o640, uid), uid))
+        self.assertIsNone(install.bell_file_refusal(stat_of(0o600, uid), uid))
+        self.assertIsNotNone(install.bell_file_refusal(stat_of(0o666, uid), uid))
+        self.assertIsNotNone(install.bell_file_refusal(stat_of(0o644, uid), uid))
+        self.assertIn("not by the owner", install.bell_file_refusal(stat_of(0o640, uid + 1), uid) or "")
+        self.assertIsNone(install.bell_file_refusal(stat_of(0o640, 0), uid), "root's own file is accepted")
+        with Box() as box:
+            host = self.host_for(box, owner=uid)
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual(code, 0, err)
+            path = os.path.join(host.bell_dir, install.BELL_FILE)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("")
+            os.chmod(path, 0o666)
+            with self.assertRaises(OSError) as caught:
+                install.ensure_bell_directory(host)
+            self.assertIn("wider than 640", str(caught.exception))
+            self.assertTrue(any("wider than" in p for p in install.bell_directory_problems(host)[0]))
+            os.chmod(path, 0o640)
+            self.assertIn(install.BELL_FILE, os.listdir(host.bell_dir))
+            install.ensure_bell_directory(host)
+
+    def test_verify_is_green_for_the_directory_apply_made_and_red_for_each_way_it_can_be_wrong(self) -> None:
+        with Box() as box:
+            host = self.host_for(box, owner=os.getuid())
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual(code, 0, err)
+            self.assertEqual([], install.bell_directory_problems(host)[0])
+            os.chmod(host.bell_dir, 0o2770)
+            self.assertTrue(any("writable by its group or others" in p for p in install.bell_directory_problems(host)[0]))
+            code, _, err = box.run("verify", host=host)
+            self.assertEqual(code, 1, "verify must be red for a directory another account can write")
+            self.assertIn("writable by its group or others", err)
+            os.chmod(host.bell_dir, 0o2750)
+            with open(os.path.join(host.bell_dir, "extra.txt"), "w", encoding="utf-8") as handle:
+                handle.write("x")
+            self.assertTrue(any("extra.txt" in p for p in install.bell_directory_problems(host)[0]))
+            os.unlink(os.path.join(host.bell_dir, "extra.txt"))
+            self.assertEqual([], install.bell_directory_problems(host)[0])
+            reader = dataclasses.replace(host, bell_reader_uid=lambda: os.getuid())
+            self.assertTrue(any("reader account" in p for p in install.bell_directory_problems(reader)[0]))
 
 
 if __name__ == "__main__":

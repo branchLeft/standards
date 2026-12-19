@@ -76,6 +76,14 @@ MANIFEST_NAME = "MANIFEST.sha256"
 LINE_RE = re.compile(r"^([0-9a-f]{64})  ([A-Za-z0-9._/-]+)$")
 DEFAULT_DEST = "/usr/local/libexec/branchleft-guardrails"
 DEFAULT_MANAGED = "/Library/Application Support/ClaudeCode/managed-settings.json"
+# The Desk bell's directory (the workspace's desk_bell.py writes its ring file here). Owned by the owner's admin account
+# (the account that ran this install under sudo), mode 2750, group the reader account's group: the reader enters through
+# the group, and no account but the owner can create an entry in it, so a planted link cannot reach the ring file.
+BELL_DIR = "/Users/Shared/branchleft-bell"
+BELL_DIR_MODE = 0o2750
+BELL_READER = "agent"
+BELL_FILE = "desk-bell.jsonl"  # the one entry the directory may hold (the workspace's ring file)
+BELL_FILE_MAX_MODE = 0o640  # the ring file is never wider: no account but the owner or root may write it
 CLT_PYTHON = ("/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework"
               "/Versions/3.9/bin/python3.9")
 PREVIOUS, DISCARD, STAGING = ".previous", ".discard", ".branchleft-guardrails-staging-"
@@ -106,6 +114,31 @@ def folder_modes(names: Sequence[str]) -> Dict[str, int]:
 
 
 FOLDER_NAMES = tuple(item.name for item in PAYLOAD if item.where == "folder")
+
+
+def bell_owner_uid() -> Optional[int]:
+    """The uid of the owner's account: the person who ran this under sudo (SUDO_USER), or None."""
+    name = os.environ.get("SUDO_USER", "")
+    try:
+        return pwd.getpwnam(name).pw_uid if name else None
+    except KeyError:
+        return None
+
+
+def bell_reader_gid() -> Optional[int]:
+    """The primary group of the reader account (BELL_READER), or None when it is not on this Mac."""
+    try:
+        return pwd.getpwnam(BELL_READER).pw_gid
+    except KeyError:
+        return None
+
+
+def bell_reader_uid() -> Optional[int]:
+    """The uid of the reader account (BELL_READER), or None when it is not on this Mac."""
+    try:
+        return pwd.getpwnam(BELL_READER).pw_uid
+    except KeyError:
+        return None
 
 
 def invoking_groups() -> List[int]:
@@ -176,6 +209,11 @@ class Host:
     members: Callable[[int], List[str]] = other_members  # accounts other than root in a group
     exchange: Callable[[str, str], bool] = swap_directories
     confirm: Callable[[], str] = read_confirmation  # the word the owner types to adopt a foreign file
+    bell_dir: str = BELL_DIR  # the Desk bell's directory (tests point it at a temp folder)
+    bell_owner: Callable[[], Optional[int]] = bell_owner_uid  # the owner's uid, None if unknown
+    bell_reader: Callable[[], Optional[int]] = bell_reader_gid  # the reader's group, None if absent
+    bell_reader_uid: Callable[[], Optional[int]] = bell_reader_uid  # the reader's uid, None if absent
+    fchown: Callable[[int, int, int], None] = os.fchown  # by descriptor: the bell directory is never named again
 
 
 REAL = Host()
@@ -1125,6 +1163,7 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     real, problems, _ = checks(dest, python, host, tree)
     problems = installer_problems(installer, host) + source_problems(source, host) + problems
     problems += managed_problems(managed, host)
+    problems += bell_problems(host)
     if problems:
         return stop("; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
                     + ". Nothing was changed. Run it from a root-only copy (README, Install).")
@@ -1197,6 +1236,10 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     say(f"{digest(files[MANAGED_NAME])}  {MANAGED_NAME} (installed at {managed})")
     if after:
         return stop("INSTALLED BUT FAILED ITS CHECK: " + "; ".join(after) + f". Run rollback. (interpreter {real})")
+    try:
+        say(ensure_bell_directory(host))
+    except OSError as err:
+        return stop(f"INSTALLED, BUT the Desk bell directory was not made: {err}. Run apply again once that is fixed.")
     say(f"INSTALLED {dest}")
     say(f"swap: {how}")
     say(f"managed settings: {wrote}")
@@ -1206,6 +1249,115 @@ def apply(dest: str, python: str, expect: str, host: Host, source: Path, tree: b
     if code:
         sys.stderr.write("STOP: the install is in place but failed the check above. Run rollback.\n")
     return code
+
+
+def bell_problems(host: Host) -> List[str]:
+    """What stops the Desk bell directory being made, checked before anything is changed."""
+    if host.bell_owner() in (None, 0):
+        return ["the owner account is not known: run apply through sudo from the owner's own account (SUDO_USER)"]
+    if host.bell_reader() is None:
+        return [f"the account {BELL_READER} does not exist on this Mac, so the Desk bell directory cannot be made"]
+    if os.path.islink(host.bell_dir) or (os.path.lexists(host.bell_dir) and not os.path.isdir(host.bell_dir)):
+        return [f"{host.bell_dir} is not a plain directory the install may use"]
+    return []
+
+
+def _open_bell_directory(path: str) -> Tuple[int, bool]:
+    """A descriptor for the bell directory and whether this call made it. The path is opened without following a link
+    and must be a directory; a missing one is made by root (in the sticky shared folder no agent can replace a root
+    entry). Everything after this uses the descriptor, so a link swapped in later is never followed."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        return os.open(path, flags), False
+    except FileNotFoundError:
+        os.mkdir(path, 0o755)
+        return os.open(path, flags), True
+    except OSError as err:
+        raise OSError(err.errno, f"{path} is a symbolic link or not a directory, so it is refused") from err
+
+
+def bell_file_refusal(st: os.stat_result, dir_owner: Optional[int]) -> Optional[str]:
+    """Why an existing bell file is refused, or None: one regular file with one name, owned by root or by the directory's
+    owner, and no wider than BELL_FILE_MAX_MODE."""
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return "is not one regular file"
+    if st.st_uid != 0 and st.st_uid != dir_owner:
+        return f"is owned by uid {st.st_uid}, not by the owner or root"
+    if stat.S_IMODE(st.st_mode) & ~BELL_FILE_MAX_MODE:
+        return f"has mode {stat.S_IMODE(st.st_mode):o}, wider than {BELL_FILE_MAX_MODE:o}"
+    return None
+
+
+def ensure_bell_directory(host: Host) -> str:
+    """Make, or put right, the Desk bell directory: owner the owner's account, group the reader's, mode 2750, and
+    holding only the bell file. An existing directory is taken only when root owns it, or the owner owns it already at
+    2750; anything else is refused, never adopted. Returns the line to print. Raises OSError when it cannot."""
+    owner, group = host.bell_owner(), host.bell_reader()
+    if owner is None or group is None:
+        raise OSError(errno.EINVAL, "the owner or the reader account is not known")
+    os.makedirs(os.path.dirname(host.bell_dir), exist_ok=True)
+    fd, made = _open_bell_directory(host.bell_dir)
+    try:
+        st = os.fstat(fd)
+        if not made and not (st.st_uid == 0 or (st.st_uid == owner and stat.S_IMODE(st.st_mode) == BELL_DIR_MODE)):
+            raise OSError(errno.EEXIST, f"{host.bell_dir} already exists and is not root's or the owner's at "
+                          f"{BELL_DIR_MODE:o}; move it aside and run apply again")
+        host.fchown(fd, owner, group)
+        os.fchmod(fd, BELL_DIR_MODE)  # after fchown: chown may clear the set-group bit
+        names = os.listdir(fd)
+        extra = sorted(name for name in names if name != BELL_FILE)
+        if extra:
+            raise OSError(errno.EEXIST, f"{host.bell_dir} holds {', '.join(extra)}, which the install did not make; "
+                          "move it aside and run apply again")
+        if BELL_FILE in names:
+            entry = os.stat(BELL_FILE, dir_fd=fd, follow_symlinks=False)
+            refusal = bell_file_refusal(entry, owner)
+            if refusal:
+                raise OSError(errno.EEXIST, f"{host.bell_dir}/{BELL_FILE} {refusal}; move it aside and run apply again")
+    finally:
+        os.close(fd)
+    return f"bell directory {host.bell_dir}: owner uid {owner}, group {BELL_READER}, mode {BELL_DIR_MODE:o}"
+
+
+def _who() -> str:
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return str(os.getuid())
+
+
+def bell_directory_problems(host: Host) -> Tuple[List[str], List[str]]:
+    """(problems, notes) for the bell directory. The type, mode and owner of the directory are read by every account,
+    since they need only search on the shared folder. The listing and the bell file are read only when this account can
+    search and read the directory; otherwise they are NOTED as not checked, never reported as failed. Read-only."""
+    path = host.bell_dir
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return [f"{path} is missing; the guardrails install makes it"], []
+    if not stat.S_ISDIR(st.st_mode):
+        return [f"{path} is not a plain directory"], []
+    problems: List[str] = []
+    if st.st_mode & 0o022:
+        problems.append(f"{path} is writable by its group or others (mode {stat.S_IMODE(st.st_mode):o})")
+    reader = host.bell_reader_uid()
+    if reader is not None and st.st_uid == reader:
+        problems.append(f"{path} is owned by the reader account")
+    skipped = [f"not checked as {_who()}: {path} cannot be listed by this account; the owner's verify lists it"]
+    if not os.access(path, os.R_OK | os.X_OK):
+        return problems, skipped
+    try:
+        names = sorted(os.listdir(path))
+        extra = [name for name in names if name != BELL_FILE]
+        if extra:
+            problems.append(f"{path} holds {', '.join(extra)}, which is not the bell file")
+        if BELL_FILE in names:
+            refusal = bell_file_refusal(os.lstat(os.path.join(path, BELL_FILE)), st.st_uid)
+            if refusal:
+                problems.append(f"{path}/{BELL_FILE} {refusal}")
+    except PermissionError:
+        return problems, skipped
+    return problems, []
 
 
 def probe(python: str, dest: str, command: str, env: Dict[str, str]) -> Tuple[int, str, str]:
@@ -1357,6 +1509,11 @@ def verify(dest: str, python: str, host: Host, tree: bool = True, managed: str =
     say(f"{'STOP' if mine else 'OK  '}  {managed}  "
         + ("; ".join(mine) if mine else f"root:wheel {FILE_MODE:04o}, readable by an ordinary user, "
            f"sha256 {manifest.get(MANAGED_NAME, '')[:16]}"))
+    bell, bell_notes = bell_directory_problems(host)
+    problems += bell
+    say(f"{'STOP' if bell else ('NOTE' if bell_notes else 'OK  ')}  {host.bell_dir}  "
+        + ("; ".join(bell) if bell else ("; ".join(bell_notes) if bell_notes else
+           "owner's directory, not writable by group or others, holding only the bell file")))
     also = other_entries(managed)
     if also:
         say(f"NOTE  also in {os.path.dirname(managed)}, which this does not judge: {', '.join(also)}")
@@ -1477,10 +1634,13 @@ STUB_RTK = (
 
 
 def fake_root(top: str) -> Host:
-    """The current user stands in for root, below `top`; nothing is chowned and sudo is never called."""
+    """The current user stands in for root, below `top`; nothing is chowned and sudo is never called. The bell
+    directory is made below `top` too, with a made-up owner and reader."""
     return Host(root_uid=os.getuid(), root_gid=os.stat(top).st_gid, trusted_from=top,
                 is_root=lambda: True, chown=lambda path, uid, gid: None, groups=lambda: [],
-                members=lambda gid: [])
+                members=lambda gid: [], bell_dir=os.path.join(top, "Users", "Shared", "branchleft-bell"),
+                bell_owner=lambda: os.getuid(), bell_reader=lambda: os.getgid(), bell_reader_uid=lambda: 4242,
+                fchown=lambda fd, uid, gid: None)
 
 
 STAND_IN_COMMIT, STAND_IN_SERIAL = "0123456789abcdef0123456789abcdef01234567", 1
