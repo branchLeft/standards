@@ -1148,26 +1148,45 @@ class Sabotage(unittest.TestCase):
                 self.assertNotEqual(decide(tool, example, broken), rule.id)  # red
 
 
+# The owner's ruling: judge speed by growth, capped at half the hook's 10 s timeout.
+SPEED_CAP_SECONDS = 5.0
+# Twice the input may take under this many times as long: linear work passes, quadratic fails.
+SPEED_GROWTH_LIMIT = 3.0
+# Below this, timer noise outweighs the input, so only the cap is judged.
+SPEED_NOISE_FLOOR_SECONDS = 0.05
+
+
 class Speed(unittest.TestCase):
-    def test_hostile_input_is_answered_within_a_second(self) -> None:
+    # Each case: text before, the repeated unit, how many times at full size, text after.
+    CASES = {
+        "one 200k token": ("cat ", "a", 200_000, ""),
+        "path-like 200k token": ("cat ", "a/", 100_000, ""),
+        "10k newlines": ("", "\n", 10_000, ""),
+        "10k blank-ish lines": ("", "ls\n", 10_000, ""),
+        "22k repeats": ("", "git push ", 22_000, ""),
+        "40k assignments": ("", "\nA=b ", 40_000, ""),
+        "20k separators": ("", "git push ;", 20_000, ""),
+        "50k unterminated heredocs": ("", "cat <<A\n", 50_000, ""),
+        "50k heredoc openers on one line": ("", "cat <<A ", 50_000, ""),
+        "50k openers closed far away": ("", "cat <<A\n", 50_000, "$(x)\nA\n"),
+        "20k quoted bodies": ("", "git commit -m \"a\" ", 20_000, ""),
+    }
+
+    @staticmethod
+    def timed(text: str, rules: List[tripwire.Rule]) -> float:
+        start = time.perf_counter()
+        decide("Bash", text, rules)
+        return time.perf_counter() - start
+
+    def test_hostile_input_grows_in_step_and_stays_under_the_cap(self) -> None:
         rules = tripwire.load_table(str(TABLE))
-        cases = {
-            "one 200k token": "cat " + "a" * 200_000,
-            "path-like 200k token": "cat " + "a/" * 100_000,
-            "10k newlines": "\n" * 10_000,
-            "10k blank-ish lines": "ls\n" * 10_000,
-            "22k repeats": "git push " * 22_000,
-            "40k assignments": "\nA=b " * 40_000,
-            "20k separators": "git push ;" * 20_000,
-            "50k unterminated heredocs": "cat <<A\n" * 50_000,
-            "50k heredoc openers on one line": "cat <<A " * 50_000,
-            "50k openers closed far away": "cat <<A\n" * 50_000 + "$(x)\nA\n",
-            "20k quoted bodies": "git commit -m \"a\" " * 20_000,
-        }
-        for name, text in cases.items():
-            start = time.perf_counter()
-            decide("Bash", text, rules)
-            self.assertLess(time.perf_counter() - start, 1.0, name)
+        for name, (before, unit, count, after) in self.CASES.items():
+            half = self.timed(before + unit * (count // 2) + after, rules)
+            full = self.timed(before + unit * count + after, rules)
+            self.assertLess(full, SPEED_CAP_SECONDS, f"{name}: {full:.2f} s")
+            if full >= SPEED_NOISE_FLOOR_SECONDS:
+                self.assertLess(full, SPEED_GROWTH_LIMIT * max(half, SPEED_NOISE_FLOOR_SECONDS / 2),
+                                f"{name}: half {half:.3f} s, full {full:.3f} s")
 
 
 def mypy_python() -> str:
