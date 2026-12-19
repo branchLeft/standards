@@ -8,8 +8,8 @@ A tag is accepted when it is an annotated tag and either:
   reports as verified and that is reachable from main.
 
 A lightweight tag is always refused, as is any tag whose commit is unverified
-or not on main. The App path is the owner's ruling in branchLeft/workspace#4521:
-the API cannot sign a tag, so CI cuts the release tag through the App instead.
+or not on main. The App path exists because the API cannot sign a tag, so CI cuts the release
+tag through the App instead (see RELEASING.md).
 
 Usage: check_release_tag.py --repo ORG/REPO --tag TAG
 The token is read from GH_TOKEN by gh. Exit 0 accepts, 1 refuses, 2 when the

@@ -52,7 +52,7 @@ jobs:
       # version assertion, because an unsigned release should fail before
       # anything is built against it. It accepts a signed annotated tag, or an
       # annotated tag the branchleft-release App created on a verified commit
-      # on main (branchLeft/workspace#4521). See RELEASING.md.
+      # on main. See RELEASING.md.
       - name: Assert the tag is annotated and signed, or App-created on main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

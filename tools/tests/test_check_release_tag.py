@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/check_release_tag.py: which release tags may publish (branchLeft/workspace#4521).
+"""Tests for tools/check_release_tag.py: which release tags may publish.
 
 judge() is tested on facts directly; fetch() is tested against a fake GitHub that
 answers the REST endpoints the tool reads, so no test contacts GitHub.
