@@ -4,14 +4,17 @@
 A tag is accepted when it is an annotated tag and either:
 
 - its own signature verifies (`git tag -s`), or
-- it was created by the branchleft-release GitHub App, on a commit GitHub
-  reports as verified and that is reachable from main.
+- all four hold for an annotated tag that the branchleft-release GitHub App
+  created: the tagger names that App's noreply identity, the push that created
+  it was sent by that App, the commit it points at is verified by GitHub, and
+  that commit is reachable from main.
 
-A lightweight tag is always refused, as is any tag whose commit is unverified
-or not on main. The App path exists because the API cannot sign a tag, so CI cuts the release
-tag through the App instead (see RELEASING.md).
+The sender is not read from the tag. The caller passes the workflow event's
+sender login, which GitHub sets and a tag author cannot write. A lightweight
+tag is always refused. The App path exists because the API cannot sign a tag,
+so CI cuts the release tag through the App instead (see RELEASING.md).
 
-Usage: check_release_tag.py --repo ORG/REPO --tag TAG
+Usage: check_release_tag.py --repo ORG/REPO --tag TAG --sender LOGIN
 The token is read from GH_TOKEN by gh. Exit 0 accepts, 1 refuses, 2 when the
 tag cannot be read from GitHub. Stdlib only, plus gh on PATH.
 Tests: tools/tests/test_check_release_tag.py (run by tools/tests/run.sh).
@@ -27,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+APP_LOGIN = "branchleft-release[bot]"
 APP_TAGGER_NAME = "branchleft-release[bot]"
 APP_TAGGER_EMAIL_SUFFIX = "+branchleft-release[bot]@users.noreply.github.com"
 
@@ -40,13 +44,14 @@ class Unreadable(Exception):
 
 @dataclass(frozen=True)
 class TagFacts:
-    """What GitHub says about one tag. Fields that do not apply are False or empty."""
+    """What is known about one tag push. Fields that do not apply are False or empty."""
 
     annotated: bool
     tag_signed: bool
     tag_reason: str
     tagger_name: str
     tagger_email: str
+    sender: str
     commit_verified: bool
     on_main: bool
 
@@ -63,13 +68,18 @@ def judge(facts: TagFacts) -> Verdict:
         return Verdict(False, "lightweight tag; RELEASING.md requires an annotated tag")
     if facts.tag_signed:
         return Verdict(True, "signed annotated tag")
-    app_created = facts.tagger_name == APP_TAGGER_NAME and facts.tagger_email.endswith(
-        APP_TAGGER_EMAIL_SUFFIX
+    tagger_is_app = (
+        facts.tagger_name == APP_TAGGER_NAME
+        and facts.tagger_email.endswith(APP_TAGGER_EMAIL_SUFFIX)
     )
-    if not app_created:
+    if not tagger_is_app:
         return Verdict(
             False,
-            f"tag's own signature did not verify ({facts.tag_reason}) and it was not created by branchleft-release",
+            f"tag's own signature did not verify ({facts.tag_reason}) and its tagger is not branchleft-release",
+        )
+    if facts.sender != APP_LOGIN:
+        return Verdict(
+            False, f"tag was pushed by {facts.sender!r}, not by branchleft-release"
         )
     if not facts.commit_verified:
         return Verdict(
@@ -98,12 +108,12 @@ def gh_runner(endpoint: str) -> dict[str, Any]:
     return loaded
 
 
-def fetch(repo: str, tag: str, run: Runner) -> TagFacts:
+def fetch(repo: str, tag: str, sender: str, run: Runner) -> TagFacts:
     """Read the tag's facts from GitHub. A lightweight tag stops early: its commit is not judged."""
     ref = run(f"repos/{repo}/git/ref/tags/{tag}")
     ref_object = ref.get("object", {})
     if ref_object.get("type") != "tag":
-        return TagFacts(False, False, "", "", "", False, False)
+        return TagFacts(False, False, "", "", "", sender, False, False)
     tag_object = run(f"repos/{repo}/git/tags/{ref_object['sha']}")
     verification = tag_object.get("verification", {})
     tagger = tag_object.get("tagger", {})
@@ -125,6 +135,7 @@ def fetch(repo: str, tag: str, run: Runner) -> TagFacts:
         tag_reason=str(verification.get("reason", "")),
         tagger_name=str(tagger.get("name", "")),
         tagger_email=str(tagger.get("email", "")),
+        sender=sender,
         commit_verified=commit_verified,
         on_main=on_main,
     )
@@ -136,9 +147,12 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--repo", required=True, help="ORG/REPO")
     parser.add_argument("--tag", required=True, help="the tag name, e.g. v0.4.0")
+    parser.add_argument(
+        "--sender", required=True, help="the workflow event's sender login"
+    )
     args = parser.parse_args(argv)
     try:
-        facts = fetch(args.repo, args.tag, gh_runner)
+        facts = fetch(args.repo, args.tag, args.sender, gh_runner)
     except Unreadable as error:
         print(f"::error::{args.tag}: cannot read the tag from GitHub: {error}")
         return 2

@@ -72,5 +72,6 @@ and unsigned tags in a sibling repo are already the precedent for how easily thi
 gets forgotten. The one exception, by the owner's ruling of 19 Dec
 (branchLeft/workspace#4521): a CI workflow may cut the release tag through the
 `branchleft-release` App, which cannot sign, and `tools/check_release_tag.py`
-accepts that annotated tag only on a verified commit on main. Agents never cut a
+accepts that annotated tag only when the App pushed it, its commit is verified and
+it is on main. Agents never cut a
 tag by hand. See [`RELEASING.md`](RELEASING.md).

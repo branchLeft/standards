@@ -57,7 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: python3 tools/check_release_tag.py --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+          # The login of the actor whose push created the tag, set by GitHub on the
+          # event. The tool never reads it from the tag object, which a tag author writes.
+          SENDER: ${{ github.event.sender.login }}
+        run: python3 tools/check_release_tag.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --sender "$SENDER"
 
       - name: Assert every package is on the tag's version
         env:

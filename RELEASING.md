@@ -30,11 +30,13 @@ Versions are bumped by [Changesets](https://github.com/changesets/changesets), w
    **The one exception (owner ruling, 19 Dec, branchLeft/workspace#4521).** The
    GitHub API cannot sign a tag, so a release tag cut by CI cannot be signed.
    The `branchleft-release` App may therefore create the tag through a CI
-   workflow, and the check accepts an annotated tag it created when the tag's
-   tagger is the App's noreply identity and the commit it points at is verified
-   by GitHub and reachable from main. A lightweight tag, a tag on an unverified
-   commit and a tag on a commit off main are still refused. Agents never cut a
-   release tag by hand.
+   workflow. The check accepts an annotated tag only when all four hold: the
+   tag's tagger is the App's noreply identity; the push was sent by the App
+   (the workflow event's `sender.login`, passed to the tool, never read from the
+   tag); the commit it points at is verified by GitHub; and that commit is
+   reachable from main. A tag author can write the tagger field, so the sender
+   is the check that binds the tag to the App. A lightweight tag is always
+   refused. Agents never cut a release tag by hand.
 
 5. `publish.yml` fires on `v*.*.*` and publishes all four to GitHub Packages.
    Never `npm publish` locally.
