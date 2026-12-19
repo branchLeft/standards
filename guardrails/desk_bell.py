@@ -22,11 +22,17 @@ SERVER_INFO = {"name": "desk-bell", "version": "1"}
 
 # Where the bell is written, one path for every account on the Mac: the Desk's helper runs in the owner's (admin)
 # account and the lead session in `agent`, so a file under either home is unreachable from the other. Expanded when
-# it is used, never at import. The directory is group- and other-writable (sticky), and the file is 0o666, so either
-# account can append; a ring holds only a Desk id and a closed kind, so that is all it lets another user write.
-SHARED_BELL_FILE = "/Users/Shared/branchleft/desk-bell.jsonl"
-SHARED_BELL_DIR_MODE = 0o1777
-SHARED_BELL_FILE_MODE = 0o666
+# it is used, never at import. The directory is owned by the owner's admin account and carries no write bit for any
+# other account (the guardrails install makes it, mode 2750, group readable by `agent`), so no agent uid can create
+# an entry in it: a hard link or symbolic link planted by an agent cannot reach the bell. The file is 0o640.
+SHARED_BELL_DIR = "/Users/Shared/branchleft-bell"
+SHARED_BELL_FILE = SHARED_BELL_DIR + "/desk-bell.jsonl"
+SHARED_BELL_FILE_MODE = 0o640
+# The file the helper wrote before the protected directory. Read only, for one transition, so rings it already holds
+# still count. It sits in the world-writable /Users/Shared, which is why it is never written again, and it is ignored
+# from this instant on: a planted line there counts for nothing after it.
+PREVIOUS_SHARED_BELL_FILE = "/Users/Shared/branchleft/desk-bell.jsonl"
+PREVIOUS_SHARED_READ_UNTIL = datetime.datetime(2027, 1, 31, tzinfo=datetime.timezone.utc)
 # The file the helper wrote before the shared path. Read only, so rings it already holds still count.
 LEGACY_BELL_FILE = os.path.join("~", ".claude", "desk-bell.jsonl")
 
@@ -304,6 +310,44 @@ def legacy_bell_path():
     return os.path.expanduser(LEGACY_BELL_FILE)
 
 
+def previous_shared_bell_path(now=None):
+    """The world-writable bell file of the transition, read only, or None once PREVIOUS_SHARED_READ_UNTIL has passed."""
+    moment = now or datetime.datetime.now(datetime.timezone.utc)
+    return PREVIOUS_SHARED_BELL_FILE if moment < PREVIOUS_SHARED_READ_UNTIL else None
+
+
+def older_bell_paths(now=None):
+    """Every bell file a reader still reads besides the current one: the account's own home file, then the transition
+    file while it is read."""
+    older = [legacy_bell_path()]
+    previous = previous_shared_bell_path(now)
+    if previous is not None:
+        older.append(previous)
+    return older
+
+
+def foreign_owned(parent):
+    """True when the protected directory exists and belongs to an account that is neither root nor this one."""
+    try:
+        st = os.lstat(parent)
+    except OSError:
+        return False
+    return st.st_uid not in (0, os.getuid())
+
+
+def open_bell_text(path):
+    """A text handle to a bell file, opened without following a link or blocking on a pipe; a file that is not a
+    regular file is refused, so a planted FIFO or link can never hang or redirect a reader."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, encoding="utf-8", errors="replace")
+
+
 def now_utc():
     return datetime.datetime.now(datetime.timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
@@ -352,13 +396,17 @@ def _refuse(reason):
 
 
 def _check_shared_directory(parent):
-    """The shared directory is world-writable, so it must be a real directory (not a symlink) and owned by root or
-    by the account writing. Another account's directory is refused, not written into."""
+    """The protected directory must be a real directory (not a symlink), owned by root or by the account writing, and
+    writable by its owner only. A missing directory is not made here: the guardrails install makes it, as root."""
+    if not os.path.lexists(parent):
+        _refuse("the bell directory is missing (the guardrails install makes it)")
     st = os.lstat(parent)
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
         _refuse("the bell directory is not a plain directory")
     if st.st_uid not in (0, os.getuid()):
         _refuse("the bell directory belongs to another account")
+    if st.st_mode & 0o022:
+        _refuse("the bell directory can be written by another account")
 
 
 def ring(card_id, kind, path=None, at=None, flags=None):
@@ -371,15 +419,15 @@ def ring(card_id, kind, path=None, at=None, flags=None):
     line = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
     target = path or bell_path()
     shared = target == bell_path()
+    if shared and foreign_owned(os.path.dirname(target)):
+        # The protected directory belongs to another account (the owner's, when this runs as `agent`): this writer
+        # rings into its own home file, which the watch reads. Never a write into a directory it does not own.
+        target, shared = legacy_bell_path(), False
     parent = os.path.dirname(target)
-    if parent:
-        if shared and not os.path.isdir(parent):
-            os.makedirs(parent, exist_ok=True)
-            _best_effort(os.chmod, parent, SHARED_BELL_DIR_MODE)  # umask would strip the other-write bit
-        else:
-            os.makedirs(parent, mode=0o700, exist_ok=True)
     if shared:
         _check_shared_directory(parent)
+    elif parent:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
     fd = _open_bell_file(target, SHARED_BELL_FILE_MODE if shared else 0o600)
     try:
         os.write(fd, line)
@@ -416,7 +464,7 @@ def _open_bell_file(target, mode):
         if st.st_nlink != 1:
             _refuse("the bell file has more than one name")
         if created:
-            os.fchmod(fd, mode)  # umask may have stripped the other-write bit; only a file this call made
+            os.fchmod(fd, mode)  # umask may strip bits; only a file this call made
     except BaseException:
         os.close(fd)
         raise
