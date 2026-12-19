@@ -810,7 +810,7 @@ jobs:
           NEW_RECORD=$(printf 'commit %s\nserial %s' "$NEW_SHA" "$NEW_SERIAL")
           test "$(sudo cat "$R/package-new/commit.txt")" = "$NEW_RECORD"
           NEW_SUM=$(sudo cat "$R/package-new/MANIFEST.sha256" | /usr/bin/shasum -a 256 | cut -d' ' -f1)
-          sudo "$PY" -I -B "$R/package-new/install.py" apply --source "$R/package-new" --expect-manifest-sha256 "$NEW_SUM" | tee "$RUNNER_TEMP/apply2.txt"
+          sudo "$PY" -I -B "$R/package-new/install.py" apply --bell-reader nobody --source "$R/package-new" --expect-manifest-sha256 "$NEW_SUM" | tee "$RUNNER_TEMP/apply2.txt"
           grep -q '^swap: exchanged in one atomic step' "$RUNNER_TEMP/apply2.txt"
           stat -f '%Su:%Sg %Sp %N' "$DEST" "$DEST.previous" "$DEST.previous"/* "$MANAGED" "$MANAGED.previous"
           if cmp -s "$DEST/rules.json" guardrails/rules.json; then echo "UNEXPECTED: the update did not change the table"; exit 1; fi
