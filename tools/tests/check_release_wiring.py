@@ -273,6 +273,7 @@ RULES = (
     "signed-commit",
     "uses-push",
     "uses-pr",
+    "uses-tag",
 )
 
 
@@ -309,7 +310,7 @@ def check_text(text: str, off: frozenset[str] = frozenset()) -> list[str]:
         if any(reads_key(line) for line in job.head):
             flag("key-job", f"{where}: the App private key is read outside the token step, at the job level")
 
-        pushes = pulls = 0
+        pushes = pulls = tags = 0
         for i, step in enumerate(job.steps):
             label = f"{where} step {step.name!r}"
             if any(CHECKOUT.search(line) for line in step.lines) and not any(PERSIST_FALSE.fullmatch(line) for line in step.lines):
@@ -329,6 +330,8 @@ def check_text(text: str, off: frozenset[str] = frozenset()) -> list[str]:
                     flag("pin-version", f"{label}: create-github-app-token pin carries no vX.Y.Z comment")
             if i not in minting and any(reads_key(line) for line in step.lines):
                 flag("key-step", f"{label}: the App private key is read outside the token step")
+            if not minting and any(reads_token(line, ids) for line in step.lines):
+                flag("before-minted", f"{label}: the release token is read in a job that mints none")
             if i in minting or not any(reads_token(line, ids) for line in step.lines):
                 continue
             commands, refused = shell_commands(step.run_body)
@@ -342,10 +345,17 @@ def check_text(text: str, off: frozenset[str] = frozenset()) -> list[str]:
                 flag("allow-list", f"{label}: the release token reaches a step that runs {refused[0]}, which is not on the git and gh allow-list")
             pushes += is_push
             pulls += is_pull
-        if minting and pushes == 0:
+            tags += is_tag
+        # release-pr opens the release pull request; cut-tag cuts the tag. Each
+        # must use the token in its own way, and no other minting job may exist.
+        if minting and job.name not in ("release-pr", "cut-tag"):
+            flag("uses-push", f"{where}: a job other than release-pr or cut-tag mints the release token")
+        if minting and job.name == "release-pr" and pushes == 0:
             flag("uses-push", f"{where}: no release commit step uses the release token")
-        if minting and pulls == 0:
+        if minting and job.name == "release-pr" and pulls == 0:
             flag("uses-pr", f"{where}: no gh pr step uses the release token")
+        if minting and job.name == "cut-tag" and tags == 0:
+            flag("uses-tag", f"{where}: no release tag step uses the release token")
     return problems
 
 
@@ -475,7 +485,13 @@ def sabotages() -> list[Sabotage]:
             lambda t: t.replace("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          REPOSITORY: ${{ github.repository }}\n          SHA:", "          GH_TOKEN: ${{ steps.token.outputs.token }}\n          REPOSITORY: ${{ github.repository }}\n          SHA:", 1),
             "read before it is minted",
         ),
-        Sabotage("token step removed", lambda t: re.sub(r"      - name: Mint the release token\n.*?\n\n", "", t, count=1, flags=re.S), "minted nowhere"),
+        Sabotage("token step removed", lambda t: re.sub(r"      - name: Mint the release token\n.*?\n\n", "", t, count=1, flags=re.S), "mints none"),
+        Sabotage("every token step removed", lambda t: re.sub(r"      - name: Mint the release token\n.*?\n\n", "", t, flags=re.S), "minted nowhere"),
+        Sabotage(
+            "tag step no longer uses the token",
+            lambda t: t.replace("          GH_TOKEN: " + token + "\n          REPOSITORY: ${{ github.repository }}\n          SHA: ${{ github.sha }}\n        run: python3 tools/release_tag.py cut", "          GH_TOKEN: ${{ github.token }}\n          REPOSITORY: ${{ github.repository }}\n          SHA: ${{ github.sha }}\n        run: python3 tools/release_tag.py cut", 1),
+            "no release tag step uses the release token",
+        ),
     ]
 
 

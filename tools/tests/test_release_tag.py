@@ -20,10 +20,13 @@ import release_tag as rt  # noqa: E402
 SHA = "a" * 40
 
 
-def release_pull(merge: str = SHA, merged: bool = True, head: str = rt.RELEASE_HEAD, base: str = "main") -> dict[str, object]:
+REPO = "branchLeft/standards"
+
+
+def release_pull(merge: str = SHA, merged: bool = True, head: str = rt.RELEASE_HEAD, base: str = "main", head_repo: str = REPO) -> dict[str, object]:
     return {
-        "head": {"ref": head},
-        "base": {"ref": base},
+        "head": {"ref": head, "repo": {"full_name": head_repo}},
+        "base": {"ref": base, "repo": {"full_name": REPO}},
         "merged_at": "2026-12-19T10:00:00Z" if merged else None,
         "merge_commit_sha": merge,
     }
@@ -56,6 +59,61 @@ class IsReleaseMergeTest(unittest.TestCase):
         self.assertFalse(rt.is_release_merge([], SHA))
 
 
+    def test_pending_changeset_at_the_merge_refuses(self) -> None:
+        with self.assertRaisesRegex(rt.ReleaseError, "pending"):
+            rt.decide([release_pull()], SHA, {"1.2.3"}, False, 1)
+
+
+class ForkTest(unittest.TestCase):
+    def test_fork_branch_with_the_release_name_is_not_a_release(self) -> None:
+        self.assertFalse(rt.is_release_merge([release_pull(head_repo="someone/standards")], SHA))
+
+
+class PendingTest(unittest.TestCase):
+    def test_readme_is_not_a_pending_changeset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".changeset").mkdir()
+            (root / ".changeset" / "README.md").write_text("x")
+            (root / ".changeset" / "a.md").write_text("x")
+            self.assertEqual([p.name for p in rt.pending_changesets(root)], ["a.md"])
+
+
+CUT_ORDER = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "release.yml"
+
+
+def order_problems(text: str) -> list[str]:
+    """What is wrong with where the tag is cut: it must be its own job, after detect, and never run version-packages."""
+    problems: list[str] = []
+    if "\n  cut-tag:\n" not in text:
+        return ["no cut-tag job"]
+    before, cut = text.split("\n  cut-tag:\n", 1)
+    if "version-packages" in cut or "pnpm" in cut:
+        problems.append("the cut-tag job runs pnpm or version-packages, so it could tag a rewritten manifest")
+    if "group: release-tag-${{ github.sha }}" not in cut:
+        problems.append("the cut-tag job is not in a per-commit concurrency group")
+    if "group: release-pr" not in before:
+        problems.append("the release-pr job lost its release-pr concurrency group")
+    if cut.find("Detect a merged release pull request") > cut.find("- name: Cut the release tag"):
+        problems.append("the cut runs before the detect step")
+    if "version-packages" in before and "pending.outputs.count" not in before:
+        problems.append("version-packages is no longer gated on pending changesets")
+    return problems
+
+
+class WorkflowOrderTest(unittest.TestCase):
+    def test_real_workflow_cuts_in_its_own_job(self) -> None:
+        self.assertEqual(order_problems(CUT_ORDER.read_text()), [])
+
+    def test_sabotage_version_packages_in_the_cut_job_is_red(self) -> None:
+        text = CUT_ORDER.read_text().replace("    steps:\n      - name: Checkout", "    steps:\n      - name: Checkout\n        run: pnpm version-packages\n      - name: Checkout", 1)
+        self.assertTrue(any("version-packages" in p for p in order_problems(text)))
+
+    def test_sabotage_shared_group_is_red(self) -> None:
+        text = CUT_ORDER.read_text().replace("group: release-tag-${{ github.sha }}", "group: release-tag", 1)
+        self.assertTrue(any("per-commit" in p for p in order_problems(text)))
+
+
 class CandidateTagTest(unittest.TestCase):
     def test_single_plain_version_gives_v_tag(self) -> None:
         self.assertEqual(rt.candidate_tag({"0.4.0"}), "v0.4.0")
@@ -75,18 +133,18 @@ class CandidateTagTest(unittest.TestCase):
 
 class DecideTest(unittest.TestCase):
     def test_release_merge_cuts_the_manifest_tag(self) -> None:
-        self.assertEqual(rt.decide([release_pull()], SHA, {"1.2.3"}, False), rt.Decision(cut=True, tag="v1.2.3"))
+        self.assertEqual(rt.decide([release_pull()], SHA, {"1.2.3"}, False, 0), rt.Decision(cut=True, tag="v1.2.3"))
 
     def test_ordinary_merge_cuts_nothing_even_with_bad_manifests(self) -> None:
-        self.assertEqual(rt.decide([], SHA, {"1.0.0", "2.0.0"}, False), rt.Decision(cut=False))
+        self.assertEqual(rt.decide([], SHA, {"1.0.0", "2.0.0"}, False, 0), rt.Decision(cut=False))
 
     def test_existing_tag_is_never_cut_again(self) -> None:
         with self.assertRaisesRegex(rt.ReleaseError, "already exists"):
-            rt.decide([release_pull()], SHA, {"1.2.3"}, True)
+            rt.decide([release_pull()], SHA, {"1.2.3"}, True, 0)
 
     def test_disagreeing_manifests_stop_a_release(self) -> None:
         with self.assertRaisesRegex(rt.ReleaseError, "disagree"):
-            rt.decide([release_pull()], SHA, {"1.2.3", "1.2.4"}, False)
+            rt.decide([release_pull()], SHA, {"1.2.3", "1.2.4"}, False, 0)
 
 
 class ManifestVersionsTest(unittest.TestCase):
