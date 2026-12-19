@@ -265,7 +265,7 @@ class Workflow(unittest.TestCase):
                       "top folder is not named for the ref",
                       "rtk.lock pins another digest, or another licence digest", "a lower serial is then refused", "must come with a serial higher than main's",
                       "a changed commit record in the install makes verify fail",
-                      "a file, a folder or a link beyond the eight", "the serial was not bumped with them"):
+                      "a file, a folder or a link beyond the nine", "the serial was not bumped with them"):
             self.assertIn(words, rehearse)
 
     def test_every_curl_in_the_workflow_ignores_curl_configuration(self) -> None:

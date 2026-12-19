@@ -66,6 +66,7 @@ PAYLOAD: Tuple[Item, ...] = (
     Item("managed-settings.json", 0o644, "managed"),
     Item("prose.py", 0o644, "folder"),
     Item("rules.json", 0o644, "folder"),
+    Item("target_repo.py", 0o644, "folder"),
     Item("tripwire.py", 0o644, "folder"),
 )
 INSTALL_FILES = tuple(item.name for item in PAYLOAD)
@@ -428,14 +429,15 @@ LOCK_KEYS = ("asset", "licence", "licence_sha256", "repository", "sha256", "url"
 LICENCE_NAME, RTK_NOTE_NAME, COMMIT_NAME = "bin/LICENSE-rtk", "bin/rtk-source.txt", "commit.txt"
 LOCK_PATH = "guardrails/rtk.lock"
 SERIAL_PATH = "guardrails/package-serial"
-# Where each file of the package sits in the repository's tree. These eight paths, and no others, are
-# read from the tree the owner command unpacks; the owner command names the same eight when it unpacks.
+# Where each file of the package sits in the repository's tree. These nine paths, and no others, are
+# read from the tree the owner command unpacks; the owner command names the same nine when it unpacks.
 TREE_PATHS: Dict[str, str] = {
     "desk_bell.py": "guardrails/desk_bell.py",
     "install.py": "guardrails/install/install.py",
     "managed-settings.json": "guardrails/managed-settings.json",
     "prose.py": "guardrails/prose.py",
     "rules.json": "guardrails/rules.json",
+    "target_repo.py": "guardrails/target_repo.py",
     "tripwire.py": "guardrails/tripwire.py",
 }
 INPUT_PATHS = tuple(sorted([*TREE_PATHS.values(), LOCK_PATH]))  # what the serial counts changes to
@@ -594,7 +596,7 @@ def rtk_files(lock: Dict[str, str], fetch: Fetcher) -> Dict[str, bytes]:
 
 
 def checkout_problems(tree: Path, host: Host) -> List[str]:
-    """The unpacked tree must sit in a folder only root can write, and hold exactly the six files the
+    """The unpacked tree must sit in a folder only root can write, and hold exactly the nine files the
     owner command unpacks, as regular files only root can write, with no link anywhere."""
     path = os.path.abspath(str(tree))
     if os.path.realpath(path) != os.path.normpath(path):
@@ -715,7 +717,7 @@ def archive_commit(archive: Path) -> str:
 
 def assemble(tree: Path, archive: Path, out: Path, python: str, host: Host, fetch: Fetcher = curl_fetch,
              tree_check: bool = True, installer: str = INSTALLER) -> int:
-    """Turn the unpacked tree of one commit into the package `plan` and `apply` read: the six files of
+    """Turn the unpacked tree of one commit into the package `plan` and `apply` read: the seven files of
     the tree, rtk and its licence fetched from upstream and checked against the lock, and the commit,
     which is the id the archive itself carries."""
     if not host.is_root():
@@ -1739,7 +1741,7 @@ def main(argv: Optional[Sequence[str]] = None, host: Host = REAL, tree: bool = T
     parser.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     sub = parser.add_subparsers(dest="command")
     built = sub.add_parser("assemble", help="lay the package out from an unpacked tree of one commit")
-    built.add_argument("--tree", required=True, help="the root-only folder the eight files were unpacked into")
+    built.add_argument("--tree", required=True, help="the root-only folder the nine files were unpacked into")
     built.add_argument("--archive", required=True, help="the downloaded archive; its own commit id is the commit")
     built.add_argument("--out", required=True, help="a new folder, in a root-only place, for the package")
     built.add_argument("--python", default=CLT_PYTHON)
