@@ -1627,8 +1627,86 @@ class Housekeeping(unittest.TestCase):
 
     def test_no_mode_or_log_text_in_the_install_leaks_a_home_path_or_work_item(self) -> None:
         text = Path(install.__file__).read_text(encoding="utf-8")
-        self.assertNotIn("/Users/", text)
+        # The one allowed /Users/ is the shared folder of the Desk bell (not anyone's home), named once in BELL_DIR.
+        self.assertNotIn("/Users/", text.replace("/Users/Shared/branchleft-bell", ""))
         self.assertNotIn("/home/", text)
+
+
+class BellDirectory(unittest.TestCase):
+    """The Desk bell directory the install makes: owned by the owner's account, mode 2750, so no other account can create
+    an entry in it. Run against a temp folder with a recording chown; nothing under /Users/Shared is touched."""
+
+    def host_for(self, box: "Box", owner: Optional[int] = 501, reader: Optional[int] = 4321,
+                 chowns: Optional[List[Tuple[str, int, int]]] = None) -> install.Host:
+        record = chowns if chowns is not None else []
+        return dataclasses.replace(
+            box.host, bell_owner=lambda: owner, bell_reader=lambda: reader,
+            chown=lambda path, uid, gid: record.append((path, uid, gid)))
+
+    def test_apply_makes_the_bell_directory_owned_by_the_owner_and_closed_to_everyone_else(self) -> None:
+        chowns: List[Tuple[str, int, int]] = []
+        with Box() as box:
+            host = self.host_for(box, chowns=chowns)
+            code, out, err = box.run("apply", host=host)
+            self.assertEqual((code, err), (0, ""))
+            bell = host.bell_dir
+            self.assertEqual(stat.S_IMODE(os.lstat(bell).st_mode), 0o2750)
+            self.assertEqual(os.lstat(bell).st_mode & 0o022, 0, "no account but the owner may write")
+            self.assertIn((bell, 501, 4321), chowns)
+            self.assertIn("mode 2750", out)
+
+    def test_an_existing_directory_is_put_right_to_the_same_mode(self) -> None:
+        with Box() as box:
+            host = self.host_for(box)
+            os.makedirs(host.bell_dir)
+            os.chmod(host.bell_dir, 0o1777)
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(stat.S_IMODE(os.lstat(host.bell_dir).st_mode), 0o2750)
+
+    def test_it_refuses_before_changing_anything_when_the_owner_is_unknown(self) -> None:
+        with Box() as box:
+            code, _, err = box.run("apply", host=self.host_for(box, owner=None))
+            self.assertEqual(code, 1)
+            self.assertIn("owner account is not known", err)
+            self.assertTrue(box.nothing_was_written())
+            self.assertFalse(os.path.lexists(os.path.join(box.top, "Users")))
+
+    def test_it_refuses_when_the_reader_account_is_absent(self) -> None:
+        with Box() as box:
+            code, _, err = box.run("apply", host=self.host_for(box, reader=None))
+            self.assertEqual(code, 1)
+            self.assertIn("does not exist", err)
+            self.assertTrue(box.nothing_was_written())
+
+    def test_a_symbolic_link_where_the_directory_goes_is_refused(self) -> None:
+        with Box() as box:
+            host = self.host_for(box)
+            elsewhere = os.path.join(box.top, "elsewhere")
+            os.makedirs(elsewhere)
+            os.makedirs(os.path.dirname(host.bell_dir))
+            os.symlink(elsewhere, host.bell_dir)
+            code, _, err = box.run("apply", host=host)
+            self.assertEqual(code, 1)
+            self.assertIn("not a plain directory", err)
+            self.assertEqual([], os.listdir(elsewhere))
+
+    def test_a_planted_link_cannot_be_created_in_a_directory_with_no_write_bit_for_the_creator(self) -> None:
+        """Simulated without a second account: with the write bit removed, the kernel refuses a link or a symlink
+        into the directory, as it would for an agent uid that has only group read and enter."""
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses directory modes")
+        with Box() as box:
+            host = self.host_for(box)
+            os.makedirs(host.bell_dir)  # makes the parent folder too
+            os.chmod(host.bell_dir, 0o2550)
+            try:
+                with self.assertRaises(PermissionError):
+                    os.symlink(box.package, os.path.join(host.bell_dir, "desk-bell.jsonl"))
+                with self.assertRaises(PermissionError):
+                    os.link(os.path.join(box.package, install.MANIFEST_NAME), os.path.join(host.bell_dir, "x"))
+            finally:
+                os.chmod(host.bell_dir, 0o2750)  # the temp folder must be removable when the box closes
 
 
 if __name__ == "__main__":
