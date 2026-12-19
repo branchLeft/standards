@@ -35,11 +35,8 @@ jobs:
     name: Open or update the release pull request
     runs-on: ubuntu-latest
     # Nothing here writes with GITHUB_TOKEN; every write uses the App token.
-    # pull-requests: read lets the detect step ask which pull request merged to
-    # this commit; it never writes.
     permissions:
       contents: read
-      pull-requests: read
     timeout-minutes: 10
     environment: release-pr
 
@@ -70,16 +67,6 @@ jobs:
           count=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
-      # Reads no release credential. cut=true only when this commit is the merge
-      # of the release pull request; the tag it names is the one shared version.
-      - name: Detect a merged release pull request
-        id: released
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: python3 tools/release_tag.py detect --repo "$REPOSITORY" --sha "$SHA" >> "$GITHUB_OUTPUT"
-
       - name: Fail visibly when the App is not set up
         if: steps.pending.outputs.count != '0'
         env:
@@ -96,7 +83,7 @@ jobs:
         run: pnpm version-packages
 
       - name: Mint the release token
-        if: steps.pending.outputs.count != '0' || steps.released.outputs.cut == 'true'
+        if: steps.pending.outputs.count != '0'
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -140,6 +127,49 @@ jobs:
           else
             gh pr create --base main --head changeset-release/main --title 'chore: version packages' --body "$body"
           fi
+
+  # Its own job, so it never runs version-packages and never reads a manifest
+  # that a changeset run has rewritten. Each push has its own group, so a
+  # queued release merge is never replaced by a later push's run.
+  cut-tag:
+    name: Cut the release tag on a merged release pull request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    timeout-minutes: 10
+    environment: release-pr
+    concurrency:
+      group: release-tag-${{ github.sha }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Reads no release credential. cut=true only when this commit is the merge
+      # of the release pull request; it stops if any changeset is still pending.
+      - name: Detect a merged release pull request
+        id: released
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 tools/release_tag.py detect --repo "$REPOSITORY" --sha "$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Mint the release token
+        if: steps.released.outputs.cut == 'true'
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
 
       # Cuts vX.Y.Z on this merge commit, annotated, through the App token. The
       # tag starts publish.yml. The tag object is not signed (the API cannot

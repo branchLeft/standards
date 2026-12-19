@@ -41,8 +41,15 @@ def is_release_merge(pulls: list[dict[str, object]], sha: str) -> bool:
         base = pull.get("base")
         if not isinstance(head, dict) or not isinstance(base, dict):
             continue
+        head_repo = head.get("repo")
+        base_repo = base.get("repo")
+        if not isinstance(head_repo, dict) or not isinstance(base_repo, dict):
+            continue
+        # A fork's branch named like the release branch is not this repo's release.
+        same_repo = head_repo.get("full_name") == base_repo.get("full_name")
         if (
-            head.get("ref") == RELEASE_HEAD
+            same_repo
+            and head.get("ref") == RELEASE_HEAD
             and base.get("ref") == "main"
             and bool(pull.get("merged_at"))
             and pull.get("merge_commit_sha") == sha
@@ -63,6 +70,11 @@ def manifest_versions(root: Path) -> set[str]:
     return found
 
 
+def pending_changesets(root: Path) -> list[Path]:
+    """The changeset files still pending under `root`, as the release workflow counts them."""
+    return sorted(p for p in (root / ".changeset").glob("*.md") if p.name != "README.md")
+
+
 def candidate_tag(versions: set[str]) -> str:
     """The one tag the manifests name, checked to be plain vX.Y.Z. Raises otherwise."""
     if not versions:
@@ -75,10 +87,14 @@ def candidate_tag(versions: set[str]) -> str:
     return f"v{version}"
 
 
-def decide(pulls: list[dict[str, object]], sha: str, versions: set[str], tag_exists: bool) -> Decision:
+def decide(pulls: list[dict[str, object]], sha: str, versions: set[str], tag_exists: bool, pending: int) -> Decision:
     """Cut nothing, or cut the manifests' tag on sha. Raises when a cut would be unsafe."""
     if not is_release_merge(pulls, sha):
         return Decision(cut=False)
+    if pending:
+        # A changeset still pending at the merge means the manifests here are not
+        # the released ones; refuse rather than tag a version nobody reviewed.
+        raise ReleaseError(f"{pending} changeset(s) pending at the release merge; no tag is cut")
     tag = candidate_tag(versions)
     if tag_exists:
         raise ReleaseError(f"{tag} already exists; a tag is never moved or cut twice")
@@ -127,7 +143,7 @@ def plan(repo: str, sha: str, root: Path) -> Decision:
     exists = False
     if is_release_merge(pulls, sha):
         exists = tag_exists(repo, candidate_tag(versions))
-    return decide(pulls, sha, versions, exists)
+    return decide(pulls, sha, versions, exists, len(pending_changesets(root)))
 
 
 def cut(repo: str, sha: str, root: Path) -> Decision:
