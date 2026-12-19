@@ -104,10 +104,15 @@ jobs:
           set -euxo pipefail
           ORIG=guardrails/install/owner-command.txt
           grep -c '^ref=refs/heads/main$' "$ORIG" | grep -qx 1
-          sed "s|^ref=refs/heads/main\$|ref=$HEAD_SHA|" "$ORIG" > "$RUNNER_TEMP/rehearse-command.sh"
-          test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^<')" = 1
-          test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^>')" = 1
+          grep -c 'install.py" apply --source ' "$ORIG" | grep -qx 1
+          # The rehearsal's runner account stands in for the `agent` reader (the CI Mac has no such account); the owner's
+          # command as written keeps the default. Two lines change: the ref, and the reader on the apply line.
+          RUNNER_USER=$(id -un)
+          sed -e "s|^ref=refs/heads/main\$|ref=$HEAD_SHA|" -e "s|install.py\" apply --source |install.py\" apply --bell-reader $RUNNER_USER --source |" "$ORIG" > "$RUNNER_TEMP/rehearse-command.sh"
+          test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^<')" = 2
+          test "$(diff "$ORIG" "$RUNNER_TEMP/rehearse-command.sh" | grep -c '^>')" = 2
           grep -qx "ref=$HEAD_SHA" "$RUNNER_TEMP/rehearse-command.sh"
+          grep -qF "install.py\" apply --bell-reader $RUNNER_USER --source " "$RUNNER_TEMP/rehearse-command.sh"
           cat > "$RUNNER_TEMP/owner.sh" <<'EOF'
           #!/bin/sh
           # usage: owner.sh [--adopt]   (HOSTILE_PATH, when set, is the invoking user's PATH)
