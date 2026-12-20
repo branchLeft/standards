@@ -66,9 +66,9 @@ The platform owner's SSH key and two-factor logins are hardware-backed, with the
 
 **Check:** review of the access inventory in the operations docs.
 
-## CRED-9 — the password manager holds personal logins and ciphertext escrow only
+## CRED-9 — the password manager holds personal logins, machine secrets and escrow exports
 
-The password manager holds the platform owner's personal logins and the `CRED-3` escrow exports, which are ciphertext to the owner's offline age key, and no plaintext machine secret lives in it.
+The password manager holds the platform owner's personal logins, the machine secrets, and the `CRED-3` escrow exports, which are ciphertext to the owner's offline age key.
 
 **Why:** one browser extension holding every secret in the estate is a single point of compromise.
 
