@@ -36,9 +36,9 @@ No mutating command in a CI job (no `--fix`, no `--write`, no formatter in write
 
 ## CI-5 — reusable workflows are pinned to an exact tag
 
-A reusable workflow is pinned to an exact release tag, never `@main`, with one caller workflow per repo running every gate so a tag bump is one line.
+A reusable workflow is pinned to an exact release tag `vX.Y.Z`, never `@main`, a branch, a short commit or a major tag such as `@v2`, with one caller workflow per repo running every gate so a tag bump is one line. Where a tag cannot be used, a caller may pin the full 40-character commit SHA with its version beside it (`@<sha> # vX.Y.Z`), as it pins every shared action. The version comment is not checked against the commit (that needs the network); the reviewer checks it.
 
-**Why:** `main` of a shared-workflow repo changes without warning, and release tags are immutable (`REPO-3`) so there is no moving `@v1`.
+**Why:** `main` of a shared-workflow repo changes without warning, and release tags are immutable (`REPO-3`) so there is no moving `@v1`. A full commit cannot be moved, so it is as strict as a tag.
 
 **Check:** `tools/check-workflows.sh`; `CI-11` audits caller drift.
 

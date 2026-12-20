@@ -64,10 +64,19 @@ scan_workflow() {
             local sha="${ref##*@}" repo="${ref%@*}"
             if grep -q '/\.github/workflows/' <<< "$repo"; then
               # CI-5 — reusable workflow: exact tag, never a branch.
-              case "$sha" in
-                main|master|HEAD)
-                  ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to '$sha' — pin an exact tag" ;;
-              esac
+              # Accepted: an exact tag vX.Y.Z, or a full 40-character commit with
+              # its version beside it as '# vX.Y.Z'. A branch, a short commit,
+              # a major tag or a commit with no version comment is a finding.
+              # The comment is not checked against the commit (that needs the
+              # network; the pin is read from this file alone).
+              if grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$sha"; then
+                :
+              elif grep -qE '^[0-9a-f]{40}$' <<< "$sha"; then
+                grep -qE '#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+([^0-9]|$)' <<< "$line" ||
+                  ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to commit '$sha' with no '# vX.Y.Z' comment beside it"
+              else
+                ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to '$sha' — pin an exact tag vX.Y.Z, or a full commit SHA with '# vX.Y.Z' beside it"
+              fi
             elif ! grep -qE '^[0-9a-f]{40}$' <<< "$sha"; then
               ratchet_finding "CI-1" "$f" "$ln" "action '$repo' is pinned to '$sha', not a 40-character commit SHA"
             elif ! grep -qE '#[[:space:]]*v?[0-9]' <<< "$line"; then
@@ -279,6 +288,9 @@ jobs:
       - run: echo "${{ github.event.head_commit.message }}"
       - run: pnpm lint --fix
       - uses: other/repo/.github/workflows/x.yml@main
+      - uses: other/repo/.github/workflows/x.yml@v2
+      - uses: other/repo/.github/workflows/x.yml@0454f27
+      - uses: other/repo/.github/workflows/x.yml@0454f27d2b6b1a30f11890487d3e518afdcb95bc
       - name: A comment documenting the rule must not trip CI-2
         run: |
           # Bound, never interpolated: an expression in run: becomes shell source.
@@ -296,6 +308,10 @@ EOF
     for c in CI-1 CI-2 CI-3 CI-4 CI-5 CI-9 CI-10; do
       grep -q "$c" <<< "$out" || { echo "FAIL: $c not caught"; echo "$out"; exit 1; }
     done
+    # Four CI-5 findings: @main, a major tag, a short commit, and a full commit
+    # with no version comment. The exact tag and the commit-with-version pass.
+    [ "$(printf '%s' "$out" | grep -c 'CI-5 ')" -eq 4 ] || {
+      echo "FAIL: expected 4 CI-5 findings"; echo "$out"; exit 1; }
     # Two CI-1 findings: an unpinned tag, and a SHA with no version comment.
     # Trailing space, not a bare "CI-1": CI-10 also contains "CI-1" as a
     # substring, and would otherwise inflate this count.
@@ -331,6 +347,7 @@ jobs:
         run: echo "$MSG"
       - run: pnpm lint:check
       - uses: other/repo/.github/workflows/x.yml@v1.2.3
+      - uses: other/repo/.github/workflows/x.yml@0454f27d2b6b1a30f11890487d3e518afdcb95bc # v2.3.1
 EOF
     git add -A && git commit -qm good
     out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
