@@ -66,11 +66,11 @@ The platform owner's SSH key and two-factor logins are hardware-backed, with the
 
 **Check:** review of the access inventory in the operations docs.
 
-## CRED-9 — the password manager holds personal logins, machine secrets and escrow exports
+## CRED-9 — the password manager holds personal logins, hand-supplied secrets and escrow exports
 
-The password manager holds the platform owner's personal logins, the machine secrets, and the `CRED-3` escrow exports, which are ciphertext to the owner's offline age key.
+The password manager holds the platform owner's personal logins, the secrets the owner supplies to a machine by hand, and the `CRED-3` escrow exports, which are ciphertext to the owner's escrow keys. A secret that a machine generates (`CRED-2`) is never entered in it in plain text; only its `CRED-3` escrow export is.
 
-**Why:** the owner needs one place under their own control to recover or replace a value. The ciphertext escrow exports and the offline paper key sit outside it, so losing the password manager loses nothing, and no host holds the only copy.
+**Why:** a value that only the owner can supply needs one place under the owner's control from which it can be supplied again. The escrow exports can be opened only with the owner's escrow keys, which are held outside the password manager.
 
 **Check:** review of the password manager's contents at each escrow drill.
 
