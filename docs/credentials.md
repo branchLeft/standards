@@ -70,7 +70,7 @@ The platform owner's SSH key and two-factor logins are hardware-backed, with the
 
 The password manager holds the platform owner's personal logins, the machine secrets, and the `CRED-3` escrow exports, which are ciphertext to the owner's offline age key.
 
-**Why:** one browser extension holding every secret in the estate is a single point of compromise.
+**Why:** the owner needs one place under their own control to recover or replace a value. The ciphertext escrow exports and the offline paper key sit outside it, so losing the password manager loses nothing, and no host holds the only copy.
 
 **Check:** review of the password manager's contents at each escrow drill.
 
