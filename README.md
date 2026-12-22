@@ -42,7 +42,7 @@ See [`ADOPTION.md`](ADOPTION.md) for the full ladder. The short version:
 # .github/workflows/standards.yml
 jobs:
   standards:
-    uses: branchLeft/standards/.github/workflows/standards.yml@v0.10.0
+    uses: branchLeft/standards/.github/workflows/standards.yml@v0.4.0
 ```
 
 A caller that needs its own runner passes the optional `runs-on` input, a JSON
@@ -59,7 +59,7 @@ delete the file. That is the whole ratchet — see
 | Package                       | What it is                                                                                     |
 | ----------------------------- | ---------------------------------------------------------------------------------------------- |
 | `@branchleft/tsconfig`        | Compiler options. Strictness tiers compose with stack presets                                  |
-| `@branchleft/eslint-config`   | Composable flat-config presets: base, react, reactApp, library, pulumi, scripts, tests         |
+| `@branchleft/eslint-config`   | Composable flat-config presets: base, react, react-app, library, pulumi, tests                 |
 | `@branchleft/prettier-config` | The formatting config, plus a shared ignore file                                               |
 | `@branchleft/vitest-config`   | Test defaults, including the `coverage.include` that coverage reporting is meaningless without |
 
