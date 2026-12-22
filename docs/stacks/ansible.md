@@ -124,7 +124,7 @@ A role has a Molecule scenario at `molecule/default/` that converges it on a con
 
 ## ANS-16 — secrets never reach a log
 
-Every task that reads, templates or passes a secret sets `no_log: true`, in a loop too, and sets `diff: false` where `--diff` would show the rendered secret, and a secret reaches a role as a variable supplied at run time, never as a default in `defaults/main.yml`, and is never committed (`CRED-11`) or logged (`LOG-4`), with a Molecule test using throwaway values made for the run.
+Every task that reads, templates or passes a secret sets `no_log: true`, in a loop too, and sets `diff: false` where `--diff` would show the rendered secret, and a secret reaches a role as a variable supplied at run time, never as a default in `defaults/main.yml`, and is never committed (`CRED-11`) or logged (`LOG-4`), with a Molecule test using throwaway values made for the run. A secret that reaches a host takes the host-inputs route: one root-only file per host, read at run time by the shared `host_inputs` loader, as the README at `ansible/roles/host_inputs/README.md` in shared-infra describes.
 
 **Why:** a secret in a CI log is published to everyone who can read it, and Ansible prints task arguments and diffs by default.
 
