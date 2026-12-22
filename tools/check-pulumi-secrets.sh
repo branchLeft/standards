@@ -43,10 +43,14 @@ scan_stack_config() {
   # The salt is matched case-insensitively and is an offline oracle whatever
   # wraps the key, so a leftover from a half-done migration still counts. PUL-12
   # checks only the salt; the provider a stack config names is not a decision.
+  # The key is matched at any indentation and with or without JSON quotes, so a
+  # stack file in .json form ("encryptionsalt": ...) and an indented key are both
+  # the same salt to Pulumi's parser and to an offline attacker.
+  local key_re="^[[:space:]]*[\"']?encryptionsalt[\"']?[[:space:]]*:"
   while IFS=: read -r ln _; do
     [ -n "$ln" ] && pul12_finding "$f" "$ln" \
       "committed encryptionsalt — an offline passphrase oracle once this file is public; inject it at deploy time from a GitHub Actions secret instead"
-  done < <(strip_bom "$f" | grep -inE '^encryptionsalt:')
+  done < <(strip_bom "$f" | grep -inE "$key_re")
 }
 
 main() {
@@ -55,7 +59,7 @@ main() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     scan_stack_config "$f"
-  done < <(ratchet_scope_files '(^|/)Pulumi\.[A-Za-z0-9_-]+\.yaml$')
+  done < <(ratchet_scope_files '(^|/)Pulumi\.[A-Za-z0-9_-]+\.(yaml|yml|json)$')
   ratchet_summary
 }
 
@@ -224,6 +228,49 @@ EOF
       || { echo "FAIL: .standardsignore made a committed-salt run exit 0"; echo "$out"; exit 1; }
     rm .standardsignore
     git add -A && git commit -qm rm-ignore-attempt
+
+    # Scope widened to .yml and .json stacks. Clear the legacy-salt file from above
+    # so the cases below see only their own file.
+    git rm -qf Pulumi.production.yaml && git commit -qm rm-legacy-salt
+
+    # A .yml stack config with a committed salt — must fail.
+    cat > Pulumi.staging.yml <<'EOF'
+secretsprovider: passphrase
+encryptionsalt: v1:9x0abc123==:v1:def456==
+EOF
+    git add -A && git commit -qm yml-salt
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    grep -q 'PUL-12' <<< "$out" \
+      || { echo "FAIL: committed encryptionsalt in a .yml stack not caught"; echo "$out"; exit 1; }
+    git rm -qf Pulumi.staging.yml && git commit -qm rm-yml-salt
+
+    # A .json stack config with a quoted "encryptionsalt" key — must fail.
+    cat > Pulumi.prod.json <<'EOF'
+{
+  "secretsprovider": "passphrase",
+  "encryptionsalt": "v1:9x0abc123==:v1:def456==",
+  "config": {}
+}
+EOF
+    git add -A && git commit -qm json-salt
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    grep -q 'PUL-12' <<< "$out" \
+      || { echo "FAIL: quoted encryptionsalt in a .json stack not caught"; echo "$out"; exit 1; }
+    git rm -qf Pulumi.prod.json && git commit -qm rm-json-salt
+
+    # A .json stack config with no salt — must pass.
+    cat > Pulumi.prod.json <<'EOF'
+{
+  "secretsprovider": "passphrase",
+  "config": {
+    "aws:region": "eu-west-2"
+  }
+}
+EOF
+    git add -A && git commit -qm json-no-salt
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    grep -q 'PUL-12' <<< "$out" \
+      && { echo "FAIL: .json stack with no salt was reported"; echo "$out"; exit 1; }
 
     exit 0
   ) || rc=$?
