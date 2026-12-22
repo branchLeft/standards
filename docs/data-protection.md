@@ -56,7 +56,7 @@ No personal data appears in source, commit messages, issue trackers, CI logs, or
 
 **Why:** a commit stays reachable after the branch is deleted and is disclosed on push in a public repo, so the remedy is credential rotation and notification, and a transcript or memory file is a copy in a system with its own retention, operator and jurisdiction; `CMT-2` is the narrower, linter-enforced case.
 
-**Check:** `tools/ts/src/personalDataGate.ts` reads the working tree for email addresses and client IP addresses in log lines (TypeScript audit only, advisory); the rest of the clause (history, trackers, CI logs, tooling transcripts and memory, and personal data that is not email or IP shaped) is not mechanically checked.
+**Check:** `tools/ts/src/personalDataGate.ts` reads the working tree for email addresses and client IP addresses in log lines (TypeScript audit only, advisory); it reports findings and does not stop a merge until DP-7 is promoted in `tools/ts-promoted.tsv`; the rest of the clause (history, trackers, CI logs, tooling transcripts and memory, and personal data that is not email or IP shaped) is not mechanically checked.
 
 ## DP-8 — every service declares what personal data it holds
 

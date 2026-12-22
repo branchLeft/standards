@@ -48,7 +48,7 @@ A repo's required checks agree with its mode and with the job names its workflow
 
 **Why:** renaming a job silently orphans a requirement, and the repo is blocked by a check nothing produces.
 
-**Check:** `tools/ruleset-audit.sh`, run at audit time because it reads live ruleset state through `gh api`.
+**Check:** `tools/ruleset-audit.sh`, run by `.github/workflows/ruleset-apply.yml` after each apply and daily by `.github/workflows/ruleset-watch.yml`. It is not part of the standards audit, because it reads live ruleset state through `gh api`.
 
 ## CI-7 — a privileged job is gated twice, independently
 

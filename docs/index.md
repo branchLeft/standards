@@ -11,8 +11,9 @@ This index holds only the ID, the gate and the evidence.
 ## Columns
 
 - **Gate** — `auto` means a script decides and CI enforces it. `review` means it
-  needs judgement. `pending` means the rule is binding prose and nothing checks
-  it yet.
+  needs judgement. `pending` means the rule is binding prose and no gate
+  enforces it. An advisory reader may report on it; the row stays `pending`
+  until its gate class is promoted in `tools/ts-promoted.tsv`.
 - **Encoded by** or **Evidence** — for an `auto` clause, the script or package
   that makes the rule the default (`—` means nothing in this repo does). For a
   `review` clause, the bounded set of files a reviewer reads, so nobody has to
@@ -88,10 +89,10 @@ finding is to build the control or the check, never to go and look by hand.
 | ID   | Gate      | Encoded by                |
 | ---- | --------- | ------------------------- |
 | TS-1 | `auto`    | `tools/check-tsconfig.sh` |
-| TS-2 | `auto`    | —                         |
-| TS-3 | `auto`    | —                         |
+| TS-2 | `auto`    | `tools/check-tsconfig.sh` |
+| TS-3 | `auto`    | `tools/check-tsconfig.sh` |
 | TS-4 | `auto`    | `tools/check-tsconfig.sh` |
-| TS-5 | `auto`    | —                         |
+| TS-5 | `auto`    | `tools/check-tsconfig.sh` |
 | TS-6 | `pending` | —                         |
 | TS-7 | `review`  | —                         |
 
@@ -466,7 +467,7 @@ elsewhere and are **cited, never restated**:
 | ------ | --------- | -------------------------- |
 | DOC-1  | `pending` | —                          |
 | DOC-2  | `review`  | —                          |
-| DOC-3  | `pending` | —                          |
+| DOC-3  | `pending` | `tools/check-docs-site.sh` |
 | DOC-4  | `review`  | —                          |
 | DOC-5  | `review`  | —                          |
 | DOC-6  | `review`  | —                          |
@@ -477,7 +478,8 @@ elsewhere and are **cited, never restated**:
 | DOC-11 | `pending` | `tools/check-docs-site.sh` |
 
 `DOC-11` stays `pending` while every repo's row in `tools/docs-site-tiers.tsv`
-is `warn`: the gate runs in every consumer and can only warn. It moves to
+is `warn`: under `warn` the gate reports a missing page and does not fail; a
+repo whose row is `enforce` fails on it. It moves to
 `auto` in the change that sets the first repo's row to `enforce`.
 
 ## Architecture — `architecture.md`
