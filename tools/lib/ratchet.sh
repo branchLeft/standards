@@ -76,7 +76,9 @@ ratchet_init() {
     if [ -n "$base" ]; then
       git diff --name-only --diff-filter=d "$base"...HEAD 2>/dev/null > "$RATCHET_TMP/enforced"
     else
-      : > "$RATCHET_TMP/enforced"
+      # An empty enforced set would pass every file silently. Refuse instead.
+      echo "standards: cannot read the merge base with origin/main (or main), so the changed files cannot be found; the checkout needs full history (fetch-depth 0) and origin/main must exist" >&2
+      return 2
     fi
     # Uncommitted work counts too, so pre-commit and CI agree on "changed".
     git diff --name-only --diff-filter=d HEAD 2>/dev/null >> "$RATCHET_TMP/enforced"
@@ -410,6 +412,19 @@ ratchet_self_test() {
     ratchet_summary_advisory > out.txt
     [ -s out.txt ] && { echo "FAIL: ratchet_summary_advisory printed something in --json mode"; cat out.txt; exit 1; }
     ratchet_summary_advisory || { echo "FAIL: ratchet_summary_advisory did not exit 0"; exit 1; }
+
+    # Warn mode with no merge base: refused, never passed with an empty enforced
+    # set. An orphan HEAD shares no history with main, and there is no origin/main.
+    git checkout -q --orphan island && git commit -qm island || exit 2
+    ratchet_init >/dev/null 2>nomb.err \
+      && { echo "FAIL: warn mode with no merge base was accepted"; exit 1; }
+    grep -q 'cannot read the merge base' nomb.err \
+      || { echo "FAIL: no-merge-base refusal does not name the merge base"; cat nomb.err; exit 1; }
+
+    # Push-to-main shape: the base is HEAD itself, so the run still passes.
+    git checkout -q main || exit 2
+    ratchet_init >/dev/null 2>&1 \
+      || { echo "FAIL: base equal to HEAD was refused"; exit 1; }
 
     exit 0
   ) || rc=$?

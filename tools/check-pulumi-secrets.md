@@ -2,13 +2,14 @@
 
 PUL-12 — a committed Pulumi stack config never carries an `encryptionsalt`.
 
-Scoped to `Pulumi.<stack>.yaml` — the project file `Pulumi.yaml` never has
-this key and is never in scope. `encryptionsalt` is always a top-level key
-in a stack config, so anchoring at column zero is precise: it cannot match a
-value nested under `config:`, and a `#`-prefixed line — a comment describing
-the pattern rather than declaring it — never starts with the key name. A
-leading UTF-8 BOM is stripped first, since it otherwise shifts whatever key
-opens the file off column zero without changing what Pulumi itself reads.
+Scoped to `Pulumi.<stack>.yaml`, `Pulumi.<stack>.yml` and `Pulumi.<stack>.json`.
+The project file `Pulumi.yaml` never has this key and is never in scope.
+The key is matched at any indentation and with or without JSON quotes, so a
+`"encryptionsalt": ...` line in a JSON stack file is found. A `#`-prefixed
+line — a comment describing the pattern rather than declaring it — never
+starts with the key name, so it is not matched. A leading UTF-8 BOM is
+stripped first, since it otherwise hides the key from the match without
+changing what Pulumi itself reads.
 
 The passphrase provider itself — `secretsprovider: passphrase`, or the same
 thing by omission — is not checked here and is not banned. It is the salt
