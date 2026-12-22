@@ -142,7 +142,7 @@ permissions:
   contents: read
 jobs:
   standards:
-    uses: branchLeft/standards/.github/workflows/standards.yml@v0.4.0
+    uses: branchLeft/standards/.github/workflows/standards.yml@v0.10.0
 ```
 
 ```bash

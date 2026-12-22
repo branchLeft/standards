@@ -90,7 +90,7 @@ Every public repo has GitHub secret scanning and push protection switched on.
 
 **Why:** push protection stops a secret before it is published, at no cost on a public repo.
 
-**Check:** `tools/ruleset-audit.sh` extended to read each repo's security and analysis settings.
+**Check:** none yet. Planned: `tools/ruleset-audit.sh` reading each repo's security and analysis settings. Until then the clause is review only.
 
 ## REPO-10 — agent work says so
 
