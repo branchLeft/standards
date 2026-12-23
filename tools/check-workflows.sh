@@ -13,15 +13,30 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ratchet.sh
 . "$HERE/lib/ratchet.sh"
 
+# Leading spaces of $1 into REPLY: the same count as awk's RLENGTH of /^[ ]*/.
+# Done in bash because a subshell and awk per line was the whole cost of this gate.
+leading_spaces() {
+  local s="$1" t
+  t="${s#"${s%%[! ]*}"}"
+  REPLY=$(( ${#s} - ${#t} ))
+}
+
 # A pinned action: uses: owner/repo@<40 hex> followed by a `# vX` comment.
 # Local (./...) and same-repo reusable calls have no SHA to pin.
+# Regexes are variables so [[ =~ ]] takes them unquoted without parse trouble;
+# each is the same ERE the grep it replaced used.
+RE_EMPTY_EXPR='\$\{\{[[:space:]]*\}\}'
+RE_TAG='^v[0-9]+\.[0-9]+\.[0-9]+$'
+RE_SHA40='^[0-9a-f]{40}$'
+RE_VERSION_COMMENT='#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+([^0-9]|$)'
+RE_ANY_VERSION_COMMENT='#[[:space:]]*v?[0-9]'
 scan_workflow() {
   local f="$1" ln=0 line in_run=0 run_indent=0 indent trimmed key_line ci4_scope
 
   while IFS= read -r line; do
     ln=$((ln + 1))
     trimmed="${line#"${line%%[![:space:]]*}"}"
-    indent=$(printf '%s' "$line" | awk '{ match($0, /^[ ]*/); print RLENGTH }')
+    leading_spaces "$line"; indent=$REPLY
 
     # Close the run: block before anything reads $in_run, so a comment sitting
     # inside a body is still recognised as part of it.
@@ -33,7 +48,7 @@ scan_workflow() {
     # in the positions Actions evaluates: `run:` scalars, not YAML comments, which the parser
     # strips before expressions are read.
     if [ "$in_run" -eq 1 ] || [ "${trimmed:0:1}" != "#" ]; then
-      if grep -qE '\$\{\{[[:space:]]*\}\}' <<< "$line"; then
+      if [[ $line =~ $RE_EMPTY_EXPR ]]; then
         ratchet_finding "CI-9" "$f" "$ln" \
           "empty \${{ }} expression in an evaluated position — it fails the run at startup with no log"
       fi
@@ -46,12 +61,19 @@ scan_workflow() {
 
     # An empty expression is CI-9's finding, not CI-2's. Strip it so one defect
     # is not reported under two clauses.
-    line=$(printf '%s' "$line" | sed 's/\${{[[:space:]]*}}//g')
+    # Only a line holding the literal text is touched: sed is a no-op on any other.
+    if [[ $line == *'${{'* ]]; then
+      line=$(printf '%s' "$line" | sed 's/\${{[[:space:]]*}}//g')
+    fi
 
     # The line as a YAML key: indentation and an optional list dash removed.
     # `run:` is the key only when it starts here. A substring match also reads
     # `dry-run:`, `pre-run:` and `rerun:` (with: inputs) as a run: body.
-    key_line=$(printf '%s' "$trimmed" | sed 's/^-[[:space:]]*//')
+    key_line=$trimmed
+    if [[ $key_line == -* ]]; then
+      key_line=${key_line#-}
+      key_line=${key_line#"${key_line%%[![:space:]]*}"}
+    fi
 
     # CI-1 — SHA pin with a version comment.
     case "$line" in
@@ -62,24 +84,24 @@ scan_workflow() {
           ./*|'') ;;                                   # local call, nothing to pin
           *@*)
             local sha="${ref##*@}" repo="${ref%@*}"
-            if grep -q '/\.github/workflows/' <<< "$repo"; then
+            if [[ $repo == */.github/workflows/* ]]; then
               # CI-5 — reusable workflow: exact tag, never a branch.
               # Accepted: an exact tag vX.Y.Z, or a full 40-character commit with
               # its version beside it as '# vX.Y.Z'. A branch, a short commit,
               # a major tag or a commit with no version comment is a finding.
               # The comment is not checked against the commit (that needs the
               # network; the pin is read from this file alone).
-              if grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$sha"; then
+              if [[ $sha =~ $RE_TAG ]]; then
                 :
-              elif grep -qE '^[0-9a-f]{40}$' <<< "$sha"; then
-                grep -qE '#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+([^0-9]|$)' <<< "$line" ||
+              elif [[ $sha =~ $RE_SHA40 ]]; then
+                [[ $line =~ $RE_VERSION_COMMENT ]] ||
                   ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to commit '$sha' with no '# vX.Y.Z' comment beside it"
               else
                 ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to '$sha' — pin an exact tag vX.Y.Z, or a full commit SHA with '# vX.Y.Z' beside it"
               fi
-            elif ! grep -qE '^[0-9a-f]{40}$' <<< "$sha"; then
+            elif ! [[ $sha =~ $RE_SHA40 ]]; then
               ratchet_finding "CI-1" "$f" "$ln" "action '$repo' is pinned to '$sha', not a 40-character commit SHA"
-            elif ! grep -qE '#[[:space:]]*v?[0-9]' <<< "$line"; then
+            elif ! [[ $line =~ $RE_ANY_VERSION_COMMENT ]]; then
               ratchet_finding "CI-1" "$f" "$ln" "action '$repo' is SHA-pinned but has no '# vX.Y.Z' comment"
             fi
             ;;
@@ -152,14 +174,18 @@ _ci10_anchors_with_timeout() {
     trimmed="${line#"${line%%[![:space:]]*}"}"
     [ -n "$trimmed" ] || continue
     case "$trimmed" in \#*) continue ;; esac
-    indent=$(printf '%s' "$line" | awk '{ match($0, /^[ ]*/); print RLENGTH }')
+    leading_spaces "$line"; indent=$REPLY
 
     if [ -n "$anchor" ] && [ "$indent" -le "$anchor_indent" ]; then
       [ "$anchor_has_tm" -eq 1 ] && printf '%s\n' "$anchor"
       anchor=""; anchor_indent=-1; anchor_child_indent=-1; anchor_has_tm=0
     fi
 
-    name=$(printf '%s' "$trimmed" | sed -n 's/.*&\([A-Za-z0-9_.-]*\)[[:space:]]*$/\1/p')
+    # sed only matches a line holding '&', so other lines have no name.
+    name=""
+    if [[ $trimmed == *'&'* ]]; then
+      name=$(printf '%s' "$trimmed" | sed -n 's/.*&\([A-Za-z0-9_.-]*\)[[:space:]]*$/\1/p')
+    fi
     if [ -n "$name" ]; then
       [ -n "$anchor" ] && [ "$anchor_has_tm" -eq 1 ] && printf '%s\n' "$anchor"
       anchor="$name"; anchor_indent="$indent"; anchor_child_indent=-1; anchor_has_tm=0
@@ -191,7 +217,7 @@ scan_timeouts() {
     trimmed="${line#"${line%%[![:space:]]*}"}"
     [ -n "$trimmed" ] || continue                 # blank lines never close a block
     case "$trimmed" in \#*) continue ;; esac       # nor do comments
-    indent=$(printf '%s' "$line" | awk '{ match($0, /^[ ]*/); print RLENGTH }')
+    leading_spaces "$line"; indent=$REPLY
 
     # De-dented back out of the jobs: map entirely — close whichever job was
     # still open and stop tracking.
