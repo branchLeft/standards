@@ -13,6 +13,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ratchet.sh
 . "$HERE/lib/ratchet.sh"
 
+# Leading spaces of $1 into REPLY: the same count as awk's RLENGTH of /^[ ]*/.
+# Bash, not a subshell and awk per line: exact under any locale, since only
+# ASCII spaces are counted.
+leading_spaces() {
+  local s="$1" t
+  t="${s#"${s%%[! ]*}"}"
+  REPLY=$(( ${#s} - ${#t} ))
+}
+
 # A pinned action: uses: owner/repo@<40 hex> followed by a `# vX` comment.
 # Local (./...) and same-repo reusable calls have no SHA to pin.
 scan_workflow() {
@@ -21,7 +30,7 @@ scan_workflow() {
   while IFS= read -r line; do
     ln=$((ln + 1))
     trimmed="${line#"${line%%[![:space:]]*}"}"
-    indent=$(printf '%s' "$line" | awk '{ match($0, /^[ ]*/); print RLENGTH }')
+    leading_spaces "$line"; indent=$REPLY
 
     # Close the run: block before anything reads $in_run, so a comment sitting
     # inside a body is still recognised as part of it.
@@ -33,7 +42,9 @@ scan_workflow() {
     # in the positions Actions evaluates: `run:` scalars, not YAML comments, which the parser
     # strips before expressions are read.
     if [ "$in_run" -eq 1 ] || [ "${trimmed:0:1}" != "#" ]; then
-      if grep -qE '\$\{\{[[:space:]]*\}\}' <<< "$line"; then
+      # The literal "${{" is checked first: it is ASCII, so no line that lacks it can
+      # match the regex under any locale, and grep runs only on the few lines that have it.
+      if [[ $line == *'${{'* ]] && grep -qE '\$\{\{[[:space:]]*\}\}' <<< "$line"; then
         ratchet_finding "CI-9" "$f" "$ln" \
           "empty \${{ }} expression in an evaluated position — it fails the run at startup with no log"
       fi
@@ -46,12 +57,19 @@ scan_workflow() {
 
     # An empty expression is CI-9's finding, not CI-2's. Strip it so one defect
     # is not reported under two clauses.
-    line=$(printf '%s' "$line" | sed 's/\${{[[:space:]]*}}//g')
+    # sed runs only where its pattern's literal "${{" is present; elsewhere it is a no-op.
+    if [[ $line == *'${{'* ]]; then
+      line=$(printf '%s' "$line" | sed 's/\${{[[:space:]]*}}//g')
+    fi
 
     # The line as a YAML key: indentation and an optional list dash removed.
     # `run:` is the key only when it starts here. A substring match also reads
     # `dry-run:`, `pre-run:` and `rerun:` (with: inputs) as a run: body.
-    key_line=$(printf '%s' "$trimmed" | sed 's/^-[[:space:]]*//')
+    key_line=$trimmed
+    if [[ $key_line == -* ]]; then
+      key_line=${key_line#-}
+      key_line=${key_line#"${key_line%%[![:space:]]*}"}
+    fi
 
     # CI-1 — SHA pin with a version comment.
     case "$line" in
@@ -152,14 +170,18 @@ _ci10_anchors_with_timeout() {
     trimmed="${line#"${line%%[![:space:]]*}"}"
     [ -n "$trimmed" ] || continue
     case "$trimmed" in \#*) continue ;; esac
-    indent=$(printf '%s' "$line" | awk '{ match($0, /^[ ]*/); print RLENGTH }')
+    leading_spaces "$line"; indent=$REPLY
 
     if [ -n "$anchor" ] && [ "$indent" -le "$anchor_indent" ]; then
       [ "$anchor_has_tm" -eq 1 ] && printf '%s\n' "$anchor"
       anchor=""; anchor_indent=-1; anchor_child_indent=-1; anchor_has_tm=0
     fi
 
-    name=$(printf '%s' "$trimmed" | sed -n 's/.*&\([A-Za-z0-9_.-]*\)[[:space:]]*$/\1/p')
+    # sed matches only a line that holds '&'; on any other line it prints nothing.
+    name=""
+    if [[ $trimmed == *'&'* ]]; then
+      name=$(printf '%s' "$trimmed" | sed -n 's/.*&\([A-Za-z0-9_.-]*\)[[:space:]]*$/\1/p')
+    fi
     if [ -n "$name" ]; then
       [ -n "$anchor" ] && [ "$anchor_has_tm" -eq 1 ] && printf '%s\n' "$anchor"
       anchor="$name"; anchor_indent="$indent"; anchor_child_indent=-1; anchor_has_tm=0
@@ -191,7 +213,7 @@ scan_timeouts() {
     trimmed="${line#"${line%%[![:space:]]*}"}"
     [ -n "$trimmed" ] || continue                 # blank lines never close a block
     case "$trimmed" in \#*) continue ;; esac       # nor do comments
-    indent=$(printf '%s' "$line" | awk '{ match($0, /^[ ]*/); print RLENGTH }')
+    leading_spaces "$line"; indent=$REPLY
 
     # De-dented back out of the jobs: map entirely — close whichever job was
     # still open and stop tracking.
@@ -544,6 +566,42 @@ EOF
     [ "$(printf '%s' "$out" | grep -c 'CI-2 ')" -eq 1 ] || {
       echo "FAIL: CI-2 missed a real single-line run: body interpolating an expression"; echo "$out"; exit 1; }
 
+    # Raw-text cases. A byte sequence that is not valid UTF-8 can end a line after an
+    # empty expression, and the checks that read a raw line must not depend on the
+    # locale for it: grep -E decides, as it did before. Each planted line is flagged under
+    # LC_ALL=C and under a UTF-8 locale alike, so this block is the same in both.
+    # The first file is the exact case that a bash-only regex missed under UTF-8.
+    printf 'jobs:\n  b:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n      - run: echo ${{ }} \xc3\n' \
+      > .github/workflows/invalid-tail.yml
+    git add -A && git commit -qm invalid-tail
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    [ "$(printf '%s' "$out" | grep -c 'CI-9 ')" -eq 1 ] && grep -q 'line=6::CI-9' <<< "$out" || {
+      echo "FAIL: CI-9 missed an empty expression followed by an invalid byte"; echo "$out"; exit 1; }
+    rm -f .github/workflows/*.yml
+
+    # One file, one planted line per raw-text check, each with a non-ASCII byte or name:
+    # three CI-9 (invalid bytes after the expression, in three forms), two CI-2 (an
+    # accented run: body; a key with two spaces before run:), two CI-1 (an accented action
+    # name with no version comment; a tag pin).
+    {
+      printf 'name: Raw\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  a:\n'
+      printf '    runs-on: x\n    timeout-minutes: 5\n    steps:\n'
+      printf '      - run: echo ${{ }} \xc3\n'
+      printf '      - run: echo ${{ }} \xff\n'
+      printf '      - run: echo ${{ }} \xe2\x82\n'
+      printf '      - run: echo caf\xc3\xa9 ${{ github.x }}\n'
+      printf '      -  run: echo ${{ x }}\n'
+      printf '      - uses: caf\xc3\xa9/repo@0454f27d2b6b1a30f11890487d3e518afdcb95bc\n'
+      printf '      - uses: actions/checkout@v4\n'
+    } > .github/workflows/raw.yml
+    git add -A && git commit -qm raw-text
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    [ "$(printf '%s' "$out" | grep -c 'CI-9 ')" -eq 3 ] || {
+      echo "FAIL: expected 3 CI-9 findings from invalid bytes after an expression"; echo "$out"; exit 1; }
+    [ "$(printf '%s' "$out" | grep -c 'CI-2 ')" -eq 2 ] || {
+      echo "FAIL: expected 2 CI-2 findings from raw run: and key lines"; echo "$out"; exit 1; }
+    [ "$(printf '%s' "$out" | grep -c 'CI-1 ')" -eq 2 ] || {
+      echo "FAIL: expected 2 CI-1 findings from an accented action name and a tag pin"; echo "$out"; exit 1; }
     exit 0
   ) || rc=$?
   rm -rf "$tmp"

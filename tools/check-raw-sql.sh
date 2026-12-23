@@ -97,11 +97,16 @@ in_orm_dir() {
 # load_db_tooling_declarations, which also fails a refused line closed: it
 # reports the line and grants it no scope, rather than skip or honour it.
 DB_TOOLING_ACCEPTED=""
+# The same accepted globs, each with `**` collapsed once, at load time. Matching
+# them with case is what ratchet_glob_matches does; collapsing per file was a
+# subshell per glob per file.
+DB_TOOLING_COLLAPSED=()
 
 # A refused line grants no scope; reasons and the shape rule:
 # tools/lib/ratchet.sh, tools/check-raw-sql.md.
 load_db_tooling_declarations() {
   DB_TOOLING_ACCEPTED=""
+  DB_TOOLING_COLLAPSED=()
   [ -f "$DB_TOOLING_FILE" ] || return 0
   local ln=0 line reason
   while IFS= read -r line || [ -n "$line" ]; do
@@ -114,18 +119,21 @@ load_db_tooling_declarations() {
     fi
     DB_TOOLING_ACCEPTED="$DB_TOOLING_ACCEPTED$line
 "
+    DB_TOOLING_COLLAPSED+=("$(ratchet_collapse_glob "$line")")
   done < "$DB_TOOLING_FILE"
 }
 
-# Reuses ratchet_glob_matches, the one matcher every gate and the audit's own
-# staleness check share — a second copy here would eventually disagree with it.
+# Same match as ratchet_glob_matches (a case pattern over the collapsed glob),
+# with the collapse done once in load_db_tooling_declarations rather than per file.
 in_declared_tooling() {
   local file="$1" glob
   [ -n "$DB_TOOLING_ACCEPTED" ] || return 1
-  while IFS= read -r glob; do
+  # Non-empty here: DB_TOOLING_ACCEPTED is set only alongside its entry.
+  for glob in "${DB_TOOLING_COLLAPSED[@]}"; do
     [ -n "$glob" ] || continue
-    ratchet_glob_matches "$glob" "$file" && return 0
-  done <<< "$DB_TOOLING_ACCEPTED"
+    # shellcheck disable=SC2254  # $glob is a pattern by design
+    case "$file" in $glob) return 0 ;; esac
+  done
   return 1
 }
 
