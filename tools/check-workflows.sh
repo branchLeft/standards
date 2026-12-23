@@ -14,7 +14,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/ratchet.sh"
 
 # Leading spaces of $1 into REPLY: the same count as awk's RLENGTH of /^[ ]*/.
-# Done in bash because a subshell and awk per line was the whole cost of this gate.
+# Bash, not a subshell and awk per line: exact under any locale, since only
+# ASCII spaces are counted.
 leading_spaces() {
   local s="$1" t
   t="${s#"${s%%[! ]*}"}"
@@ -23,13 +24,6 @@ leading_spaces() {
 
 # A pinned action: uses: owner/repo@<40 hex> followed by a `# vX` comment.
 # Local (./...) and same-repo reusable calls have no SHA to pin.
-# Regexes are variables so [[ =~ ]] takes them unquoted without parse trouble;
-# each is the same ERE the grep it replaced used.
-RE_EMPTY_EXPR='\$\{\{[[:space:]]*\}\}'
-RE_TAG='^v[0-9]+\.[0-9]+\.[0-9]+$'
-RE_SHA40='^[0-9a-f]{40}$'
-RE_VERSION_COMMENT='#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+([^0-9]|$)'
-RE_ANY_VERSION_COMMENT='#[[:space:]]*v?[0-9]'
 scan_workflow() {
   local f="$1" ln=0 line in_run=0 run_indent=0 indent trimmed key_line ci4_scope
 
@@ -48,7 +42,9 @@ scan_workflow() {
     # in the positions Actions evaluates: `run:` scalars, not YAML comments, which the parser
     # strips before expressions are read.
     if [ "$in_run" -eq 1 ] || [ "${trimmed:0:1}" != "#" ]; then
-      if [[ $line =~ $RE_EMPTY_EXPR ]]; then
+      # The literal "${{" is checked first: it is ASCII, so no line that lacks it can
+      # match the regex under any locale, and grep runs only on the few lines that have it.
+      if [[ $line == *'${{'* ]] && grep -qE '\$\{\{[[:space:]]*\}\}' <<< "$line"; then
         ratchet_finding "CI-9" "$f" "$ln" \
           "empty \${{ }} expression in an evaluated position — it fails the run at startup with no log"
       fi
@@ -61,7 +57,7 @@ scan_workflow() {
 
     # An empty expression is CI-9's finding, not CI-2's. Strip it so one defect
     # is not reported under two clauses.
-    # Only a line holding the literal text is touched: sed is a no-op on any other.
+    # sed runs only where its pattern's literal "${{" is present; elsewhere it is a no-op.
     if [[ $line == *'${{'* ]]; then
       line=$(printf '%s' "$line" | sed 's/\${{[[:space:]]*}}//g')
     fi
@@ -84,24 +80,24 @@ scan_workflow() {
           ./*|'') ;;                                   # local call, nothing to pin
           *@*)
             local sha="${ref##*@}" repo="${ref%@*}"
-            if [[ $repo == */.github/workflows/* ]]; then
+            if grep -q '/\.github/workflows/' <<< "$repo"; then
               # CI-5 — reusable workflow: exact tag, never a branch.
               # Accepted: an exact tag vX.Y.Z, or a full 40-character commit with
               # its version beside it as '# vX.Y.Z'. A branch, a short commit,
               # a major tag or a commit with no version comment is a finding.
               # The comment is not checked against the commit (that needs the
               # network; the pin is read from this file alone).
-              if [[ $sha =~ $RE_TAG ]]; then
+              if grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$sha"; then
                 :
-              elif [[ $sha =~ $RE_SHA40 ]]; then
-                [[ $line =~ $RE_VERSION_COMMENT ]] ||
+              elif grep -qE '^[0-9a-f]{40}$' <<< "$sha"; then
+                grep -qE '#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+([^0-9]|$)' <<< "$line" ||
                   ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to commit '$sha' with no '# vX.Y.Z' comment beside it"
               else
                 ratchet_finding "CI-5" "$f" "$ln" "reusable workflow pinned to '$sha' — pin an exact tag vX.Y.Z, or a full commit SHA with '# vX.Y.Z' beside it"
               fi
-            elif ! [[ $sha =~ $RE_SHA40 ]]; then
+            elif ! grep -qE '^[0-9a-f]{40}$' <<< "$sha"; then
               ratchet_finding "CI-1" "$f" "$ln" "action '$repo' is pinned to '$sha', not a 40-character commit SHA"
-            elif ! [[ $line =~ $RE_ANY_VERSION_COMMENT ]]; then
+            elif ! grep -qE '#[[:space:]]*v?[0-9]' <<< "$line"; then
               ratchet_finding "CI-1" "$f" "$ln" "action '$repo' is SHA-pinned but has no '# vX.Y.Z' comment"
             fi
             ;;
@@ -181,7 +177,7 @@ _ci10_anchors_with_timeout() {
       anchor=""; anchor_indent=-1; anchor_child_indent=-1; anchor_has_tm=0
     fi
 
-    # sed only matches a line holding '&', so other lines have no name.
+    # sed matches only a line that holds '&'; on any other line it prints nothing.
     name=""
     if [[ $trimmed == *'&'* ]]; then
       name=$(printf '%s' "$trimmed" | sed -n 's/.*&\([A-Za-z0-9_.-]*\)[[:space:]]*$/\1/p')
@@ -570,6 +566,42 @@ EOF
     [ "$(printf '%s' "$out" | grep -c 'CI-2 ')" -eq 1 ] || {
       echo "FAIL: CI-2 missed a real single-line run: body interpolating an expression"; echo "$out"; exit 1; }
 
+    # Raw-text cases. A byte sequence that is not valid UTF-8 can end a line after an
+    # empty expression, and the checks that read a raw line must not depend on the
+    # locale for it: grep -E decides, as it did before. Each planted line is flagged under
+    # LC_ALL=C and under a UTF-8 locale alike, so this block is the same in both.
+    # The first file is the exact case that a bash-only regex missed under UTF-8.
+    printf 'jobs:\n  b:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n      - run: echo ${{ }} \xc3\n' \
+      > .github/workflows/invalid-tail.yml
+    git add -A && git commit -qm invalid-tail
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    [ "$(printf '%s' "$out" | grep -c 'CI-9 ')" -eq 1 ] && grep -q 'line=6::CI-9' <<< "$out" || {
+      echo "FAIL: CI-9 missed an empty expression followed by an invalid byte"; echo "$out"; exit 1; }
+    rm -f .github/workflows/*.yml
+
+    # One file, one planted line per raw-text check, each with a non-ASCII byte or name:
+    # three CI-9 (invalid bytes after the expression, in three forms), two CI-2 (an
+    # accented run: body; a key with two spaces before run:), two CI-1 (an accented action
+    # name with no version comment; a tag pin).
+    {
+      printf 'name: Raw\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  a:\n'
+      printf '    runs-on: x\n    timeout-minutes: 5\n    steps:\n'
+      printf '      - run: echo ${{ }} \xc3\n'
+      printf '      - run: echo ${{ }} \xff\n'
+      printf '      - run: echo ${{ }} \xe2\x82\n'
+      printf '      - run: echo caf\xc3\xa9 ${{ github.x }}\n'
+      printf '      -  run: echo ${{ x }}\n'
+      printf '      - uses: caf\xc3\xa9/repo@0454f27d2b6b1a30f11890487d3e518afdcb95bc\n'
+      printf '      - uses: actions/checkout@v4\n'
+    } > .github/workflows/raw.yml
+    git add -A && git commit -qm raw-text
+    out=$("$CHECK_SCRIPT" --mode enforce 2>&1)
+    [ "$(printf '%s' "$out" | grep -c 'CI-9 ')" -eq 3 ] || {
+      echo "FAIL: expected 3 CI-9 findings from invalid bytes after an expression"; echo "$out"; exit 1; }
+    [ "$(printf '%s' "$out" | grep -c 'CI-2 ')" -eq 2 ] || {
+      echo "FAIL: expected 2 CI-2 findings from raw run: and key lines"; echo "$out"; exit 1; }
+    [ "$(printf '%s' "$out" | grep -c 'CI-1 ')" -eq 2 ] || {
+      echo "FAIL: expected 2 CI-1 findings from an accented action name and a tag pin"; echo "$out"; exit 1; }
     exit 0
   ) || rc=$?
   rm -rf "$tmp"
