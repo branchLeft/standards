@@ -31,10 +31,10 @@
   "dependencies": {
     "@eslint/js": "^10.0.1",
     "eslint-config-prettier": "^10.2.0",
-    "eslint-plugin-jsdoc": "65.8.0",
+    "eslint-plugin-jsdoc": "65.8.8",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.0.0",
-    "eslint-plugin-unicorn": "81.0.1",
+    "eslint-plugin-unicorn": "81.0.2",
     "globals": "^17.15.0",
     "typescript-eslint": "^8.75.0"
   },
