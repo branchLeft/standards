@@ -24,10 +24,10 @@
     "@pulumi/policy": "^1.22.0"
   },
   "peerDependencies": {
-    "@pulumi/pulumi": "^3.280.0"
+    "@pulumi/pulumi": "^3.281.0"
   },
   "devDependencies": {
     "@branchleft/tsconfig": "workspace:*",
-    "@pulumi/pulumi": "^3.280.0"
+    "@pulumi/pulumi": "^3.281.0"
   }
 }
