@@ -128,25 +128,25 @@ def trigger_names(triggers: object) -> List[str]:
 def analyse_yaml(text: str) -> Analysis:
     result = Analysis()
     if any(mark in text for mark in AMBIGUOUS_BREAKS):
-        result.add("B1: holds a line-break character YAML readers disagree on")
+        result.add("secret: holds a line-break character YAML readers disagree on")
     try:
         document = load_yaml(text)
     except Exception as problem:  # any parser failure means the file cannot be judged
-        result.add("B1: not readable as YAML (%s)" % type(problem).__name__)
+        result.add("secret: not readable as YAML (%s)" % type(problem).__name__)
         result.strings.append(text)
         return result
 
     for key, value in walk(document):
         if key == "secrets":
-            result.add("B1: has a `secrets` key")
+            result.add("secret: has a `secrets` key")
         if key == "<<":
-            result.add("B1: has a merge key, which cannot be judged")
+            result.add("secret: has a merge key, which cannot be judged")
         if key == "permissions" and grants_write(value):
-            result.add("B3: permissions grant write")
+            result.add("write: permissions grant write")
         if key == "if" and isinstance(value, str) and references_secret(value):
-            result.add("B1: references a secret")
+            result.add("secret: references a secret")
         if isinstance(value, str) and "${{" in value and references_secret(value.split("${{", 1)[1]):
-            result.add("B1: references a secret")
+            result.add("secret: references a secret")
         if key == "uses" and isinstance(value, str):
             result.uses.append(value.strip())
             result.strings.append(value.strip())
@@ -164,14 +164,14 @@ def analyse_yaml(text: str) -> Analysis:
     names = {name.lower() for name in trigger_names(top.get("on"))}
     for trigger in ("pull_request_target", "workflow_run"):
         if trigger in names:
-            result.add("B4: triggers on %s" % trigger)
+            result.add("trigger: triggers on %s" % trigger)
     jobs = top.get("jobs")
     if isinstance(jobs, dict):
         for job in jobs.values():
             if "environment" in lowered(job):
-                result.add("B2: a job names an environment")
+                result.add("environment: a job names an environment")
     elif jobs is not None:
-        result.add("B1: `jobs` is not a mapping, so it cannot be judged")
+        result.add("secret: `jobs` is not a mapping, so it cannot be judged")
     return result
 
 
@@ -231,7 +231,7 @@ def script_references(strings: Sequence[str], scripts: Sequence[str]) -> List[st
 def analyse(root: Path, name: str) -> Analysis:
     """What one file's own text makes it."""
     if (root / name).is_symlink():
-        return Analysis(reasons=["B1: is a symbolic link, which cannot be judged"])
+        return Analysis(reasons=["secret: is a symbolic link, which cannot be judged"])
     if name.endswith(PROSE_SUFFIXES):
         return Analysis()
     text = read_text(root / name)
@@ -240,7 +240,7 @@ def analyse(root: Path, name: str) -> Analysis:
     else:
         analysis = Analysis(strings=[without_comment_lines(text)])
     if ENFORCEMENT.search("\n".join(analysis.strings)):
-        analysis.add("B6: runs a standards gate or a check on the owner's paths")
+        analysis.add("owner check: runs a standards gate or a check on the owner's paths")
     return analysis
 
 
@@ -285,7 +285,7 @@ def judge(root: Path, repository: str = "") -> Dict[str, List[str]]:
         calls[name] = called + [n for n in named if n != name]
         queue.extend(calls[name])
 
-    checks = {n for n, a in analyses.items() if any(r.startswith("B6") for r in a.reasons)}
+    checks = {n for n, a in analyses.items() if any(r.startswith("owner check") for r in a.reasons)}
     # The files beside an action.yml are part of the action.
     members: Dict[str, List[str]] = {}
     for manifest, analysis in list(analyses.items()):
@@ -305,13 +305,13 @@ def judge(root: Path, repository: str = "") -> Dict[str, List[str]]:
         changed = False
         for parent in analyses:
             for child in calls[parent]:
-                # Up: calling a bearing action or workflow (B5), or running a
-                # script that is itself a check (B6).
+                # Up: calling a bearing action or workflow, or running a
+                # script that is itself a check.
                 is_call = child in uses.get(parent, [])
                 if parent not in bearing and child in bearing and (is_call or child in checks):
                     if child in checks:
                         checks.add(parent)
-                    bearing[parent] = ["B5: calls %s" % child]
+                    bearing[parent] = ["calls: calls %s" % child]
                     changed = True
             # Down: what a bearing file runs receives its token and secrets.
             if parent in bearing:

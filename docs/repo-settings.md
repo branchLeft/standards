@@ -142,12 +142,12 @@ Scope: the managed repositories, public and private. Forks and the `not_managed`
 
 Under `.github/workflows/`, `.github/actions/` and `.github/scripts/`, a file is secret-bearing when any of these holds, and a secret-bearing file has an owner in CODEOWNERS:
 
-- B1: it references a secret other than the default token, or has a `secrets` key (`inherit` included);
-- B2: a job names an `environment`;
-- B3: a `permissions` block, at workflow or job level, grants any write;
-- B4: it triggers on `pull_request_target` or `workflow_run`;
-- B5: it calls a local action or workflow that is secret-bearing;
-- B6: it runs the standards gates or another check that refuses a change to the owner's paths.
+- it references a secret other than the default token, or has a `secrets` key (`inherit` included);
+- a job names an `environment`;
+- a `permissions` block, at workflow or job level, grants any write;
+- it triggers on `pull_request_target` or `workflow_run`;
+- it calls a local action or workflow that is secret-bearing;
+- it runs the standards gates or another check that refuses a change to the owner's paths.
 
 What a secret-bearing file runs is secret-bearing with it, because it receives the same token and secrets. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) counts as secret-bearing. Every other file under those folders is ordinary CI and needs no owner.
 
