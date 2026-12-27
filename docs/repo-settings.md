@@ -138,23 +138,31 @@ The CI apply on merge (`REPO-13`, `tools/ruleset_sync.py`) sets it too. In the s
 
 Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. `workspace` and `ops-docs` are not on the register, so they are a known limit until the register names them.
 
-## REPO-15 — every secret-bearing workflow has a code owner
+## REPO-15 — CI that can weaken a barrier has a code owner
 
-Under `.github/workflows/`, `.github/actions/` and `.github/scripts/`, a file is secret-bearing when any of these holds, and a secret-bearing file has an owner in CODEOWNERS:
+These have an owner in CODEOWNERS:
 
-- it references a secret other than the default token, or has a `secrets` key (`inherit` included);
-- a job names an `environment`;
-- a `permissions` block, at workflow or job level, grants any write;
-- it triggers on `pull_request_target` or `workflow_run`;
-- it calls a local action or workflow that is secret-bearing, or a local path that is not a file in the repository;
-- a job calls another repository's reusable workflow that the gate does not list as ordinary (`ORDINARY_CALLEES`, at a release tag or full commit);
-- it runs the standards gates or another check that refuses a change to the owner's paths.
+- every file under `.github/actions/` and `.github/scripts/`, whatever it holds;
+- every workflow under `.github/workflows/` that is not ordinary.
 
-What a secret-bearing file runs is secret-bearing with it, because it receives the same token and secrets. So is every other file in `.github/scripts/` once one is, and the other files of an action folder, because a script can import or source them. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) counts as secret-bearing. Every other file under those folders is ordinary CI and needs no owner.
+A workflow is ordinary only when all of these hold:
 
-**Why:** the owner reviews only what can weaken a barrier or break a working rule. Without this gate, an unowned workflow could be edited into using a secret and would merge without the owner.
+- it parses as YAML (an anchor that holds itself does not);
+- it names no secret but the default token: no other `secrets.NAME`, no `secrets` passed whole, no `secrets: inherit` and no `secrets` key on a job;
+- no job names an `environment`;
+- it has a top-level `permissions` block, and no block in it, top level or job, grants more than `read` or `none`;
+- it does not trigger on `pull_request_target` or `workflow_run`;
+- each reusable workflow a job calls is an ordinary one in the same repository, or one the gate lists (`ORDINARY_CALLEES`, at a release tag or full commit);
+- no local workflow that is not ordinary calls it;
+- it does not run the standards gates or `.claude/hooks/run_tests.sh`.
 
-**Check:** `tools/workflow_owner_scope.sh`, run by the standards gates. It ignores `.standards.mode` and `.standardsignore`. It reads one repository, so the list of ordinary reusable workflows is kept by hand in the gate, which the owner merges; and it reads files, so the token a workflow gets with no `permissions` block is governed by the repository's default setting, not by this clause.
+A step's actions and `run:` lines do not otherwise change the answer. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) is not ordinary. Documents (`.md`) under `.github/workflows/` are not workflows.
+
+**Why:** the owner reviews only what can weaken a barrier or break a working rule. Without this gate, an unowned workflow could be edited into using a secret and would merge without the owner. Actions and scripts are owned by folder because they run inside jobs that hold secrets, and which job runs which cannot be read reliably from text.
+
+**Check:** `tools/workflow_owner_scope.sh`, run by the standards gates. It ignores `.standards.mode` and `.standardsignore`. It reads one repository, so the list of ordinary reusable workflows is kept by hand in the gate, which the owner merges.
+
+**Not covered:** a script outside `.github/` that a secret-bearing job runs needs no owner under this clause; a required check reported by an ordinary workflow can be changed without the owner, as any test can.
 
 ## Live settings win (owner ruling, 25 Oct 2026)
 

@@ -141,7 +141,7 @@ jobs:
           .standards/tools/check-raw-sql.sh   "${args[@]+"${args[@]}"}" || rc=1
           .standards/tools/check-comment-blocks.sh "${args[@]+"${args[@]}"}" || rc=1
           .standards/tools/check-docs-site.sh "${args[@]+"${args[@]}"}" || rc=1
-          # Takes no mode: a secret-bearing file without an owner always fails.
+          # Takes no mode: CI that needs an owner and has none always fails.
           .standards/tools/workflow_owner_scope.sh . || rc=1
           exit "$rc"
 

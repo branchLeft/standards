@@ -1,4 +1,4 @@
-"""REPO-15: what makes a file secret-bearing, and that an unowned one fails."""
+"""REPO-15: which CI files need a code owner, and that an unowned one fails."""
 
 from __future__ import annotations
 
@@ -17,11 +17,22 @@ sys.path.insert(0, str(TOOLS))
 import workflow_owner_scope as scope  # noqa: E402
 
 WORKFLOW = ".github/workflows/x.yml"
-PLAIN = "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo hi\n"
+CALLEE = ".github/workflows/y.yml"
+READ = "permissions:\n  contents: read\n"
+PLAIN = "on: push\n" + READ + "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo hi\n"
 
 
 def step(body: str) -> str:
-    return "on: push\njobs:\n  a:\n    steps:\n      - " + body + "\n"
+    return "on: push\n" + READ + "jobs:\n  a:\n    steps:\n      - " + body + "\n"
+
+
+def jobs(body: str) -> str:
+    return "on: push\n" + READ + "jobs:\n  a:\n    " + body + "\n"
+
+
+SECRET = step("run: x\n        env:\n          K: ${{ secrets.KEY }}")
+CALL = jobs("uses: ./.github/workflows/y.yml")
+REUSABLE = "on: workflow_call\n" + READ + "jobs:\n  a:\n    steps:\n      - run: x\n"
 
 
 class Tree(unittest.TestCase):
@@ -35,18 +46,21 @@ class Tree(unittest.TestCase):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text, encoding="utf-8")
 
-    def bearing(self, files: Dict[str, str]) -> List[str]:
+    def needs_owner(self, files: Dict[str, str]) -> List[str]:
         self.write(files)
         return sorted(scope.judge(self.root, "org/repo"))
 
-    def assert_bearing(self, text: str) -> None:
-        self.assertEqual(self.bearing({WORKFLOW: text}), [WORKFLOW], text)
+    def assert_owners(self, text: str) -> None:
+        self.assertEqual(self.needs_owner({WORKFLOW: text}), [WORKFLOW], text)
+
+    def assert_ordinary(self, text: str) -> None:
+        self.assertEqual(self.needs_owner({WORKFLOW: text}), [], text)
 
 
-class Bearing(Tree):
-    def test_secret_references(self) -> None:
+class Workflows(Tree):
+    def test_secrets(self) -> None:
         for text in (
-            step("run: x\n        env:\n          K: ${{ secrets.KEY }}"),
+            SECRET,
             step("run: x\n        env:\n          K: ${{ SECRETS['KEY'] }}"),
             step("run: x\n        env:\n          K: ${{ toJSON(secrets) }}"),
             step("run: x\n        env:\n          K: ${{ secrets[matrix.name] }}"),
@@ -54,156 +68,154 @@ class Bearing(Tree):
             step("run: x\n        if: secrets.KEY != ''"),
             step("run: x\n        env:\n          K: \"${{ \\x73ecrets.KEY }}\""),
             step("run: x\n        env:\n          K: ${{ secrets.GITHUB_TOKEN_2 }}"),
-            "on: push\njobs:\n  a:\n    uses: o/r/.github/workflows/y.yml@v1\n    secrets: inherit\n",
-            "on: push\njobs:\n  a: {uses: o/r/.github/workflows/y.yml@v1, \"secrets\": {K: v}}\n",
-            "on: push\njobs:\n  a:\n    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@v1.0.0\n"
-            "    secrets: inherit\n",
+            jobs("uses: ./.github/workflows/y.yml\n    secrets: inherit"),
+            jobs("secrets: {K: v}"),
+            "on:\n  workflow_call:\n    secrets:\n      K: {required: true}\n" + READ + "jobs: {}\n",
         ):
-            self.assert_bearing(text)
+            self.write({CALLEE: REUSABLE})
+            self.assertIn(WORKFLOW, self.needs_owner({WORKFLOW: text}), text)
 
-    def test_environment_permissions_and_triggers(self) -> None:
+    def test_environment_and_triggers(self) -> None:
         for text in (
-            "on: push\njobs:\n  a:\n    environment: prod\n",
-            "on: push\njobs: {a: {environment: {name: prod}}}\n",
+            jobs("environment: prod"),
+            jobs("environment: {name: prod}"),
+            "on: pull_request_target\n" + READ + "jobs: {}\n",
+            "on: [push, workflow_run]\n" + READ + "jobs: {}\n",
+            "on:\n  workflow_run:\n    workflows: [a]\n" + READ + "jobs: {}\n",
+        ):
+            self.assert_owners(text)
+
+    def test_permissions_beyond_read(self) -> None:
+        for text in (
             "on: push\npermissions: write-all\njobs: {}\n",
             "on: push\npermissions:\n  id-token: write\njobs: {}\n",
-            "on: push\njobs:\n  a:\n    permissions: {contents: write}\n",
-            "on: push\nx: &p {contents: write}\njobs:\n  a:\n    permissions: *p\n",
-            "on: pull_request_target\njobs: {}\n",
-            "on: [push, workflow_run]\njobs: {}\n",
-            "on:\n  workflow_run:\n    workflows: [a]\njobs: {}\n",
+            "on: push\npermissions:\njobs: {}\n",
+            jobs("permissions: {contents: write}"),
+            "on: push\nx: &p {contents: write}\n" + READ + "jobs:\n  a:\n    permissions: *p\n",
+            "on: push\n" + READ + "Permissions: write-all\njobs: {}\n",
         ):
-            self.assert_bearing(text)
+            self.assert_owners(text)
 
-    def test_what_cannot_be_judged_is_bearing(self) -> None:
+    def test_no_top_level_permissions_block(self) -> None:
+        self.assert_owners("on: push\njobs:\n  a:\n    steps:\n      - run: echo hi\n")
+        self.assert_owners("on: push\njobs:\n  a:\n    permissions: {contents: read}\n")
+
+    def test_what_cannot_be_judged(self) -> None:
         for text in (
             "on: [push\n",
-            "on: push\njobs:\n  a:\n    <<: {x: y}\n",
+            jobs("<<: {x: y}"),
             PLAIN + "# a\u2028permissions: write-all\n",
+            "on: push\n" + READ + "jobs: [a]\n",
+            "on: push\n" + READ + "jobs:\n  a: x\n",
+            PLAIN + "---\n" + PLAIN,
         ):
-            self.assert_bearing(text)
+            self.assert_owners(text)
+        (self.root / WORKFLOW).write_bytes(PLAIN.encode("utf-16"))
+        self.assertEqual(sorted(scope.judge(self.root)), [WORKFLOW])
 
-    def test_checks_on_the_owner_paths(self) -> None:
+    def test_an_anchor_cycle_is_the_owner_s_without_an_exception(self) -> None:
+        for text in (PLAIN + "x: &a [*a]\n", PLAIN + "x: &a {b: [*a]}\n"):
+            self.assert_owners(text)
+        loop: List[object] = []
+        loop.append(loop)
+        with mock.patch.object(scope, "load_yaml", return_value={"x": loop}):
+            self.assertEqual(scope.judge(self.root)[WORKFLOW], ["has an anchor that holds itself"])
+
+    def test_a_shared_anchor_is_not_a_cycle(self) -> None:
+        self.assertFalse(scope.has_cycle(scope.load_yaml("a: &x [1]\nb: *x\nc: [*x, *x]\n")))
+
+    def test_standards_gates(self) -> None:
         for text in (
-            "on: push\njobs:\n  a:\n    uses: branchLeft/standards/.github/workflows/standards.yml@v1\n",
-            step("run: python3 tools/check_codeowners.py"),
+            jobs("uses: branchLeft/standards/.github/workflows/standards.yml@v1.0.0"),
+            step("run: .standards/tools/check.sh ."),
+            step("run: x\n        working-directory: .standards/tools"),
+            step("run: bash .claude/hooks/run_tests.sh"),
         ):
-            self.assert_bearing(text)
+            self.assert_owners(text)
 
     def test_ordinary_workflows_are_released(self) -> None:
         for text in (
             PLAIN,
             step("run: x\n        env:\n          T: ${{ secrets.GITHUB_TOKEN }}"),
             "on: push\npermissions: read-all\njobs: {}\n",
-            step("run: |\n          # secrets and CODEOWNERS in a comment\n          echo no secrets here"),
+            "on: push\npermissions: {}\njobs: {}\n",
+            step("run: |\n          # secrets and .standards/tools/ in a comment\n          echo no secrets here"),
+            step("uses: o/r@v1\n      - uses: ./.github/actions/a\n      - run: bash .github/scripts/s.sh"),
         ):
-            self.assertEqual(self.bearing({WORKFLOW: text}), [], text)
+            self.assert_ordinary(text)
+
+    def test_documents_are_not_workflows(self) -> None:
+        self.assertEqual(self.needs_owner({".github/workflows/x.md": "secrets\n"}), [])
+        self.assertEqual(self.needs_owner({".github/workflows/x.sh": "x\n"}), [".github/workflows/x.sh"])
+
+    def test_a_linked_workflow_is_the_owner_s(self) -> None:
+        self.write({"other.yml": PLAIN})
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / WORKFLOW).symlink_to(self.root / "other.yml")
+        self.assertEqual(sorted(scope.judge(self.root)), [WORKFLOW])
 
 
-class Following(Tree):
-    SECRET = step("run: x\n        env:\n          K: ${{ secrets.KEY }}")
-
-    def test_a_caller_of_a_bearing_workflow_is_bearing(self) -> None:
-        caller = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/y.yml\n"
-        for uses in (caller, caller.replace("./", "org/repo/").replace("y.yml", "y.yml@main")):
-            found = self.bearing({WORKFLOW: uses, ".github/workflows/y.yml": self.SECRET})
+class Calls(Tree):
+    def test_a_caller_of_a_workflow_that_is_not_ordinary(self) -> None:
+        for uses in (CALL, jobs("uses: org/repo/.github/workflows/y.yml@main")):
+            found = self.needs_owner({WORKFLOW: uses, CALLEE: SECRET})
             self.assertIn(WORKFLOW, found)
 
-    def test_what_a_bearing_workflow_runs_is_bearing(self) -> None:
-        found = self.bearing(
-            {
-                WORKFLOW: self.SECRET.replace("run: x", "uses: ./.github/actions/a\n      - run: bash .github/scripts/s.sh"),
-                ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
-                ".github/actions/a/helper.py": "print(1)\n",
-                ".github/actions/a/README.md": "secrets\n",
-                ".github/scripts/s.sh": "python3 .github/scripts/t.py\n",
-                ".github/scripts/t.py": "import u\n",
-                ".github/scripts/u.py": "x = 1\n",
-            }
-        )
-        self.assertEqual(
-            found,
-            [
-                ".github/actions/a/action.yml",
-                ".github/actions/a/helper.py",
-                ".github/scripts/s.sh",
-                ".github/scripts/t.py",
-                ".github/scripts/u.py",
-                WORKFLOW,
-            ],
-        )
-
-    def test_every_import_of_a_script_beside_a_bearing_one_is_followed(self) -> None:
-        run = self.SECRET.replace("run: x", "run: python3 .github/scripts/main.py")
-        for line in (
-            "import helper",
-            "import os, helper",
-            "from .helper import go",
-            "from scripts.helper import go",
-            "import scripts.helper",
-            "require('./helper')",
+    def test_a_workflow_called_by_one_that_is_not_ordinary(self) -> None:
+        for uses in (
+            CALL + "    environment: prod\n",
+            jobs("uses: org/repo/.github/workflows/y.yml@main"),
         ):
-            found = self.bearing(
-                {WORKFLOW: run, ".github/scripts/main.py": line + "\n", ".github/scripts/helper.py": "x = 1\n"}
-            )
-            self.assertIn(".github/scripts/helper.py", found, line)
+            found = self.needs_owner({WORKFLOW: uses, CALLEE: REUSABLE})
+            self.assertEqual(found, [WORKFLOW, CALLEE], uses)
 
-    def test_an_inline_import_names_its_script(self) -> None:
-        for line in ("import os, helper", "from scripts.helper import go", "import scripts.helper"):
-            self.assertEqual(
-                scope.script_references([line], [".github/scripts/helper.py"]), [".github/scripts/helper.py"], line
-            )
-
-    def test_an_action_under_a_checkout_path_is_followed(self) -> None:
-        found = self.bearing(
+    def test_the_two_directions_reach_a_fixed_point(self) -> None:
+        other = ".github/workflows/z.yml"
+        leaf = ".github/workflows/w.yml"
+        found = self.needs_owner(
             {
-                WORKFLOW: self.SECRET.replace("run: x", "uses: ./src/.github/actions/a"),
-                ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
+                # z calls y; y is not ordinary only because x, which is not, calls it.
+                other: jobs("uses: ./.github/workflows/y.yml\n  b:\n    uses: ./.github/workflows/w.yml"),
+                WORKFLOW: CALL + "    environment: prod\n",
+                CALLEE: REUSABLE,
+                leaf: REUSABLE,
             }
         )
-        self.assertEqual(found, [".github/actions/a/action.yml", WORKFLOW])
+        self.assertEqual(found, sorted([leaf, WORKFLOW, CALLEE, other]))
 
-    def test_a_local_path_that_cannot_be_read_is_bearing(self) -> None:
-        for uses in ("./src/tools/a", "./../a", "./.github/actions/${{ matrix.a }}"):
-            self.assert_bearing(step("uses: " + uses))
+    def test_ordinary_calls_are_released(self) -> None:
+        self.assertEqual(self.needs_owner({WORKFLOW: CALL, CALLEE: REUSABLE}), [])
+        library = "branchLeft/github-workflows/.github/workflows/"
+        for uses in (library + "docs-lint.yml@v1.3.4", library + "image-scan.yml@" + "a" * 40):
+            self.assertNotIn(WORKFLOW, self.needs_owner({WORKFLOW: jobs("uses: " + uses)}), uses)
 
-    def test_another_repository_s_reusable_workflow(self) -> None:
-        call = "on: push\njobs:\n  a:\n    uses: %s\n"
+    def test_every_other_call_is_the_owner_s(self) -> None:
         library = "branchLeft/github-workflows/.github/workflows/"
         for uses in (
             library + "ansible-gated-step.yml@v2.2.1",
             library + "docs-lint.yml@main",
             "o/r/.github/workflows/docs-lint.yml@v1.0.0",
-            "org/repo/.github/workflows/x.yml@topic",
+            "./.github/workflows/absent.yml",
+            "./src/.github/workflows/y.yml",
         ):
-            self.assert_bearing(call % uses)
-        for uses in (library + "docs-lint.yml@v1.3.4", library + "image-scan.yml@" + "a" * 40):
-            self.assertEqual(self.bearing({WORKFLOW: call % uses}), [], uses)
+            self.assert_owners(jobs("uses: " + uses))
 
-    def test_a_named_folder_takes_every_script(self) -> None:
-        found = self.bearing(
-            {
-                WORKFLOW: self.SECRET.replace("run: x", "run: cd .github/scripts && ./$NAME"),
-                ".github/scripts/one": "x\n",
-            }
-        )
-        self.assertIn(".github/scripts/one", found)
 
-    def test_a_guard_test_makes_its_runner_bearing(self) -> None:
-        found = self.bearing(
-            {
-                WORKFLOW: "on: push\nenv:\n  D: x\njobs:\n  a:\n    env:\n      D: .github/actions/a\n"
-                "    steps:\n      - run: python3 -m unittest discover -s \"$D\"\n",
-                ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
-                ".github/actions/a/test_a.py": "PATH = 'CODEOWNERS'\n",
-            }
-        )
-        self.assertIn(WORKFLOW, found)
+class Folders(Tree):
+    def test_every_file_under_actions_and_scripts_whatever_it_holds(self) -> None:
+        files = {
+            ".github/scripts/s.sh": "echo hi\n",
+            ".github/scripts/d/README.md": "words\n",
+            ".github/scripts/data": "",
+            ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
+            ".github/actions/a/test_a.py": "x = 1\n",
+        }
+        self.assertEqual(self.needs_owner(files), sorted(files))
+        self.write({".github/CODEOWNERS": "/.github/ @o\n"})
+        self.assertEqual(scope.unowned(self.root), {})
 
 
 class Ownership(Tree):
-    SECRET = step("run: x\n        env:\n          K: ${{ secrets.KEY }}")
-
     def run_gate(self) -> int:
         done = subprocess.run(
             [sys.executable, str(TOOLS / "workflow_owner_scope.py"), str(self.root)],
@@ -213,14 +225,20 @@ class Ownership(Tree):
         )
         return done.returncode
 
-    def test_secret_without_owner_fails_and_with_owner_passes(self) -> None:
-        self.write({WORKFLOW: self.SECRET, ".github/workflows/plain.yml": PLAIN})
+    def test_unowned_fails_and_owned_passes(self) -> None:
+        self.write({WORKFLOW: SECRET, ".github/workflows/plain.yml": PLAIN})
         self.assertEqual(self.run_gate(), 1)
         self.write({".github/CODEOWNERS": "/.github/workflows/x.yml @o/team\n"})
         self.assertEqual(self.run_gate(), 0)
+        self.write({".github/scripts/s.sh": "echo hi\n"})
+        self.assertEqual(self.run_gate(), 1)
+
+    def test_no_codeowners_passes_only_an_ordinary_repository(self) -> None:
+        self.write({WORKFLOW: PLAIN})
+        self.assertEqual(self.run_gate(), 0)
 
     def test_no_setting_softens_the_failure(self) -> None:
-        self.write({WORKFLOW: self.SECRET, ".standards.mode": "warn\n", ".standardsignore": "* REPO-15 x\n"})
+        self.write({WORKFLOW: SECRET, ".standards.mode": "warn\n", ".standardsignore": "* REPO-15 x\n"})
         self.assertEqual(self.run_gate(), 1)
 
     def test_a_later_line_can_release_and_one_star_stays_shallow(self) -> None:
@@ -235,53 +253,27 @@ class Sabotage(Tree):
     """Break one control and the unowned fixture slips through; restored, it fails."""
 
     def test_each_control_is_what_catches_its_fixture(self) -> None:
-        for control, broken, text in (
-            ("references_secret", False, step("run: x\n        env:\n          K: ${{ secrets.KEY }}")),
-            ("grants_write", False, "on: push\npermissions: write-all\njobs: {}\n"),
-            ("trigger_names", [], "on: pull_request_target\njobs: {}\n"),
-            ("owners_of", ["@anyone"], step("run: x\n        env:\n          K: ${{ secrets.KEY }}")),
+        for control, broken, files, caught in (
+            ("references_secret", False, {WORKFLOW: SECRET}, WORKFLOW),
+            ("grants_write", False, {WORKFLOW: "on: push\npermissions: write-all\njobs: {}\n"}, WORKFLOW),
+            ("trigger_names", [], {WORKFLOW: "on: pull_request_target\n" + READ + "jobs: {}\n"}, WORKFLOW),
+            ("runs_a_gate", False, {WORKFLOW: step("run: .standards/tools/a.sh")}, WORKFLOW),
+            ("has_cycle", False, {WORKFLOW: PLAIN + "x: &a [*a]\n"}, WORKFLOW),
+            ("spread", None, {WORKFLOW: CALL + "    environment: p\n", CALLEE: REUSABLE}, CALLEE),
+            ("files_under", [], {".github/scripts/s.sh": "x\n"}, ".github/scripts/s.sh"),
+            ("owners_of", ["@anyone"], {WORKFLOW: SECRET}, WORKFLOW),
         ):
             with self.subTest(control=control):
-                self.write({WORKFLOW: text})
-                with mock.patch.object(scope, control, return_value=broken):
-                    self.assertEqual(sorted(scope.unowned(self.root)), [])
-                self.assertEqual(sorted(scope.unowned(self.root)), [WORKFLOW])
-
-    def test_each_following_control_is_what_catches_its_fixture(self) -> None:
-        run = step("run: python3 .github/scripts/main.py\n        env:\n          K: ${{ secrets.KEY }}")
-        self.write(
-            {
-                ".github/scripts/main.py": "import os, x\n",
-                ".github/scripts/helper.py": "x = 1\n",
-                ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
-                ".github/CODEOWNERS": "/.github/workflows/ @o\n/.github/scripts/main.py @o\n",
-            }
-        )
-        for control, broken, text, caught in (
-            ("neighbours", [], run, ".github/scripts/helper.py"),
-            (
-                "local_targets",
-                [".github/workflows/x.yml"],
-                step("uses: ./src/.github/actions/a\n        env:\n          K: ${{ secrets.KEY }}"),
-                ".github/actions/a/action.yml",
-            ),
-            (
-                "calls_unknown_workflow",
-                False,
-                "on: push\njobs:\n  a:\n    uses: o/r/.github/workflows/y.yml@v1.0.0\n",
-                WORKFLOW,
-            ),
-        ):
-            with self.subTest(control=control):
-                self.write({WORKFLOW: text})
-                if caught == WORKFLOW:
-                    (self.root / ".github/CODEOWNERS").write_text("", encoding="utf-8")
-                    (self.root / ".github/scripts/main.py").unlink()
-                    (self.root / ".github/scripts/helper.py").unlink()
-                    (self.root / ".github/actions/a/action.yml").unlink()
-                with mock.patch.object(scope, control, return_value=broken):
-                    self.assertNotIn(caught, scope.unowned(self.root))
-                self.assertIn(caught, scope.unowned(self.root))
+                self.write(files)
+                # BaseLoader itself refuses some recursive documents; load the cycle past it.
+                loop: List[object] = []
+                loop.append(loop)
+                real = scope.load_yaml
+                loader = (lambda text: {**real(PLAIN), "x": loop}) if control == "has_cycle" else real
+                with mock.patch.object(scope, "load_yaml", loader):
+                    with mock.patch.object(scope, control, return_value=broken):
+                        self.assertNotIn(caught, scope.unowned(self.root))
+                    self.assertIn(caught, scope.unowned(self.root))
 
 
 class Typed(unittest.TestCase):
