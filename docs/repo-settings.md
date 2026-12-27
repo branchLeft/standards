@@ -138,6 +138,23 @@ The CI apply on merge (`REPO-13`, `tools/ruleset_sync.py`) sets it too. In the s
 
 Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. `workspace` and `ops-docs` are not on the register, so they are a known limit until the register names them.
 
+## REPO-15 — every secret-bearing workflow has a code owner
+
+Under `.github/workflows/`, `.github/actions/` and `.github/scripts/`, a file is secret-bearing when any of these holds, and a secret-bearing file has an owner in CODEOWNERS:
+
+- B1: it references a secret other than the default token, or has a `secrets` key (`inherit` included);
+- B2: a job names an `environment`;
+- B3: a `permissions` block, at workflow or job level, grants any write;
+- B4: it triggers on `pull_request_target` or `workflow_run`;
+- B5: it calls a local action or workflow that is secret-bearing;
+- B6: it runs the standards gates or another check that refuses a change to the owner's paths.
+
+What a secret-bearing file runs is secret-bearing with it, because it receives the same token and secrets. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) counts as secret-bearing. Every other file under those folders is ordinary CI and needs no owner.
+
+**Why:** the owner reviews only what can weaken a barrier or break a working rule. Without this gate, an unowned workflow could be edited into using a secret and would merge without the owner.
+
+**Check:** `tools/workflow_owner_scope.sh`, run by the standards gates. It ignores `.standards.mode` and `.standardsignore`. It reads one repository, so another repository's reusable workflow counts only when the caller passes `secrets`; and it reads files, so the token a workflow gets with no `permissions` block is governed by the repository's default setting, not by this clause.
+
 ## Live settings win (owner ruling, 25 Oct 2026)
 
 On 25 Oct 2026 the owner ruled that, where GitHub's live settings differ from

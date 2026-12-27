@@ -121,6 +121,7 @@ REPO-7	templates/rulesets/*;tools/ruleset-apply.sh	[doc] payload location plus t
 REPO-8	*.sh;*.py;*.md;.github/workflows/*.yml;.github/workflows/*.yaml	[fleet] where a command that disables signing could be written
 REPO-9	*	[none] a repository setting, not a file in a diff
 REPO-10	*	[none] commit and pull request metadata, not a file
+REPO-15	.github/workflows/*;.github/actions/*;.github/scripts/*;.github/CODEOWNERS;CODEOWNERS	[doc] the folders and the owners file the clause names
 
 ## Pulumi — stacks/pulumi.md, tools/check-pulumi.sh, tools/check-pulumi-secrets.sh
 PUL-1	*.ts	[gate] check-pulumi.sh: ratchet_scope_files '\.ts$', then content-filtered for a ComponentResource declaration — a path glob cannot replicate the content filter, so this over-matches every .ts file
