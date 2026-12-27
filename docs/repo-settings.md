@@ -138,6 +138,32 @@ The CI apply on merge (`REPO-13`, `tools/ruleset_sync.py`) sets it too. In the s
 
 Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. `workspace` and `ops-docs` are not on the register, so they are a known limit until the register names them.
 
+## REPO-15 — CI that can weaken a barrier has a code owner
+
+These have an owner in CODEOWNERS:
+
+- every file under `.github/actions/` and `.github/scripts/`, whatever it holds;
+- every workflow under `.github/workflows/` that is not ordinary.
+
+A workflow is ordinary only when all of these hold:
+
+- it parses as YAML (an anchor that holds itself does not);
+- it names no secret but the default token: no other `secrets.NAME`, no `secrets` passed whole, no `secrets: inherit` and no `secrets` key on a job;
+- no job names an `environment`;
+- it has a top-level `permissions` block, and no block in it, top level or job, grants more than `read` or `none`;
+- it does not trigger on `pull_request_target` or `workflow_run`;
+- each reusable workflow a job calls is an ordinary one in the same repository, or one the gate lists (`ORDINARY_CALLEES`, at a release tag or full commit);
+- no local workflow that is not ordinary calls it;
+- it does not run the standards gates or `.claude/hooks/run_tests.sh`.
+
+A step's actions and `run:` lines do not otherwise change the answer. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) is not ordinary; its calls cannot be trusted either, so every other workflow in that repository counts as called by it and needs an owner too. Documents (`.md`) under `.github/workflows/` are not workflows.
+
+**Why:** the owner reviews only what can weaken a barrier or break a working rule. Without this gate, an unowned workflow could be edited into using a secret and would merge without the owner. Actions and scripts are owned by folder because they run inside jobs that hold secrets, and which job runs which cannot be read reliably from text.
+
+**Check:** `tools/workflow_owner_scope.sh`, run by the standards gates. It ignores `.standards.mode` and `.standardsignore`. It reads one repository, so the list of ordinary reusable workflows is kept by hand in the gate, which the owner merges.
+
+**Not covered:** a script outside `.github/` that a secret-bearing job runs needs no owner under this clause; a required check reported by an ordinary workflow can be changed without the owner, as any test can.
+
 ## Live settings win (owner ruling, 25 Oct 2026)
 
 On 25 Oct 2026 the owner ruled that, where GitHub's live settings differ from

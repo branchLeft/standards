@@ -47,6 +47,10 @@ run "ruleset register matches the payload directories" python3 "$TOOLS/ruleset_r
 run "ruleset_sync.py"       python3 "$TOOLS/ruleset_sync.py" --self-test
 # REPO-14: the declared Actions setting is false, and the audit and apply judge and set it.
 run "workflow_approval.py"  python3 "$TOOLS/workflow_approval.py" --self-test
+# REPO-15: an action, script or non-ordinary workflow with no code owner fails.
+run "workflow_owner_scope.sh" bash "$TOOLS/workflow_owner_scope.sh" --self-test
+run "workflow_owner_scope tests" "${GUARDRAILS_MYPY_PYTHON:-python3}" -m unittest discover -s "$TOOLS/tests" -p "test_workflow_owner_scope.py"
+run "this repository's CI that needs an owner is owned" bash "$TOOLS/workflow_owner_scope.sh" "$TOOLS/.."
 run "ruleset_drift_issue.py" python3 "$TOOLS/ruleset_drift_issue.py" --self-test
 run "check-caller-drift.sh" bash "$TOOLS/check-caller-drift.sh" --self-test
 run "check-shield-licence.py" python3 "$TOOLS/check-shield-licence.py" --self-test
@@ -310,7 +314,7 @@ REAL_STANDARDS_WORKFLOW="$TOOLS/../.github/workflows/standards.yml"
 # omits (that list is mirrored in tools/ts, so adding to it drags a parity
 # set along). Add any such gate here, and only here: the workflow is then
 # asserted to run it, and a workflow gate in neither list fails the check.
-WORKFLOW_ONLY_GATES=(check-docs-site.sh)
+WORKFLOW_ONLY_GATES=(check-docs-site.sh workflow_owner_scope.sh)
 
 # The workflow file is asserted to self-test and to run each named gate.
 # Comment lines are dropped first, so a comment naming a gate cannot stand in

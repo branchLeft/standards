@@ -53,7 +53,8 @@ jobs:
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/guardrails-mypy"
           "$RUNNER_TEMP/guardrails-mypy/bin/pip" install --quiet --require-hashes \
-            -r guardrails/typecheck-requirements.txt
+            -r guardrails/typecheck-requirements.txt \
+            -r tools/workflow_owner_scope.requirements.txt
           echo "GUARDRAILS_MYPY_PYTHON=$RUNNER_TEMP/guardrails-mypy/bin/python" >> "$GITHUB_ENV"
 
       - name: Shell and gate self-tests

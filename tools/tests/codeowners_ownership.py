@@ -156,6 +156,10 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("packages/eslint-config/CHANGELOG.md", True, "7 release pull request"),
     Sample(".github/workflows/release.yml", True, "1 opens the release pull request"),
     Sample("tools/release_commit.py", True, "1 writes the release branch with the App token"),
+    Sample("tools/workflow_owner_scope.py", True, "1 the gate on unowned CI"),
+    Sample("tools/workflow_owner_scope.sh", True, "1 runs that gate"),
+    Sample("tools/workflow_owner_scope.requirements.txt", True, "1 what that gate runs on"),
+    Sample("tools/tests/test_workflow_owner_scope.py", True, "1 proves that gate"),
     # kept: trust roots
     Sample("LICENSE", True, "3 licence file"),
     Sample("LICENSE-DOCS", True, "3 licence file"),
