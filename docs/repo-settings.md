@@ -156,7 +156,7 @@ A workflow is ordinary only when all of these hold:
 - no local workflow that is not ordinary calls it;
 - it does not run the standards gates or `.claude/hooks/run_tests.sh`.
 
-A step's actions and `run:` lines do not otherwise change the answer. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) is not ordinary. Documents (`.md`) under `.github/workflows/` are not workflows.
+A step's actions and `run:` lines do not otherwise change the answer. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) is not ordinary; its calls cannot be trusted either, so every other workflow in that repository counts as called by it and needs an owner too. Documents (`.md`) under `.github/workflows/` are not workflows.
 
 **Why:** the owner reviews only what can weaken a barrier or break a working rule. Without this gate, an unowned workflow could be edited into using a secret and would merge without the owner. Actions and scripts are owned by folder because they run inside jobs that hold secrets, and which job runs which cannot be read reliably from text.
 

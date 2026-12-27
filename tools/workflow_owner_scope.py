@@ -169,6 +169,11 @@ def trigger_names(triggers: object) -> List[str]:
     return []
 
 
+def unread(reason: str, workflows: Sequence[str]) -> Workflow:
+    """Calls that cannot be read may be any call, so all of them are assumed."""
+    return Workflow(reasons=[reason], calls=list(workflows))
+
+
 def judge_call(result: Workflow, called: object, workflows: Sequence[str], repository: str) -> None:
     """A job handing itself to a reusable workflow."""
     reference = called.strip() if isinstance(called, str) else ""
@@ -189,6 +194,7 @@ def judge_document(document: object, workflows: Sequence[str], repository: str) 
     for key, value in walk(document):
         if key == "<<":
             result.add("has a merge key, which cannot be judged")
+            result.calls.extend(workflows)
         if names_a_secret(key, value):
             result.add("names a secret")
         if isinstance(value, str) and runs_a_gate(value):
@@ -207,10 +213,12 @@ def judge_document(document: object, workflows: Sequence[str], repository: str) 
     for jobs in values_of(document, "jobs"):
         if not isinstance(jobs, dict):
             result.add("`jobs` is not a mapping, so it cannot be judged")
+            result.calls.extend(workflows)
             continue
         for job in jobs.values():
             if not isinstance(job, dict):
                 result.add("a job is not a mapping, so it cannot be judged")
+                result.calls.extend(workflows)
                 continue
             if values_of(job, "secrets"):
                 result.add("a job has a `secrets` key")
@@ -227,19 +235,19 @@ def judge_document(document: object, workflows: Sequence[str], repository: str) 
 def judge_workflow(root: Path, name: str, workflows: Sequence[str], repository: str) -> Workflow:
     """What one file's own text makes it. Anything unreadable is not ordinary."""
     if (root / name).is_symlink():
-        return Workflow(reasons=["is a symbolic link, which cannot be judged"])
+        return unread("is a symbolic link, which cannot be judged", workflows)
     if not name.lower().endswith(YAML_SUFFIXES):
         return Workflow(reasons=["is not a YAML workflow"])
     try:
         text = (root / name).read_text(encoding="utf-8-sig")
         if any(mark in text for mark in AMBIGUOUS_BREAKS):
-            return Workflow(reasons=["holds a line-break character YAML readers disagree on"])
+            return unread("holds a line-break character YAML readers disagree on", workflows)
         document = load_yaml(text)
         if has_cycle(document):
-            return Workflow(reasons=["has an anchor that holds itself"])
+            return unread("has an anchor that holds itself", workflows)
         return judge_document(document, workflows, repository)
     except Exception as problem:  # whatever stops the reading, the file cannot be judged
-        return Workflow(reasons=["not readable as YAML (%s)" % type(problem).__name__])
+        return unread("not readable as YAML (%s)" % type(problem).__name__, workflows)
 
 
 def files_under(root: Path, directory: str) -> List[str]:

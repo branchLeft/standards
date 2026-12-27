@@ -183,6 +183,22 @@ class Calls(Tree):
         )
         self.assertEqual(found, sorted([leaf, WORKFLOW, CALLEE, other]))
 
+    def test_what_a_workflow_that_cannot_be_read_may_call_is_the_owner_s(self) -> None:
+        call = jobs("uses: ./.github/workflows/y.yml\n    secrets: inherit")
+        for text in (
+            call + "# a\u2028b\n",
+            call.replace("uses: ", "uses:\t"),
+            call + "x: &a [*a]\n",
+            jobs("<<: {uses: ./.github/workflows/y.yml}"),
+            "on: [push\n",
+        ):
+            found = self.needs_owner({WORKFLOW: text, CALLEE: REUSABLE})
+            self.assertEqual(found, [WORKFLOW, CALLEE], text)
+        (self.root / WORKFLOW).unlink()
+        self.write({"other.yml": CALL})
+        (self.root / WORKFLOW).symlink_to(self.root / "other.yml")
+        self.assertEqual(sorted(scope.judge(self.root)), [WORKFLOW, CALLEE])
+
     def test_ordinary_calls_are_released(self) -> None:
         self.assertEqual(self.needs_owner({WORKFLOW: CALL, CALLEE: REUSABLE}), [])
         library = "branchLeft/github-workflows/.github/workflows/"
@@ -260,6 +276,12 @@ class Sabotage(Tree):
             ("runs_a_gate", False, {WORKFLOW: step("run: .standards/tools/a.sh")}, WORKFLOW),
             ("has_cycle", False, {WORKFLOW: PLAIN + "x: &a [*a]\n"}, WORKFLOW),
             ("spread", None, {WORKFLOW: CALL + "    environment: p\n", CALLEE: REUSABLE}, CALLEE),
+            (
+                "unread",
+                scope.Workflow(reasons=["cannot be read"]),
+                {WORKFLOW: CALL + "# a\u2028b\n", CALLEE: REUSABLE},
+                CALLEE,
+            ),
             ("files_under", [], {".github/scripts/s.sh": "x\n"}, ".github/scripts/s.sh"),
             ("owners_of", ["@anyone"], {WORKFLOW: SECRET}, WORKFLOW),
         ):
