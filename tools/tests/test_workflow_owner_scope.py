@@ -56,6 +56,8 @@ class Bearing(Tree):
             step("run: x\n        env:\n          K: ${{ secrets.GITHUB_TOKEN_2 }}"),
             "on: push\njobs:\n  a:\n    uses: o/r/.github/workflows/y.yml@v1\n    secrets: inherit\n",
             "on: push\njobs:\n  a: {uses: o/r/.github/workflows/y.yml@v1, \"secrets\": {K: v}}\n",
+            "on: push\njobs:\n  a:\n    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@v1.0.0\n"
+            "    secrets: inherit\n",
         ):
             self.assert_bearing(text)
 
@@ -117,7 +119,6 @@ class Following(Tree):
                 ".github/scripts/s.sh": "python3 .github/scripts/t.py\n",
                 ".github/scripts/t.py": "import u\n",
                 ".github/scripts/u.py": "x = 1\n",
-                ".github/scripts/other.py": "x = 1\n",
             }
         )
         self.assertEqual(
@@ -131,6 +132,53 @@ class Following(Tree):
                 WORKFLOW,
             ],
         )
+
+    def test_every_import_of_a_script_beside_a_bearing_one_is_followed(self) -> None:
+        run = self.SECRET.replace("run: x", "run: python3 .github/scripts/main.py")
+        for line in (
+            "import helper",
+            "import os, helper",
+            "from .helper import go",
+            "from scripts.helper import go",
+            "import scripts.helper",
+            "require('./helper')",
+        ):
+            found = self.bearing(
+                {WORKFLOW: run, ".github/scripts/main.py": line + "\n", ".github/scripts/helper.py": "x = 1\n"}
+            )
+            self.assertIn(".github/scripts/helper.py", found, line)
+
+    def test_an_inline_import_names_its_script(self) -> None:
+        for line in ("import os, helper", "from scripts.helper import go", "import scripts.helper"):
+            self.assertEqual(
+                scope.script_references([line], [".github/scripts/helper.py"]), [".github/scripts/helper.py"], line
+            )
+
+    def test_an_action_under_a_checkout_path_is_followed(self) -> None:
+        found = self.bearing(
+            {
+                WORKFLOW: self.SECRET.replace("run: x", "uses: ./src/.github/actions/a"),
+                ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
+            }
+        )
+        self.assertEqual(found, [".github/actions/a/action.yml", WORKFLOW])
+
+    def test_a_local_path_that_cannot_be_read_is_bearing(self) -> None:
+        for uses in ("./src/tools/a", "./../a", "./.github/actions/${{ matrix.a }}"):
+            self.assert_bearing(step("uses: " + uses))
+
+    def test_another_repository_s_reusable_workflow(self) -> None:
+        call = "on: push\njobs:\n  a:\n    uses: %s\n"
+        library = "branchLeft/github-workflows/.github/workflows/"
+        for uses in (
+            library + "ansible-gated-step.yml@v2.2.1",
+            library + "docs-lint.yml@main",
+            "o/r/.github/workflows/docs-lint.yml@v1.0.0",
+            "org/repo/.github/workflows/x.yml@topic",
+        ):
+            self.assert_bearing(call % uses)
+        for uses in (library + "docs-lint.yml@v1.3.4", library + "image-scan.yml@" + "a" * 40):
+            self.assertEqual(self.bearing({WORKFLOW: call % uses}), [], uses)
 
     def test_a_named_folder_takes_every_script(self) -> None:
         found = self.bearing(
@@ -198,6 +246,42 @@ class Sabotage(Tree):
                 with mock.patch.object(scope, control, return_value=broken):
                     self.assertEqual(sorted(scope.unowned(self.root)), [])
                 self.assertEqual(sorted(scope.unowned(self.root)), [WORKFLOW])
+
+    def test_each_following_control_is_what_catches_its_fixture(self) -> None:
+        run = step("run: python3 .github/scripts/main.py\n        env:\n          K: ${{ secrets.KEY }}")
+        self.write(
+            {
+                ".github/scripts/main.py": "import os, x\n",
+                ".github/scripts/helper.py": "x = 1\n",
+                ".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
+                ".github/CODEOWNERS": "/.github/workflows/ @o\n/.github/scripts/main.py @o\n",
+            }
+        )
+        for control, broken, text, caught in (
+            ("neighbours", [], run, ".github/scripts/helper.py"),
+            (
+                "local_targets",
+                [".github/workflows/x.yml"],
+                step("uses: ./src/.github/actions/a\n        env:\n          K: ${{ secrets.KEY }}"),
+                ".github/actions/a/action.yml",
+            ),
+            (
+                "calls_unknown_workflow",
+                False,
+                "on: push\njobs:\n  a:\n    uses: o/r/.github/workflows/y.yml@v1.0.0\n",
+                WORKFLOW,
+            ),
+        ):
+            with self.subTest(control=control):
+                self.write({WORKFLOW: text})
+                if caught == WORKFLOW:
+                    (self.root / ".github/CODEOWNERS").write_text("", encoding="utf-8")
+                    (self.root / ".github/scripts/main.py").unlink()
+                    (self.root / ".github/scripts/helper.py").unlink()
+                    (self.root / ".github/actions/a/action.yml").unlink()
+                with mock.patch.object(scope, control, return_value=broken):
+                    self.assertNotIn(caught, scope.unowned(self.root))
+                self.assertIn(caught, scope.unowned(self.root))
 
 
 class Typed(unittest.TestCase):

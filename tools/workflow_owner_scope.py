@@ -44,6 +44,15 @@ ENFORCEMENT = re.compile(
     r"|tools/tests/run\.sh|standards-audit|workflow_owner_scope",
     re.IGNORECASE | re.MULTILINE,
 )
+# Other repositories' reusable workflows that hold no named secret, environment or
+# write permission. Every other one a job calls is taken to be secret-bearing: this
+# gate reads one repository, so it cannot look. A release tag or full commit only,
+# since a branch can be rewritten under the caller.
+ORDINARY_CALLEES = ("docs-lint", "image-scan", "nightly-image-rescan", "opv-lint")
+ORDINARY_CALL = re.compile(
+    r"^branchLeft/github-workflows/\.github/workflows/(?:%s)\.yml@(?:v\d+\.\d+\.\d+|[0-9a-f]{40})$"
+    % "|".join(ORDINARY_CALLEES)
+)
 SELF_REFERENCE = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)/(?P<path>\.github/[^@]+)@")
 SCRIPTS_DIRECTORY_USE = re.compile(r"\.github/scripts(?!/[\w./-]*\w\.\w+)")
 OWNER = re.compile(r"^(?:@[\w.-]+(?:/[\w.-]+)?|[^\s@]+@[^\s@]+\.[^\s@]+)$")
@@ -125,6 +134,17 @@ def trigger_names(triggers: object) -> List[str]:
     return []
 
 
+def calls_unknown_workflow(job: Dict[str, object]) -> bool:
+    """A job handing itself to a reusable workflow this gate cannot read."""
+    called = job.get("uses")
+    if called is None:
+        return False
+    if not isinstance(called, str):
+        return True
+    reference = called.strip()
+    return not (reference.startswith("./") or ORDINARY_CALL.match(reference))
+
+
 def analyse_yaml(text: str) -> Analysis:
     result = Analysis()
     if any(mark in text for mark in AMBIGUOUS_BREAKS):
@@ -170,6 +190,8 @@ def analyse_yaml(text: str) -> Analysis:
         for job in jobs.values():
             if "environment" in lowered(job):
                 result.add("environment: a job names an environment")
+            if calls_unknown_workflow(lowered(job)):
+                result.add("calls: calls a reusable workflow not known to be ordinary")
     elif jobs is not None:
         result.add("secret: `jobs` is not a mapping, so it cannot be judged")
     return result
@@ -191,24 +213,34 @@ def read_text(path: Path) -> str:
         return ""
 
 
-def local_target(root: Path, reference: str, repository: str) -> Optional[str]:
-    """The file a `uses:` of this repository names, or None for another repository's."""
+def local_targets(root: Path, reference: str, repository: str) -> List[str]:
+    """The files here a `uses:` can name.
+
+    A path under a checkout folder (`./src/.github/actions/a`) is also read from
+    its `.github/` part.
+    """
     match = SELF_REFERENCE.match(reference)
     if match and repository and match.group("repo").lower() == repository.lower():
         relative = match.group("path")
     elif reference.startswith("./"):
         relative = reference[2:]
     else:
-        return None
-    relative = os.path.normpath(relative.split("@")[0])
-    if relative.startswith(".."):
-        return None
-    if (root / relative).is_file():
-        return Path(relative).as_posix()
-    for name in ("action.yml", "action.yaml"):
-        if (root / relative / name).is_file():
-            return (Path(relative) / name).as_posix()
-    return None
+        return []
+    relative = relative.split("@")[0]
+    candidates = [relative]
+    if ".github/" in relative:
+        candidates.append(relative[relative.index(".github/"):])
+    found: List[str] = []
+    for candidate in candidates:
+        path = os.path.normpath(candidate)
+        if path.startswith(".."):
+            continue
+        for name in ("", "action.yml", "action.yaml"):
+            target = Path(path) / name
+            if (root / target).is_file():
+                found.append(target.as_posix())
+                break
+    return sorted(set(found))
 
 
 def script_references(strings: Sequence[str], scripts: Sequence[str]) -> List[str]:
@@ -222,7 +254,10 @@ def script_references(strings: Sequence[str], scripts: Sequence[str]) -> List[st
         patterns = [r"(?<![\w.-])%s(?![\w-])" % re.escape(name)]
         if name.endswith(".py"):
             stem = re.escape(name[:-3])
-            patterns.append(r"(?:\bimport\s+|\bfrom\s+|-m\s+(?:[\w.]*\.)?)%s\b" % stem)
+            # `import a, stem`, `from .stem`, `import scripts.stem`, `-m scripts.stem`.
+            patterns.append(
+                r"(?:\bimport\s+(?:[\w.]+\s*,\s*)*|\bfrom\s+|-m\s+)(?:\.+|(?:\w+\.)*)%s\b" % stem
+            )
         if any(re.search(pattern, text) for pattern in patterns):
             found.append(script)
     return found
@@ -258,6 +293,26 @@ def action_references(strings: Sequence[str], files: Sequence[str]) -> List[str]
     return sorted(set(found))
 
 
+def neighbours(name: str, files: Sequence[str], action_dirs: Sequence[str]) -> List[str]:
+    """The files one script can import or source without naming them in a way text shows.
+
+    All of .github/scripts/ for a script there; the rest of its folder for a file
+    of an action other than the manifest.
+    """
+    folder, _, base = name.rpartition("/")
+    if name.startswith(".github/scripts/"):
+        folder = ".github/scripts"
+    elif name.startswith(".github/actions/") and base not in MANIFESTS:
+        folder = max((d for d in action_dirs if name.startswith(d + "/")), key=len, default=folder)
+    else:
+        return []
+    return [
+        f for f in files
+        if f.startswith(folder + "/") and f != name
+        and not f.endswith(PROSE_SUFFIXES) and f.rsplit("/", 1)[-1] not in MANIFESTS
+    ]
+
+
 def judge(root: Path, repository: str = "") -> Dict[str, List[str]]:
     """Every secret-bearing file under the three folders, with why."""
     files = scoped_files(root)
@@ -278,7 +333,12 @@ def judge(root: Path, repository: str = "") -> Dict[str, List[str]]:
             continue
         analysis = analyse(root, name)
         analyses[name] = analysis
-        called = [t for t in (local_target(root, u, repository) for u in analysis.uses) if t]
+        called: List[str] = []
+        for reference in analysis.uses:
+            targets = local_targets(root, reference, repository)
+            if reference.startswith("./") and not targets:
+                analysis.add("calls: calls a local path that is not a file in this repository")
+            called.extend(targets)
         uses[name] = called
         ran = [s for s in analysis.strings if s not in analysis.uses]
         named = script_references(ran, scripts) + action_references(ran, files)
@@ -315,9 +375,10 @@ def judge(root: Path, repository: str = "") -> Dict[str, List[str]]:
                     changed = True
             # Down: what a bearing file runs receives its token and secrets.
             if parent in bearing:
-                for child in calls[parent] + members.get(parent, []):
+                beside = neighbours(parent, files, action_dirs)
+                for child in calls[parent] + members.get(parent, []) + beside:
                     if child not in bearing:
-                        bearing[child] = ["run by the secret-bearing %s" % parent]
+                        bearing[child] = ["run or importable by the secret-bearing %s" % parent]
                         changed = True
     return {name: bearing[name] for name in files if name in bearing}
 

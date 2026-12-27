@@ -146,14 +146,15 @@ Under `.github/workflows/`, `.github/actions/` and `.github/scripts/`, a file is
 - a job names an `environment`;
 - a `permissions` block, at workflow or job level, grants any write;
 - it triggers on `pull_request_target` or `workflow_run`;
-- it calls a local action or workflow that is secret-bearing;
+- it calls a local action or workflow that is secret-bearing, or a local path that is not a file in the repository;
+- a job calls another repository's reusable workflow that the gate does not list as ordinary (`ORDINARY_CALLEES`, at a release tag or full commit);
 - it runs the standards gates or another check that refuses a change to the owner's paths.
 
-What a secret-bearing file runs is secret-bearing with it, because it receives the same token and secrets. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) counts as secret-bearing. Every other file under those folders is ordinary CI and needs no owner.
+What a secret-bearing file runs is secret-bearing with it, because it receives the same token and secrets. So is every other file in `.github/scripts/` once one is, and the other files of an action folder, because a script can import or source them. A file that cannot be judged (unreadable YAML, a merge key, a symbolic link) counts as secret-bearing. Every other file under those folders is ordinary CI and needs no owner.
 
 **Why:** the owner reviews only what can weaken a barrier or break a working rule. Without this gate, an unowned workflow could be edited into using a secret and would merge without the owner.
 
-**Check:** `tools/workflow_owner_scope.sh`, run by the standards gates. It ignores `.standards.mode` and `.standardsignore`. It reads one repository, so another repository's reusable workflow counts only when the caller passes `secrets`; and it reads files, so the token a workflow gets with no `permissions` block is governed by the repository's default setting, not by this clause.
+**Check:** `tools/workflow_owner_scope.sh`, run by the standards gates. It ignores `.standards.mode` and `.standardsignore`. It reads one repository, so the list of ordinary reusable workflows is kept by hand in the gate, which the owner merges; and it reads files, so the token a workflow gets with no `permissions` block is governed by the repository's default setting, not by this clause.
 
 ## Live settings win (owner ruling, 25 Oct 2026)
 
