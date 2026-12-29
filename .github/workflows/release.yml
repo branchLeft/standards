@@ -121,7 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          body='Opened by the release workflow from the pending changesets on main. Merging it consumes them and bumps the shared version. It is an owner merge. It does not tag or publish: see RELEASING.md.'
+          body='Opened by the release workflow from the pending changesets on main. Merging it consumes them and bumps the shared version. It does not tag or publish: see RELEASING.md.'
           existing=$(gh pr list --head changeset-release/main --base main --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --title 'chore: version packages' --body "$body"

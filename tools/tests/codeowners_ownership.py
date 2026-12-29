@@ -151,9 +151,9 @@ SAMPLES: tuple[Sample, ...] = (
     Sample("templates/org-rulesets/ghost-tenant-default-branch.json", True, "2 ruleset payload"),
     Sample("templates/rulesets/website/README.md", False, "released: document in a kept directory"),
     Sample("templates/org-rulesets/README.md", False, "released: document in a kept directory"),
-    # kept: the release pull request, which an ordinary pull request never touches
-    Sample("packages/tsconfig/CHANGELOG.md", True, "7 release pull request"),
-    Sample("packages/eslint-config/CHANGELOG.md", True, "7 release pull request"),
+    # released: the version pull request's generated files, so an agent can merge a release
+    Sample("packages/tsconfig/CHANGELOG.md", False, "7 release pull request"),
+    Sample("packages/eslint-config/CHANGELOG.md", False, "7 release pull request"),
     Sample(".github/workflows/release.yml", True, "1 opens the release pull request"),
     Sample("tools/release_commit.py", True, "1 writes the release branch with the App token"),
     Sample("tools/workflow_owner_scope.py", True, "1 the gate on unowned CI"),
@@ -264,8 +264,6 @@ RED_ON_OLD: frozenset[str] = frozenset(
         "guardrails/tests/test_tripwire.py",
         "guardrails/tripwire.py",
         "package.json",
-        "packages/eslint-config/CHANGELOG.md",
-        "packages/tsconfig/CHANGELOG.md",
         "packages/tsconfig/strict-1.json",
         "templates/manifest.tsv",
         "templates/workflows/standards.yml",
