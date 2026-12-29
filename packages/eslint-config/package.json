@@ -39,7 +39,7 @@
     "typescript-eslint": "^8.75.0"
   },
   "peerDependencies": {
-    "eslint": "^9.0.0 || ^10.0.0",
+    "eslint": "^10.0.0",
     "eslint-plugin-sonarjs": "4.2.3"
   },
   "devDependencies": {
