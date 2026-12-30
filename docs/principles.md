@@ -50,7 +50,7 @@ Each repository has a single, clearly delineated responsibility, and content lan
 
 ## PRIN-6 — autonomy is engineering-scoped
 
-Automated agents and pipelines hold engineering autonomy only, granted from an explicit allow-list registry where absence of a grant is denial, and four triggers always escalate to a human whatever the registry holds: moving sensitive data across a trust boundary (into a public repo, an external service, a log, or a wider audience); anything that would incur spend (`PRIN-3`); anything that circumvents a rule or a protection, including a rule in this document; any business decision.
+Automated agents and pipelines hold engineering autonomy only, within the limits the owner's register sets, and four triggers always escalate to a human whatever the registry holds: moving sensitive data across a trust boundary (into a public repo, an external service, a log, or a wider audience); anything that would incur spend (`PRIN-3`); anything that circumvents a rule or a protection, including a rule in this document; any business decision.
 
 **Why:** an agent that infers permission from context eventually infers it wrong on the one action that cannot be undone, and the triggers cannot be grant-listed away because no engineering-scoped grant was meant to cover them.
 
