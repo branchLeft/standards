@@ -60,7 +60,7 @@ Decisions, architectural or otherwise, are recorded durably and discoverably in 
 
 ## DOC-10 — a document marks who drafted it
 
-A document marks who drafted its text: owner-written or owner-approved text carries an owner marker and an agent never rewrites, condenses or deletes it, agent-drafted text is marked as such, and a person reviews every document before it merges.
+A document marks who drafted its text: owner-written or owner-approved text carries an owner marker and an agent never rewrites, condenses or deletes it, and agent-drafted text is marked as such.
 
 **Why:** it protects the owner's words from being reworded and tells a reader how a text came to be; the marker records who drafted the words, not who decided them.
 
