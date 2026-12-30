@@ -11,8 +11,47 @@ permissions:
   contents: read
 
 jobs:
+  # Runs first. On a pull request with no changeset for a released package it
+  # goes red, and every other job below is skipped: nothing else runs until the
+  # changeset is there, so an agent gets one fast answer about what to add.
+  # On push it is skipped, and the jobs below still run.
+  changeset-gate:
+    name: Changeset gate
+    # Pull requests only: it compares the PR against its base branch.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gate diffs against the base branch, so it needs its history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the gate script
+        run: python3 -m unittest scripts/test_changeset_gate.py
+
+      - name: Gate self-test
+        run: python3 scripts/changeset_gate.py --self-test
+
+      - name: Require a changeset for released packages
+        # Branch and author are only read by the gate's one exemption, changesets'
+        # own release pull request; they go through env so they are never parsed as shell.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          python3 scripts/changeset_gate.py --base "origin/$BASE_REF" \
+            --head-ref "$HEAD_REF" --author "$PR_AUTHOR"
+
   ci:
     name: Lint, typecheck and self-test
+    needs: changeset-gate
+    # Skipped when the gate failed; runs when it passed or was skipped (push).
+    if: ${{ always() && needs.changeset-gate.result != 'failure' && needs.changeset-gate.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,8 +92,7 @@ jobs:
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/guardrails-mypy"
           "$RUNNER_TEMP/guardrails-mypy/bin/pip" install --quiet --require-hashes \
-            -r guardrails/typecheck-requirements.txt \
-            -r tools/workflow_owner_scope.requirements.txt
+            -r guardrails/typecheck-requirements.txt
           echo "GUARDRAILS_MYPY_PYTHON=$RUNNER_TEMP/guardrails-mypy/bin/python" >> "$GITHUB_ENV"
 
       - name: Shell and gate self-tests
@@ -63,40 +101,11 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           ./tools/tests/run.sh
 
-  changeset-gate:
-    name: Changeset gate
-    # Pull requests only: it compares the PR against its base branch.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The gate diffs against the base branch, so it needs its history.
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Test the gate script
-        run: python3 -m unittest scripts/test_changeset_gate.py
-
-      - name: Gate self-test
-        run: python3 scripts/changeset_gate.py --self-test
-
-      - name: Require a changeset for released packages
-        # Branch and author are only read by the gate's one exemption, changesets'
-        # own release pull request; they go through env so they are never parsed as shell.
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          python3 scripts/changeset_gate.py --base "origin/$BASE_REF" \
-            --head-ref "$HEAD_REF" --author "$PR_AUTHOR"
-
   self-check:
     name: Dogfood the reusable workflow
+    needs: changeset-gate
+    # Same rule as ci: skipped only when the changeset gate failed.
+    if: ${{ always() && needs.changeset-gate.result != 'failure' && needs.changeset-gate.result != 'cancelled' }}
     # Relative path, not a tag: the tag for this commit does not exist yet, and
     # pinning an older one would check this PR against superseded rules.
     uses: ./.github/workflows/standards.yml
