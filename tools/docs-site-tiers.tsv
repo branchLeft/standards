@@ -24,10 +24,8 @@ repo	ghost-platform	full	warn	# tier set by the owner-approved tier plan
 repo	standards	full	warn	# tier set by the owner-approved tier plan
 repo	components	full	warn	# tier set by the owner-approved tier plan
 repo	speckify	full	warn	# tier set by the owner-approved tier plan
-repo	ghost-platform-tenant-template	full	warn	# tier set by the owner-approved tier plan
 repo	github-workflows	full	warn	# tier set by the owner-approved tier plan
 repo	website	overview	warn	# tier set by the owner-approved tier plan
 repo	pdq-ts	overview	warn	# tier set by the owner-approved tier plan
-repo	control-plane	overview	warn	# tier set by the owner-approved tier plan
 repo	content-safety	overview	warn	# tier set by the owner-approved tier plan
 repo	ghost-tenant-blog	exempt	warn	# tier set by the owner-approved tier plan
