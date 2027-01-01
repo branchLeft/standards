@@ -95,7 +95,7 @@ jobs:
           echo "version=$(node -p "require('./packages/tsconfig/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Attest @branchleft/tsconfig
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@bbe80d9cb286c42a88da610aca6e9893dc841c6b # v1.8.0
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@0269e94661d9ae682ae0808c8a43da7f4fd6a92f # v2.3.0
         with:
           tarball: ${{ runner.temp }}/tarballs/branchleft-tsconfig-${{ steps.pack.outputs.version }}.tgz
           repo: branchLeft/standards
@@ -103,7 +103,7 @@ jobs:
           ref: refs/tags/v${{ steps.pack.outputs.version }}
 
       - name: Attest @branchleft/prettier-config
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@bbe80d9cb286c42a88da610aca6e9893dc841c6b # v1.8.0
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@0269e94661d9ae682ae0808c8a43da7f4fd6a92f # v2.3.0
         with:
           tarball: ${{ runner.temp }}/tarballs/branchleft-prettier-config-${{ steps.pack.outputs.version }}.tgz
           repo: branchLeft/standards
@@ -111,7 +111,7 @@ jobs:
           ref: refs/tags/v${{ steps.pack.outputs.version }}
 
       - name: Attest @branchleft/vitest-config
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@bbe80d9cb286c42a88da610aca6e9893dc841c6b # v1.8.0
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@0269e94661d9ae682ae0808c8a43da7f4fd6a92f # v2.3.0
         with:
           tarball: ${{ runner.temp }}/tarballs/branchleft-vitest-config-${{ steps.pack.outputs.version }}.tgz
           repo: branchLeft/standards
@@ -119,7 +119,7 @@ jobs:
           ref: refs/tags/v${{ steps.pack.outputs.version }}
 
       - name: Attest @branchleft/eslint-config
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@bbe80d9cb286c42a88da610aca6e9893dc841c6b # v1.8.0
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@0269e94661d9ae682ae0808c8a43da7f4fd6a92f # v2.3.0
         with:
           tarball: ${{ runner.temp }}/tarballs/branchleft-eslint-config-${{ steps.pack.outputs.version }}.tgz
           repo: branchLeft/standards
