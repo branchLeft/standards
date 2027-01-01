@@ -10,11 +10,11 @@ The default branch allows no deletion and no force-push, requires linear history
 
 **Check:** `templates/rulesets/` payloads and `tools/ruleset-audit.sh`, which reads `.rules[] | select(.type == "pull_request") | .parameters.require_code_owner_review` live and committed and fails a public repo that differs from its row or sits outside the rows. The comparison is `tools/ruleset_code_owner.py`, which parses the rows below; the audit runs it on each committed payload and each live default-branch ruleset, and a private repo in the NOT AUDITED row is reported and not judged.
 
-| `require_code_owner_review` | Repos                                                                                                                                                                                                                                                      |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `true`                      | `components`, `website`, `github-workflows`, `shared-infra`, `speckify`, `pdq-ts`, `.github`, `ghost-platform`, `standards` (live, per the owner's ruling of 25 Oct 2026; see below), `ghost-platform-tenant-template`, `control-plane`, `content-safety`. |
-| `false`                     | `ghost-tenant-blog` (the only tenant repository, until it is archived).                                                                                                                                                                                    |
-| NOT AUDITED                 | Private repos, including `ghost-platform-docs`: the rulesets endpoint returns 403 on this plan, so no live value can be read and a payload value carries no force (ACCEPTED-RISKS).                                                                        |
+| `require_code_owner_review` | Repos                                                                                                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `true`                      | `components`, `website`, `github-workflows`, `shared-infra`, `speckify`, `pdq-ts`, `.github`, `ghost-platform`, `standards` (live, per the owner's ruling of 25 Oct 2026; see below), `content-safety`. |
+| `false`                     | `ghost-tenant-blog` (the only tenant repository, until it is archived).                                                                                                                                 |
+| NOT AUDITED                 | Private repos, including `ghost-platform-docs`: the rulesets endpoint returns 403 on this plan, so no live value can be read and a payload value carries no force (ACCEPTED-RISKS).                     |
 
 The owner's recorded reason for `false` on the tenant repos, verbatim: "contributing still requires org members, which is only me and my agents today."
 
@@ -170,9 +170,8 @@ On 25 Oct 2026 the owner ruled that, where GitHub's live settings differ from
 the committed payloads after hand edits, **the live settings win** for
 `shared-infra`, `ghost-platform` and `standards`. The differences that matter are recorded in REPO-1 above.
 
-Three exclusions from that ruling, each by the owner's own decision:
+Two exclusions from that ruling, each by the owner's own decision:
 
-- `wedding-platform` is permanently outside these rules.
 - The tag bypass on `github-workflows` was the owner's own settings change; the
   owner's ruling of 1 Dec 2026 (REPO-2) removes it, so the payload, which has
   none, is applied as it stands.
