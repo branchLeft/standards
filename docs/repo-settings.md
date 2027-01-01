@@ -170,9 +170,8 @@ On 25 Oct 2026 the owner ruled that, where GitHub's live settings differ from
 the committed payloads after hand edits, **the live settings win** for
 `shared-infra`, `ghost-platform` and `standards`. The differences that matter are recorded in REPO-1 above.
 
-Three exclusions from that ruling, each by the owner's own decision:
+Two exclusions from that ruling, each by the owner's own decision:
 
-- `wedding-platform` is permanently outside these rules.
 - The tag bypass on `github-workflows` was the owner's own settings change; the
   owner's ruling of 1 Dec 2026 (REPO-2) removes it, so the payload, which has
   none, is applied as it stands.

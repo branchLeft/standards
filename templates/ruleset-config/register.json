@@ -15,13 +15,6 @@
     "standards",
     "website"
   ],
-  "fork": [
-    "Ghost",
-    "Ghost-CLI",
-    "Ghost-Docs",
-    "Ghost-architecture-diagrams",
-    "Ghost-migrate",
-    "docker-library-ghost"
-  ],
-  "not_managed": ["publicpress-website", "wedding-platform"]
+  "fork": [],
+  "not_managed": ["publicpress-website"]
 }
