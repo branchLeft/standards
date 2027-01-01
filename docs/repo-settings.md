@@ -12,7 +12,7 @@ The default branch allows no deletion and no force-push, requires linear history
 
 | `require_code_owner_review` | Repos                                                                                                                                                                                                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `true`                      | `components`, `website`, `github-workflows`, `shared-infra`, `speckify`, `pdq-ts`, `.github`, `ghost-platform`, `standards` (live, per the owner's ruling of 25 Oct 2026; see below), `ghost-platform-tenant-template`, `control-plane`, `content-safety`. |
+| `true`                      | `components`, `website`, `github-workflows`, `shared-infra`, `speckify`, `pdq-ts`, `.github`, `ghost-platform`, `standards` (live, per the owner's ruling of 25 Oct 2026; see below), `content-safety`. |
 | `false`                     | `ghost-tenant-blog` (the only tenant repository, until it is archived).                                                                                                                                                                                    |
 | NOT AUDITED                 | Private repos, including `ghost-platform-docs`: the rulesets endpoint returns 403 on this plan, so no live value can be read and a payload value carries no force (ACCEPTED-RISKS).                                                                        |
 

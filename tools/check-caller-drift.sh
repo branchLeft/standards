@@ -13,13 +13,11 @@ FLEET_REPOS=(
   website
   components
   ghost-platform
-  ghost-platform-tenant-template
   ghost-platform-docs
   shared-infra
   standards
   ghost-tenant-blog
   content-safety
-  control-plane
   speckify
   pdq-ts
 )

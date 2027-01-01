@@ -13,4 +13,4 @@
 # commits something false, same as a wrong `Encoded by` path would be.
 #
 # package	consumers
-@branchleft/prettier-config	website:pre-commit, components:pre-commit, ghost-platform:pre-commit, shared-infra:package.json, ghost-platform-tenant-template:package.json
+@branchleft/prettier-config	website:pre-commit, components:pre-commit, ghost-platform:pre-commit, shared-infra:package.json

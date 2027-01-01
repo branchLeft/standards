@@ -125,19 +125,6 @@
         "shape": "release-tags"
       }
     },
-    "control-plane": {
-      "main.json": {
-        "shape": "default-branch",
-        "checks": [
-          {
-            "context": "standards / Standards gates"
-          }
-        ]
-      },
-      "release-tags.json": {
-        "shape": "release-tags"
-      }
-    },
     "ghost-platform": {
       "digest-line-scope.json": {
         "shape": "default-branch",
@@ -199,22 +186,6 @@
       "main.json": {
         "shape": "default-branch",
         "drop_rules": ["required_status_checks"]
-      }
-    },
-    "ghost-platform-tenant-template": {
-      "main.json": {
-        "shape": "default-branch",
-        "checks": [
-          {
-            "context": "Committed-secret guard"
-          },
-          {
-            "context": "Type check"
-          },
-          {
-            "context": "standards / Standards gates"
-          }
-        ]
       }
     },
     "ghost-tenant-blog": {
