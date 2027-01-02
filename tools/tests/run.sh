@@ -602,6 +602,52 @@ run "wiring: the workflow restored passes again" \
 run "wiring: a gate added to the workflow but to neither list is refused" \
   unlisted_gate_refused 's|^\( *\)\.standards/tools/check-docs-site\.sh --self-test$|&\n\1.standards/tools/check-unlisted.sh --self-test|'
 
+# TS-3 and TS-5 need the tsc install, its PATH export and the @branchleft/tsconfig link,
+# all before "Run the gates". Deleting one of them leaves the TS gates printing "skipped"
+# with CI green, so each deletion is shown red and the real file green.
+ts_provisioning_ok() { # workflow_file
+  local wf="$1" live install link path gates rc=0
+  live=$(grep -n '' "$wf" | grep -v -E '^[0-9]+:[[:space:]]*#')
+  # shellcheck disable=SC2016  # the strings are literal workflow text to match, not shell expansions
+  install=$(grep -F 'npm install --prefix "$RUNNER_TEMP/typescript"' <<< "$live" | head -n1 | cut -d: -f1)
+  # shellcheck disable=SC2016  # the strings are literal workflow text to match, not shell expansions
+  path=$(grep -F 'echo "$RUNNER_TEMP/typescript/node_modules/.bin" >> "$GITHUB_PATH"' <<< "$live" | head -n1 | cut -d: -f1)
+  # shellcheck disable=SC2016  # the strings are literal workflow text to match, not shell expansions
+  link=$(grep -F 'ln -sfn "$GITHUB_WORKSPACE/.standards/packages/tsconfig" node_modules/@branchleft/tsconfig' <<< "$live" | head -n1 | cut -d: -f1)
+  gates=$(grep -E '\.standards/tools/check-tsconfig\.sh[[:space:]]+"\$\{args' <<< "$live" | head -n1 | cut -d: -f1)
+  [ -n "$install" ] || { echo "standards.yml has no tsc install step"; rc=1; }
+  [ -n "$path" ] || { echo "standards.yml does not put the pinned tsc on PATH"; rc=1; }
+  [ -n "$link" ] || { echo "standards.yml has no @branchleft/tsconfig link step"; rc=1; }
+  [ -n "$gates" ] || { echo "standards.yml does not run the gates with check-tsconfig.sh"; rc=1; }
+  if [ "$rc" -eq 0 ]; then
+    [ "$install" -lt "$gates" ] || { echo "the tsc install runs after the gates"; rc=1; }
+    [ "$path" -lt "$gates" ] || { echo "the tsc PATH export runs after the gates"; rc=1; }
+    [ "$link" -lt "$gates" ] || { echo "the tsconfig link runs after the gates"; rc=1; }
+  fi
+  return "$rc"
+}
+
+ts_provisioning_accepted() { wiring_copy '' && ts_provisioning_ok "$copy_standards_wf" >/dev/null 2>&1; }
+
+ts_provisioning_refused() { # expected_message sed_script
+  local output
+  wiring_copy "$2" || return 1
+  output="$(ts_provisioning_ok "$copy_standards_wf" 2>&1)" && return 1
+  case "$output" in *"$1"*) return 0 ;; esac
+  return 1
+}
+
+echo "TypeScript gate provisioning:"
+run "ts provisioning: the unmodified workflow installs tsc and links tsconfig before the gates (green control)" \
+  ts_provisioning_accepted
+run "ts provisioning: deleting the tsc install step is refused (red)" \
+  ts_provisioning_refused "has no tsc install step" '/npm install --prefix/,/--no-audit --no-fund/d'
+run "ts provisioning: deleting the tsc PATH export is refused (red)" \
+  ts_provisioning_refused "does not put the pinned tsc on PATH" '/GITHUB_PATH/d'
+run "ts provisioning: deleting the tsconfig link step is refused (red)" \
+  ts_provisioning_refused "has no @branchleft/tsconfig link step" '/ln -sfn/d'
+run "ts provisioning: the workflow restored passes again" ts_provisioning_accepted
+
 # Gate mutations: the gate's own self-test must turn red when the mechanism
 # it proves is broken. The copy sits in a mirror of the tools/ layout so the
 # only difference from the real gate is the edit.

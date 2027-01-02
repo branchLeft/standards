@@ -114,6 +114,50 @@ jobs:
           .standards/tools/check-docs-site.sh --self-test
           .standards/tools/workflow_owner_scope.sh --self-test
 
+      # Node and TypeScript are set up before the gates, not after, because
+      # TS-5 runs `tsc --listFiles` inside the gates step. Node is read from the
+      # pinned `.standards` checkout's own `.nvmrc` so the version tracks the
+      # release, not this workflow file or the caller's own toolchain (a caller
+      # may run an older Node, or none).
+      - name: Resolve the pinned Node version
+        id: node
+        run: |
+          set -euo pipefail
+          if [ -f .standards/.nvmrc ]; then
+            version=$(tr -d '[:space:]' < .standards/.nvmrc | sed 's/^v//')
+          else
+            version=26
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+
+      # TS-5 needs a tsc on PATH. Installed into RUNNER_TEMP, never into the
+      # caller's tree, at the version the standards' own lockfile pins
+      # (`typescript@5.9.3` in pnpm-lock.yaml), with install scripts off.
+      - name: Install the pinned TypeScript for the project-coverage gate
+        env:
+          TYPESCRIPT_VERSION: '5.9.3'
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/typescript" --ignore-scripts \
+            --no-audit --no-fund "typescript@$TYPESCRIPT_VERSION"
+          echo "$RUNNER_TEMP/typescript/node_modules/.bin" >> "$GITHUB_PATH"
+
+      # TS-3 and tsc both resolve `@branchleft/tsconfig/...` through
+      # node_modules, as a consuming repo does. The link points at the pinned
+      # checkout's own packages/tsconfig, never a registry install, so the
+      # gate reads exactly the tier files this revision ships. Nothing else is
+      # installed: tools/ts still runs on Node built-ins alone.
+      - name: Link the pinned @branchleft/tsconfig for the gates
+        run: |
+          set -euo pipefail
+          mkdir -p node_modules/@branchleft
+          ln -sfn "$GITHUB_WORKSPACE/.standards/packages/tsconfig" node_modules/@branchleft/tsconfig
+
       - name: Run the gates
         env:
           MODE: ${{ inputs.mode }}
@@ -145,30 +189,7 @@ jobs:
           .standards/tools/workflow_owner_scope.sh . || rc=1
           exit "$rc"
 
-      # The TypeScript audit's gates are advisory evidence, plus the ones whose
-      # clause is listed in tools/ts-promoted.tsv: those grade by mode like the
-      # gates above and fail this step. Node is needed only for this step —
-      # every gate above runs as plain bash. Read from the pinned `.standards`
-      # checkout's own `.nvmrc` so the version tracks the release, not this
-      # workflow file or the caller's own toolchain (a caller may run an older
-      # Node, or none).
-      - name: Resolve the pinned Node version for the TypeScript audit
-        id: node
-        run: |
-          set -euo pipefail
-          if [ -f .standards/.nvmrc ]; then
-            version=$(tr -d '[:space:]' < .standards/.nvmrc | sed 's/^v//')
-          else
-            version=26
-          fi
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node for the TypeScript audit
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ steps.node.outputs.version }}
-
-      # tools/ts uses node built-in modules only — no install step precedes
+      # tools/ts uses node built-in modules only — no package install precedes
       # this, deliberately, so a caller with no node_modules of its own (every
       # caller, in a fresh workflow_call job) still gets the advisory findings
       # rather than a step that can't run. EslintGate is the one gate here that
