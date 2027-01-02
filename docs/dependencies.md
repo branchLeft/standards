@@ -12,7 +12,7 @@ A dependency PR that bumps a major version is closed unmerged with no investigat
 
 ## DEP-4 — the security-advisory exemption
 
-A Dependabot alert (a PR generated from a security advisory) is merged the day it appears at any semver distance, ungrouped and off its schedule, regardless of `DEP-3`, and a major-version fix that breaks the build is fixed forward; a window from alert to merge over 24 hours is recorded in `ghost-platform-docs/INCIDENTS.md`.
+A Dependabot alert (a PR generated from a security advisory) is merged the day it appears at any semver distance, ungrouped and off its schedule, regardless of `DEP-3`, and a major-version fix that breaks the build is fixed forward; a window from alert to merge over 24 hours is recorded in the private incident log.
 
 **Why:** a security advisory costs a live vulnerability for every day it stays open.
 

@@ -136,7 +136,7 @@ Every repository on the register's `managed` list has GitHub's Actions setting `
 
 The CI apply on merge (`REPO-13`, `tools/ruleset_sync.py`) sets it too. In the same planning pass as the payloads, it reads each managed repository's value and refuses the run if one cannot be read, before any write. A repository whose value differs is set with `PUT` and read back, and a value that does not read back as false fails the run. A repository already false is not written. The by-hand `tools/ruleset-apply.sh` is the way back if CI cannot run.
 
-Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. `workspace` and `ops-docs` are not on the register, so they are a known limit until the register names them.
+Scope: the managed repositories, public and private. Forks and the `not_managed` repositories are not covered. The private tracker and the private ops repo are not on the register, so they are a known limit until the register names them.
 
 ## REPO-15 — CI that can weaken a barrier has a code owner
 
