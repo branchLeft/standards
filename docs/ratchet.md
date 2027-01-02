@@ -1,7 +1,7 @@
 # The ratchet
 
-Every gate in this repo shares one mechanism, implemented once in
-`tools/lib/ratchet.sh`. This is deliberate: nine gates each inventing their own
+Every bash gate in this repo shares one mechanism, implemented once in
+`tools/lib/ratchet.sh`; the TypeScript gates use a second implementation in `tools/ts/src/ratchet.ts`. This is deliberate: nine gates each inventing their own
 definition of "changed" would give nine subtly different answers, and the
 exemption inventory would need nine greps to assemble.
 

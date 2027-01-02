@@ -32,7 +32,7 @@ Booleans read as questions (`isReady`, `hasAccess`), functions as verbs and clas
 
 **Why:** intent is readable at a glance.
 
-**Check:** ESLint `@typescript-eslint/naming-convention` with boolean prefixes; review for verbs and nouns.
+**Check:** ESLint `@typescript-eslint/naming-convention` enforces casing only (`packages/eslint-config/src/naming.ts`); review for verbs and nouns and boolean prefixes.
 
 ## NAM-5 — hosts are named by role
 

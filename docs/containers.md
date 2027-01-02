@@ -92,7 +92,7 @@ CI produces a software bill of materials with Syft for every image and attaches 
 
 ## CON-12 — signed images
 
-CI signs every image with cosign, and the host verifies the signature before it deploys.
+CI signs every image with a keyless GitHub artifact attestation (`actions/attest-build-provenance`), and the host verifies that attestation before it deploys.
 
 **Why:** after digest pinning, signing closes the last gap: a tampered registry or a stolen registry token.
 

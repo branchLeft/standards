@@ -18,7 +18,7 @@ The default branch allows no deletion and no force-push, requires linear history
 
 The owner's recorded reason for `false` on the tenant repos, verbatim: "contributing still requires org members, which is only me and my agents today."
 
-No new tenant repositories are created; a tenant is a record in the portal database. Only the blog's repository and the template carry these rules, until they are archived.
+No new tenant repositories are created; a tenant is a record in the portal database. Only the blog's repository carries these rules, until it is archived.
 
 ## REPO-2 — no bypass actor
 
@@ -118,7 +118,7 @@ Every payload under `templates/rulesets/` is one of the standard shapes in `temp
 
 ## REPO-13 — a merged payload is applied by CI
 
-When a pull request that changes a payload, the register or the declared reductions lands on `main`, `.github/workflows/ruleset-apply.yml` runs `tools/ruleset_sync.py`, which applies every payload of every managed repository and then runs the audit. `REPO-7` holds inside it: a reduction is applied only where `templates/ruleset-config/reductions.json` declares that exact finding for that repository and ruleset, a finding the guard cannot classify is never applied, and one refused payload stops every write of the run. A declaration stays in the file after it is applied, so that a later run puts back a live ruleset someone strengthened by hand.
+When a pull request that changes a payload, the register or the declared reductions lands on `main`, `.github/workflows/ruleset-apply.yml` runs `tools/ruleset_sync.py`, which applies every payload of every managed repository; the workflow then runs `tools/ruleset-audit.sh` as a separate step. `REPO-7` holds inside it: a reduction is applied only where `templates/ruleset-config/reductions.json` declares that exact finding for that repository and ruleset, a finding the guard cannot classify is never applied, and one refused payload stops every write of the run. A declaration stays in the file after it is applied, so that a later run puts back a live ruleset someone strengthened by hand.
 
 The credential is an installation token of a GitHub App that holds `Administration: write` on the managed repositories and `Issues: write` on the tracker, minted per run from the `rulesets` environment, which is limited to `main`. The App's key exists only as that environment's secret.
 

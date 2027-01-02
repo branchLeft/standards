@@ -32,7 +32,7 @@ Schema changes are versioned migrations that CI/CD applies as part of the deploy
 
 **Why:** code and schema that ship separately drift apart.
 
-**Check:** review-only; a reviewer reads the migration folders and the deploy workflow in the diff. No gate runs it.
+**Check:** `tools/ts/src/schemaDriftGate.ts` runs `drizzle-kit generate` where a repo has a drizzle config and reports any new migration it writes (advisory); a reviewer reads the migration folders and the deploy workflow in the diff.
 
 ## DB-5 — expand, then contract
 

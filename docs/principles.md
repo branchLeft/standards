@@ -1,6 +1,6 @@
 # Principles
 
-The decisions that sit above code and pipelines: which repos are public, what merging does, what spend is allowed, which suppliers are allowed, how a repo's scope stays bounded, and what an agent may decide alone. Each clause is a rule, a Why and a Check. All six are `pending`: binding prose that nothing mechanical reads yet.
+The decisions that sit above code and pipelines: which repos are public, what merging does, what spend is allowed, which suppliers are allowed, how a repo's scope stays bounded, and what an agent may decide alone. Each clause is a rule, a Why and a Check. All eight are `pending`: binding prose that nothing mechanical reads yet.
 
 ## PRIN-1 — build in public
 

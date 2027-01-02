@@ -30,8 +30,8 @@ operational hygiene and security come first.
 
 ### Factor VI: source-available, not open source
 
-Factor VI says software built with AI should be open source. Our product code
-is published under PolyForm Shield: anyone can read it and learn from it, and
+Factor VI says software built with AI should be open source. Our platform code
+(ghost-platform) is published under PolyForm Shield, while the website and components repositories are MIT: anyone can read it and learn from it, and
 use it for anything except running a competing service. It is built in public
 (`PRIN-1`), but it is not open source, and we never describe it that way. The
 licence is what keeps the product financially sustainable.
