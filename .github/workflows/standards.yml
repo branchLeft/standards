@@ -140,7 +140,7 @@ jobs:
       # (`typescript@5.9.3` in pnpm-lock.yaml), with install scripts off.
       - name: Install the pinned TypeScript for the project-coverage gate
         env:
-          TYPESCRIPT_VERSION: "5.9.3"
+          TYPESCRIPT_VERSION: '5.9.3'
         run: |
           set -euo pipefail
           npm install --prefix "$RUNNER_TEMP/typescript" --ignore-scripts \
