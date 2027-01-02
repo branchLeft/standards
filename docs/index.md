@@ -59,8 +59,7 @@ promise and is not checked.
 **All eight are `pending`.** They are binding prose, not yet mechanically
 checked — no artefact under `tools/`, `packages/` or `templates/` reads any
 of them. When one is implemented, move its row to `auto`. See
-[`principles.md`](principles.md) for the reasoning behind each, including
-the corollary on PRIN-1 and the honesty clause on PRIN-4.
+[`principles.md`](principles.md) for the reasoning behind each.
 
 ## Meta
 
@@ -102,7 +101,7 @@ through `extends`, following a local chain and, where an entry names
 `@branchleft/tsconfig`, resolving that preset from the standards checkout the
 gate itself runs from, never from the repo's own `node_modules` — and checks
 the result against the standard's strict floor: every flag `strict-1.json`
-sets on top of `base.json`, currently `strict`, `noUnusedLocals`,
+sets on top of `base.json`, currently `noUnusedLocals`,
 `noUnusedParameters`, `noImplicitReturns` and `noFallthroughCasesInSwitch`
 (read from `packages/tsconfig` itself, so raising `TS-4`'s floor, the
 `FLOOR_TIER` in `tools/check-tsconfig.sh`, raises what TS-1 requires with no second edit). Extending
@@ -222,7 +221,7 @@ COV-1 until a gate exists to say so.
 | CI-14 | `pending` | —                             |
 | CI-15 | `pending` | —                             |
 
-CI-6 runs in the audit rather than in-repo CI because it needs `gh api` to read
+CI-6 runs from standards' own ruleset workflows (`.github/workflows/ruleset-watch.yml` and `ruleset-apply.yml`) because it needs `gh api` to read
 live ruleset state. CI-11 runs the same way, for the same reason — see
 [`ci-cd.md`](ci-cd.md) CI-11.
 
@@ -498,14 +497,14 @@ repo whose row is `enforce` fails on it. It moves to
 
 ## Naming — `naming.md`
 
-| ID    | Gate      | Evidence                                 |
-| ----- | --------- | ---------------------------------------- |
-| NAM-1 | `review`  | TypeScript and Python source in the diff |
-| NAM-2 | `review`  | TypeScript and Python source in the diff |
-| NAM-3 | `review`  | New class names in the diff              |
-| NAM-4 | `review`  | New names in the diff                    |
-| NAM-5 | `pending` | —                                        |
-| NAM-6 | `pending` | —                                        |
+| ID    | Gate      | Evidence                                                            |
+| ----- | --------- | ------------------------------------------------------------------- |
+| NAM-1 | `review`  | TypeScript and Python source in the diff                            |
+| NAM-2 | `review`  | TypeScript and Python source in the diff                            |
+| NAM-3 | `review`  | New class names in the diff                                         |
+| NAM-4 | `review`  | New names in the diff                                               |
+| NAM-5 | `pending` | `policy-packs/pulumi/src/naming.ts` (policy rule, not yet promoted) |
+| NAM-6 | `pending` | `policy-packs/pulumi/src/naming.ts` (policy rule, not yet promoted) |
 
 ## Types — `types.md`
 

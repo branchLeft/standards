@@ -28,7 +28,7 @@ A role's tasks and handlers contain no `ansible.builtin.shell`, `ansible.builtin
 
 ## ANS-4 — the toolchain is pinned
 
-ansible-core, ansible-lint, Molecule and its driver plugin, mypy and ruff are pinned to exact versions in one committed requirements file under `ansible/`, every collection a role uses is pinned to an exact version in `ansible/requirements.yml` and vendored so a clean checkout installs the pinned set with no network beyond the pins, the `rev` of every pre-commit hook that runs one of those tools (ansible-lint, mypy and ruff) equals the requirements-file version, and a bump is a deliberate PR changing the pin and, for a collection, the vendored copy together, with the collection pins reviewed whenever `ansible-core` changes.
+ansible-core, ansible-lint, Molecule and its driver plugin, mypy and ruff are pinned to exact versions in one committed requirements file under `ansible/`, every collection a role uses is pinned to an exact version by the pinned `ansible` package in `ansible/requirements.txt` and vendored, and `ansible/requirements.yml` lists none so a clean checkout installs the pinned set with no network beyond the pins, the `rev` of every pre-commit hook that runs one of those tools (ansible-lint, mypy and ruff) equals the requirements-file version, and a bump is a deliberate PR changing the pin and, for a collection, the vendored copy together, with the collection pins reviewed whenever `ansible-core` changes.
 
 **Why:** Ansible's behaviour moves between core releases so an unpinned install makes a green run unrepeatable (the reason `CI-1` pins actions), and a vendored collection cannot change or disappear between two runs of one commit.
 

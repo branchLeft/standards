@@ -8,7 +8,7 @@ Durable documentation is markdown; HTML pages are working aids for a session and
 
 **Why:** markdown diffs, reviews and renders everywhere, while an HTML page is a view of content whose durable form belongs in markdown.
 
-**Check:** pending; a check fails on a committed `.html` file under a documentation directory, the one exception recorded in `.standardsignore`. For a docs site's built output, the `DOC-11` gate fails on any tracked file under the declared output directory.
+**Check:** pending; a check fails on a committed `.html` file under a documentation directory, the one exception recorded in `.standardsignore`. For a docs site's built output, the `DOC-11` gate reports any tracked file under the declared output directory as a warning, and fails on it only where the repo's mode in `tools/docs-site-tiers.tsv` is `enforce`.
 
 ## DOC-4 — every document names its audience
 
