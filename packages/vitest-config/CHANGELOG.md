@@ -1,5 +1,11 @@
 # @branchleft/vitest-config
 
+## 0.10.2
+
+### Patch Changes
+
+- 6f16cc9: Peer ranges now name only the majors this repo tests: vitest 5 for `@branchleft/vitest-config`, eslint 10 for `@branchleft/eslint-config`.
+
 ## 0.10.1
 
 ### Patch Changes
