@@ -11,7 +11,7 @@ internal-only shorthand.
 ## Hard rules
 
 - **Never write an audit finding or a work-item ID into this repo.** Findings
-  are filed as issues in the private `branchLeft/workspace` tracker, never
+  are filed as issues in the private tracker, never
   committed here, and an ID
   belongs in commit and PR metadata, never in committed content. Committing a
   finding would publish an unfixed gap. `docs/` may describe a _pattern_; it
@@ -69,8 +69,8 @@ TS-6 names `test:unit`.
 
 Signed annotated tags only (`git tag -s`) — the tag ruleset requires signatures,
 and unsigned tags in a sibling repo are already the precedent for how easily this
-gets forgotten. The one exception, by the owner's ruling of 19 Dec
-(branchLeft/workspace#4521): a CI workflow may cut the release tag through the
+gets forgotten. The one exception, by the owner's ruling of 19 Dec:
+a CI workflow may cut the release tag through the
 `branchleft-release` App, which cannot sign, and `tools/check_release_tag.py`
 accepts that annotated tag only when the App pushed it, its commit is verified and
 it is on main. Agents never cut a

@@ -59,7 +59,7 @@ report "ruleset-audit.sh --self-test"
 # here, only whether a shadow was imported.
 env PATH="$stub:$PATH" bash tools/ruleset-audit.sh standards >/dev/null 2>&1
 report "ruleset-audit.sh runs its python3 calls with -P"
-env PATH="$stub:$PATH" RULESET_DRIFT_TRACKER=branchLeft/workspace python3 -P tools/ruleset_drift_issue.py >/dev/null 2>&1
+env PATH="$stub:$PATH" RULESET_DRIFT_TRACKER=example-org/example-tracker python3 -P tools/ruleset_drift_issue.py >/dev/null 2>&1
 report "ruleset_drift_issue.py runs its register with -P"
 
 if [ "$rc" -eq 0 ]; then

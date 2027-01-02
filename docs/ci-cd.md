@@ -116,7 +116,7 @@ Every test suite and quality gate runs in CI and blocks merge, with one sanction
 
 ## CI-15 — a workflow opens issues only in the workspace repo
 
-A workflow never holds `issues: write` and never runs a step that opens an issue (`gh issue create`, a REST `POST` to `.../issues`, `issues.create`, an issue-creating action) aimed at any repository but `branchLeft/workspace`; a failure surfaces as the workflow's own red status, or as an issue in that repo through a credential scoped to it.
+A workflow never holds `issues: write` and never runs a step that opens an issue (`gh issue create`, a REST `POST` to `.../issues`, `issues.create`, an issue-creating action) aimed at any repository but the private tracker; a failure surfaces as the workflow's own red status, or as an issue in that repo through a credential scoped to it.
 
 **Why:** all issues live in the workspace repo, and an issue filed anywhere else is not seen by the tracking that runs the work, so it is lost; a workflow's own token can write issues only to its own repository, so `issues: write` is a hole by construction.
 
